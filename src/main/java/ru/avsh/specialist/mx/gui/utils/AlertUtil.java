@@ -47,6 +47,7 @@ public final class AlertUtil {
                                          final      Font font   ,
                                          final    String message,
                                          final AlertType alertType) {
+
         final Alert alert = new Alert(alertType, message);
         setBasicParams(alert, icon, title, font);
         alert.getButtonTypes().clear();
@@ -63,7 +64,7 @@ public final class AlertUtil {
      * @param message       текст сообщения
      * @param alertType     тип диалога
      * @param defaultButton кнопка по умолчанию
-     * @param buttons       конопки
+     * @param buttons       кнопки
      * @return выбранный тип кнопки
      */
     public static ButtonType showOptionDialog(final      Image    icon   ,
@@ -73,6 +74,7 @@ public final class AlertUtil {
                                               final  AlertType    alertType  ,
                                               final ButtonType    defaultButton,
                                               final ButtonType... buttons) {
+
         final Alert alert = new Alert(alertType, message, buttons);
         setBasicParams(alert, icon, title, font);
         // Добавляем кнопку "Отмена", если нет отменяющих кнопок в диалоге.
@@ -104,6 +106,7 @@ public final class AlertUtil {
                                                final   Font font   ,
                                                final String message,
                                                final Option option) {
+
         return showOptionDialog(icon, title, font, message, CONFIRMATION,
                 null, (option != null) ? option.getButtonTypes() : null).getButtonData();
     }
@@ -125,6 +128,7 @@ public final class AlertUtil {
                                                final    String message  ,
                                                final AlertType alertType,
                                                final    Option option)  {
+
         return showOptionDialog(icon, title, font, message, alertType,
                 null, (option != null) ? option.getButtonTypes() : null).getButtonData();
     }
@@ -141,12 +145,13 @@ public final class AlertUtil {
                                                 final  Image icon ,
                                                 final String title,
                                                 final   Font font ) {
+
         // Добавляем иконку
         if (icon != null) {
-            Optional.ofNullable(alert.getDialogPane(    ))
-                    .map       ( Node::getScene  )
-                    .map       (Scene::getWindow )
-                    .filter    (window -> window   instanceof   Stage)
+            Optional.ofNullable(alert.getDialogPane(  ))
+                    .map       (       Node::getScene  )
+                    .map       (      Scene::getWindow )
+                    .filter    (Stage.class::isInstance)
                     .map       (window -> ((Stage) window).getIcons())
                     .ifPresent (icons  -> icons.add(icon));
         }
@@ -174,8 +179,8 @@ public final class AlertUtil {
                 .map    (DialogPane::getChildren )
                 .flatMap(nodes -> nodes.stream(  )
                         .filter(Objects::nonNull )
-                        .filter(node -> node instanceof Label)
-                        .map   (Label.class::cast)
+                        .filter(Label.class::isInstance)
+                        .map   (Label.class::cast      )
                         .findFirst());
     }
 

@@ -678,7 +678,7 @@ public final class SpecialistMX {
     private void loadROM() throws IOException {
         // Если ROM-файл прописан в ini-файле и он имеется на диске, то загружаем внешний ROM-файл
         final String romPath = getIni(INI_SECTION_CONFIG, INI_OPTION_ROM_FILE, String.class);
-        if ((romPath != null) && (romPath.length() > 0)) {
+        if ((romPath != null) && !romPath.isEmpty()) {
             final File romFile = new File(romPath);
             if (romFile.exists() && romFile.isFile()) {
                 try {
@@ -787,7 +787,7 @@ public final class SpecialistMX {
             return true;
         } catch (NumberFormatException | IOException e) {
             showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                    String.format("Ошибка загрузки ROM-файла: \"%s\"%n%s", fileName, e.toString()), AlertType.ERROR);
+                    String.format("Ошибка загрузки ROM-файла: \"%s\"%n%s", fileName, e), AlertType.ERROR);
             return false;
         }
     }
@@ -826,7 +826,7 @@ public final class SpecialistMX {
                 return true;
             } catch (NumberFormatException | IOException e) {
                 showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                        String.format("Ошибка загрузки MON-файла: \"%s\"%n%s", fileName, e.toString()), AlertType.ERROR);
+                        String.format("Ошибка загрузки MON-файла: \"%s\"%n%s", fileName, e), AlertType.ERROR);
             }
         }
         return false;
@@ -855,7 +855,7 @@ public final class SpecialistMX {
         pause(true, true);
         // Запоминаем текущую страницу памяти
         final int curPage = getPage();
-        // Устанавливам основную страницу памяти
+        // Устанавливаем основную страницу памяти
         setPage(0);
         // Загружаем файл в основную страницу памяти
         loadFile(file, loadAdr, offset, length, checksum, e -> {
@@ -933,7 +933,7 @@ public final class SpecialistMX {
                             }
                             break;
                         case 2: // Проверяем соответствие монитора
-                            if (btnRun.equals(selected) && (line.length() > 0) && !fCurMonName.equals(line)) {
+                            if (btnRun.equals(selected) && !line.isEmpty() && !fCurMonName.equals(line)) {
                                 final boolean result;
                                 if (SPMX_ROM_FILE.toLowerCase().endsWith(line)) {
                                     // Запускаем стандартный BIOS
@@ -980,7 +980,7 @@ public final class SpecialistMX {
             return true;
         } catch (NumberFormatException | IOException e) {
             showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                    String.format("Ошибка загрузки файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+                    String.format("Ошибка загрузки файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }
@@ -1039,7 +1039,7 @@ public final class SpecialistMX {
             return true;
         } catch (IOException e) {
             showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                    String.format("Ошибка загрузки файла: %s%n%s", fileName, e.toString()), AlertType.ERROR);
+                    String.format("Ошибка загрузки файла: %s%n%s", fileName, e), AlertType.ERROR);
         }
         return false;
     }
@@ -1064,7 +1064,7 @@ public final class SpecialistMX {
             return false;
         }
         try {
-            // Сохранеяем текстовый CPU-файл
+            // Сохраняем текстовый CPU-файл
             try (BufferedWriter cpuFile = new BufferedWriter(new FileWriter(file))) {
                 cpuFile.write(Integer.toHexString(beginAddress));
                 cpuFile.newLine();
@@ -1092,7 +1092,7 @@ public final class SpecialistMX {
             return true;
         } catch (IOException e) {
             showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }
@@ -1142,7 +1142,7 @@ public final class SpecialistMX {
             return true;
         } catch (IOException e) {
             showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
-                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }

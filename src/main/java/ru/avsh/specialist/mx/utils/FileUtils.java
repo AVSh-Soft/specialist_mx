@@ -16,7 +16,7 @@ public final class FileUtils {
      * @param file файл
      * @return имя файла без расширения
      */
-    public static String getNameWithoutExtension(File file) {
+    public static String getFileNameWithoutExt(final File file) {
         if (file == null) {
             return "";
         }
@@ -33,7 +33,7 @@ public final class FileUtils {
      * @return расширение или пустая строка
      */
     @NotNull
-    public static String getFileExtension(final File file) {
+    public static String getFileExt(final File file) {
         if (file == null) {
             return "";
         }
@@ -43,9 +43,5 @@ public final class FileUtils {
         return (lastDotIndex > 0 && lastDotIndex < name.length() - 1)
                 ? name.substring(lastDotIndex + 1).toLowerCase()
                 : "";
-    }
-
-    public static boolean canWrite(final @NotNull File file) {
-        return !file.exists() || !file.isDirectory();
     }
 }

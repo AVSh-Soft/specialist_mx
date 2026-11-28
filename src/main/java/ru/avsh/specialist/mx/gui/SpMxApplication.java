@@ -99,14 +99,14 @@ public class SpMxApplication extends Application {
         final      MenuItem  saveItem = new      MenuItem("Сохранить блок...");
         final      MenuItem resetItem = new      MenuItem("Сбросить");
         final      MenuItem  exitItem = new      MenuItem("Выход");
-        final      MenuItem convItem  = new      MenuItem("Конвертировать образ CP/M…");
+        final      MenuItem  convItem = new      MenuItem("Конвертировать образ CP/M…");
         final      MenuItem blankItem = new      MenuItem("Создать загрузочный образ CP/M…");
-        final      Menu       cpmMenu  = new      Menu    ("Образы CP/M", null, convItem, blankItem);
+        final      Menu       cpmMenu = new      Menu    ("Образы CP/M", null, convItem, blankItem);
         final      Menu      fileMenu = new      Menu    ("Файл", null,
                                           openItem,
                 new SeparatorMenuItem(),   romItem,
                 new SeparatorMenuItem(), diskAItem, diskBItem,
-                new SeparatorMenuItem(),    cpmMenu,
+                new SeparatorMenuItem(),   cpmMenu,
                 new SeparatorMenuItem(),  saveItem,
                 new SeparatorMenuItem(), resetItem,
                 new SeparatorMenuItem(),  exitItem);
@@ -315,7 +315,7 @@ public class SpMxApplication extends Application {
             saveChooser.setTitle(STR_SAVE_FILE);
             saveChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
             saveChooser.setInitialDirectory(source.getParentFile());
-            saveChooser.setInitialFileName (FileUtils.getNameWithoutExtension(source).concat(".odi"));
+            saveChooser.setInitialFileName (FileUtils.getFileNameWithoutExt(source).concat(".odi"));
 
             final File target = saveChooser.showSaveDialog(primaryStage);
             if (target != null) {
@@ -584,7 +584,7 @@ public class SpMxApplication extends Application {
                 targetMenuItem.setText(diskName.concat(NO_DISK));
 
                 showMessageDialog(ICON, TITLE_ERROR, null,
-                        String.format("Ошибка вставки образа диска: %s%n%s", fileName, e.toString()), ERROR);
+                        String.format("Ошибка вставки образа диска: %s%n%s", fileName, e), ERROR);
             }
         } else {
             fSpMX.ejectDisk(fdd);

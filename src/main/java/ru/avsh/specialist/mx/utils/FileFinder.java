@@ -159,7 +159,7 @@ public class FileFinder {
             //проверка начальной директории
             if (topDir.exists()) {
                 //если задано регулярное выражение, создаем Pattern
-                if (!mask.equals("")) {
+                if (!mask.isEmpty()) {
                     pattern = Pattern.compile(mask, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
                 }
                 //обнуляем все счетчики
@@ -168,8 +168,8 @@ public class FileFinder {
                 totalLength       = 0;
                 //выполняем поиск
                 search(topDir, result, objectType);
-                //присваиваем null шаблону, т.к. при следующем вызове find...
-                //регулярное выражение может быть не задано
+                //Присваиваем null шаблону, т.к. при следующем вызове find...
+                //Регулярное выражение может быть не задано
                 pattern = null;
             }
         }
