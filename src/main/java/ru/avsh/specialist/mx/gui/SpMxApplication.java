@@ -259,6 +259,7 @@ public class SpMxApplication extends Application {
         openItem.setOnAction(openEventHandler);
 
         // -= Управление ROM-файлами =-
+        romItem.setMnemonicParsing(false);
         romItem.setOnAction(event -> {
             final File curRomFile = fSpMX.getCurRomFile();
             if ((curRomFile != null) && !showConfirmDialog(ICON, "Что делать?", null,
@@ -283,9 +284,11 @@ public class SpMxApplication extends Application {
         });
 
         // -= Вставка или извлечение диска "A" =-
+        diskAItem.setMnemonicParsing(false);
         diskAItem.setOnAction(event -> diskInsertEject(false, null, (CheckMenuItem) event.getSource(), primaryStage));
 
         // -= Вставка или извлечение диска "B" =-
+        diskBItem.setMnemonicParsing(false);
         diskBItem.setOnAction(event -> diskInsertEject(true , null, (CheckMenuItem) event.getSource(), primaryStage));
 
         // -= Конвертация образа CP/M диска в формат "Специалиста MX" =-
@@ -696,7 +699,7 @@ public class SpMxApplication extends Application {
             //romItem.setToolTipText("") - нет этого в FX
             romItem.setText(ROM_PREF.concat("встроенный"));
         } else {
-            romItem.setSelected(true);
+            romItem.setSelected(true );
             //romItem.setToolTipText(romFile.getPath()) - нет этого в FX
             romItem.setText(ROM_PREF.concat("\"").concat(romFile.getName()).concat("\""));
         }
