@@ -58,9 +58,9 @@ public final class DiskProfile {
      * Конструктор профиля, у которого каталог стоит не сразу за системными дорожками.
      *
      * <p>Обычному CP/M-образу смещение не нужно: каталог занимает первые блоки области данных,
-     * и это записано в {@code reservedTracks}. Но запись B.01 держит каталог на 32 байта
-     * раньше конца системной области — там, где у обычного образа лежит хвост последней
-     * системной дорожки, — и сдвиг дорожками не выражается.
+     * и это записано в {@code reservedTracks}. Но образ с загрузчиком в начале файла держит
+     * каталог на 32 байта раньше конца системной области — там, где у обычного образа лежит
+     * хвост последней системной дорожки, — и сдвиг дорожками не выражается.
      *
      * @param name            имя профиля для сообщений и диалогов
      * @param tracks          число цилиндров
@@ -101,13 +101,6 @@ public final class DiskProfile {
      */
     public String getName() {
         return fName;
-    }
-
-    /**
-     * @return число цилиндров
-     */
-    public int getTracks() {
-        return fTracks;
     }
 
     /**
@@ -199,7 +192,7 @@ public final class DiskProfile {
      *
      * Обычно она нулевая: каталог занимает первые блоки сразу за системными дорожками.
      * Ненулевой она бывает только у профилей, где каталог стоит со сдвигом внутри образа, —
-     * у записи B.01 (см. {@link DiskProfileFactory}).
+     * у образа с загрузчиком в начале файла (см. {@link DiskProfileFactory}).
      *
      * @return сдвиг начала области данных относительно конца системных дорожек
      */
@@ -229,57 +222,22 @@ public final class DiskProfile {
             new int[]{1, 7, 13, 19, 25, 5, 11, 17, 23, 3, 9, 15, 21, 2, 8, 14, 20, 26, 6, 12, 18, 24, 4, 10, 16, 22}
     );
 
-    /** Специалист MX ODI (800 КБ), две системные дорожки и блок 2048. */
-    public static final DiskProfile SPECIALIST_MX_800K = new DiskProfile(
-            "Specialist MX ODI (800 KB)", 80, 2, 5, 1024, 2, 2048, 128, null
-    );
-
     /**
-     * Специалист MX с загрузчиком и CP/M на 4 системных дорожках ({@code bst_cpm_v1.3.odi},
-     * {@code CPM_TurboPascalZ80.odi}): блок 2048 (304 блока, 16-битные указатели), каталог
-     * 128 записей (четыре блока, 16 КБ записи), системная область 20 480 байт.
+     * Раскладка диска «Специалиста MX» на 800 КБ ({@code bst_cpm_v1.3.odi},
+     * {@code CPM_TurboPascalZ80.odi}, образ с загрузчиком в начале файла): 80 цилиндров, две стороны, пять
+     * секторов по 1024 байта, четыре системные дорожки ({@code bst_cpm_v1.3.odi} — 20 480 байт),
+     * блок 2048 (304 блока, 16-битные указатели), каталог 128 записей (четыре блока).
+     *
+     * <p>Это базовый профиль конвертера: в него пишет GUI и по нему же читается тело
+     * образа с загрузчиком в начале файла (со сдвигом {@code dirOffset = -32},
+     * см. {@code DiskProfileFactory}). Другой
+     * раскладки «Специалиста» в конвертере нет.
      *
      * <p>Известное ограничение: диски с блоком 4096 на этом коде не читаются корректно —
      * см. {@link CpmImageReader} и {@link CpmImageWriter}. Раскладки с блоком 4096
      * в конвертере нет.
      */
-    public static final DiskProfile SPECIALIST_MX_ODI_4SYS = new DiskProfile(
-            "Specialist MX ODI (800 KB, 4 sys tracks)", 80, 2, 5, 1024, 4, 2048, 128, null
+    public static final DiskProfile SPECIALIST_MX = new DiskProfile(
+            "Specialist MX (800 KB)", 80, 2, 5, 1024, 4, 2048, 128, null
     );
-
-    /**
-     * Строит профиль по параметрам, объявленным в теле образа: «Орион-стандарт» кладёт
-     * DPB в заголовок файла, а геометрию, размер блока и число записей каталога выводит
-     * из него {@link OrionImageReader}.
-     *
-     * <p>Размер образа у такого профиля не обязан совпадать ни с одним штатным профилем
-     * (у {@code Games01.kdi} он меньше номинального), поэтому профиль считается по месту,
-     * а не берётся из {@link #SPECIALIST_MX_800K}.
-     *
-     * @param name            имя профиля для сообщений и диалогов
-     * @param tracks          число дорожек всего диска
-     * @param sides           число сторон (1 или 2)
-     * @param sectorsPerTrack секторов на дорожке
-     * @param sectorSize      размер сектора в байтах
-     * @param reservedTracks  число системных дорожек в начале диска
-     * @param blockSize       размер блока в байтах
-     * @param dirEntries      число записей каталога
-     * @param skewTable       таблица перемежения секторов или null
-     * @param dirOffset       поправка к началу области данных
-     * @return профиль с заданной раскладкой
-     */
-    public static DiskProfile of(final String name  ,
-                                 final int    tracks,
-                                 final int    sides ,
-                                 final int    sectorsPerTrack,
-                                 final int    sectorSize,
-                                 final int    reservedTracks ,
-                                 final int    blockSize ,
-                                 final int    dirEntries,
-                                 final int[]  skewTable ,
-                                 final int    dirOffset) {
-
-        return new DiskProfile(name, tracks, sides, sectorsPerTrack, sectorSize, reservedTracks,
-                blockSize, dirEntries, skewTable, dirOffset);
-    }
 }

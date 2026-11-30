@@ -8,33 +8,47 @@ import java.util.*;
 /**
  * Распознаёт формат образа CP/M по содержимому файла.
  *
- * <p>Три категории форматов обрабатываются по-разному. Запись B.01 (см.
- * {@link KdiImageReader#isB01(byte[])}) — это образ «Специалиста MX» с 32-байтным заголовком
- * загрузчика в начале файла: раскладка у неё известна профилем {@link DiskProfile#SPECIALIST_MX_800K},
- * угадывать нечего. Контейнер KDI (см. {@link KdiImageReader}) описывает себя сам: в его
- * 256-байтном заголовке лежат геометрия и таблица параметров диска, поэтому профиль строится
- * из заголовка, а тело читается как линейный образ без угадывания. Линейный образ, наоборот,
- * ничего о себе не сообщает: размер файла отсекает заведомо чужие форматы, а между совпавшими
- * по размеру решает каталог — побеждает раскладка, у которой байты на месте каталога читаются
- * как настоящие записи CP/M.
+ * <p>Три категории образов обрабатываются по-разному. Образ с загрузчиком в начале файла
+ * (см. {@link #hasLoader(byte[])}) — это образ «Специалиста MX», у которого первые 32 байта
+ * заняты загрузчиком, наложенным поверх начала файла: раскладка у него та же, что у
+ * {@code *.odi}, сдвинуто только начало области данных ({@link #loaderProfile}). Сырой образ
+ * с блоком параметров
+ * диска (см. {@link CpmHeaderImageReader})
+ * сообщает раскладку сам: DPB CP/M 2.2 лежит в первом секторе, поэтому профиль строится
+ * по нему, а не подбирается. Линейный образ, наоборот, ничего о себе не сообщает: размер
+ * файла отсекает заведомо чужие форматы, а между совпавшими по размеру решает каталог —
+ * побеждает раскладка, у которой байты на месте каталога читаются как настоящие записи CP/M.
+ * Размера мало и после этого: {@code .odi} — просто посекторный дамп, и на «Специалисте MX»
+ * в том же формате лежит не только CP/M, но и диски других ОС. Поэтому образ, у которого
+ * по месту каталога нет записей каталога CP/M, отвергается ({@link #hasCpmDirectory}),
+ * а не читается пустым.
+ *
+ * <p>Отдельный признак — пара байтов загрузчика ({@link #hasLoaderPair}): ПЗУ
+ * «Специалиста MX» перед запуском диска читает {@code 0x13FF} байт образа в буфер
+ * {@code 0xE400} и сверяет байт {@code 0x13FF} с увеличенным на единицу байтом
+ * {@code 0x13FE}. Не сошлись — диск не запускается. У Ориона ({@code CI.odi},
+ * {@code C_koi8.odi}) пара {@code 0x2A 0x39}, у образа Корвета — {@code 0xD7 0xC1}.
+ * Проверено вживую: подмена пары в {@code CPM_TurboPascalZ80.odi} на {@code 0x36 0x38}
+ * и на {@code 0x00 0x00} даёт ошибку загрузки, а на {@code 0xA0 0xA1} диск грузится.
+ * В {@link #detect(File)} эту проверку не ставят: конвертер принимает и чужие образы,
+ * чтобы их можно было пересобрать под «Специалист MX».
  *
  * <p>В списке раскладок {@link #KNOWN_PROFILES} лежат только те, что прочитали образы,
- * снятые с настоящих дисков: «Специалист MX» с четырьмя и с двумя системными дорожками,
+ * снятые с настоящих дисков: «Специалист MX» на 800 КБ (четыре системные дорожки),
  * Osborne 1 SSDD (200 КБ) и IBM 8" SSSD. Раскладки, для которых эталонного образа нет,
  * (Osborne 1 SSSD на 100 КБ, Kaypro II и 4, Amstrad CPC Data и System, CP/M 720 КБ,
  * «Специалист» с блоком 4096) из конвертера убраны: непроверенная раскладка молча отдаёт
  * мусор вместо имён файлов, и держать её хуже, чем не открывать образ вовсе.
  *
  * Расширение файла не учитывается: линейный образ встречается под именами {@code .img},
- * {@code .dsk} и {@code .odi}, а под {@code .kdi} лежат и контейнер, и запись B.01. Определять
+ * {@code .dsk} и {@code .odi}, а под {@code .kdi} лежат и сырой образ, и образ с загрузчиком. Определять
  * формат по расширению значит повторять ту же ошибку в другом месте. Эмуляторные контейнеры,
- * которых здесь нет (.td0, .imd, DSK Amstrad), нужно предварительно разложить в KDI или
- * линейный образ.
+ * которых здесь нет (.td0, .imd, DSK Amstrad), нужно предварительно разложить в линейный образ.
  *
- * <p>Отдельная категория — образы с сайта «Корвета» ({@code Abris.kdi}, {@code cpm80.kdi},
- * {@code Ep.kdi}, {@code Proffer.kdi} и д.): настоящего KDI-заголовка у них нет, зато первый
- * сектор объявляет раскладку диска — так называемый «Орион-стандарт». Его разбирает
- * {@link OrionImageReader}: из DPB на смещении 16 берутся размер блока, число записей
+ * <p>Отдельная категория — сырые образы CP/M с сайта «Корвета» ({@code Abris.kdi},
+ * {@code cpm80.kdi}, {@code Ep.kdi}, {@code Proffer.kdi} и д.): заголовка у них нет, зато
+ * первый сектор объявляет раскладку диска — блок параметров диска CP/M 2.2. Его разбирает
+ * {@link CpmHeaderImageReader}: из DPB на смещении 16 берутся размер блока, число записей
  * каталога и размер дорожки, а {@code OFS} указывает, где на самом деле лежит каталог.
  * Голосование каталогом остаётся только для линейных образов, которые о себе ничего
  * не сообщают.
@@ -51,19 +65,34 @@ public final class DiskProfileFactory {
     /** Размер логической записи CP/M — по ней считается счётчик записей в экстенте. */
     private static final int RECORD_SIZE = 128;
     /**
-     * Системных дорожек в записи B.01. Каталог CP/M начинается по смещению 20 480 файла,
-     * то есть через 20 448 байт после 32-байтного загрузчика; три дорожки по 5120 дали бы
+     * Системных дорожек в образе с загрузчиком. Каталог CP/M начинается по смещению 20 480
+     * файла, то есть через 20 448 байт после 32-байтного загрузчика; три дорожки по 5120 дали бы
      * 15 360 байт, а каталог по 20 448 попадает на четвёртую — так же, как у
-     * {@code SPECIALIST_MX_ODI_4SYS}, но с поправкой на то, что системная область профиля
+     * {@code SPECIALIST_MX}, но с поправкой на то, что системная область профиля
      * отсчитывается от начала образа, а не файла.
      */
-    private static final int B01_SYSTEM_TRACKS = 4;
+    private static final int LOADER_SYSTEM_TRACKS = 4;
     /**
-     * Поправка к началу области данных записи B.01: каталог CP/M стоит по смещению 20 480
-     * файла, то есть 20 448 от начала образа, — на 32 байта раньше конца четырёх системных
-     * дорожек. Эти 32 байта и есть загрузчик «Корвета», который лежит в начале файла.
+     * Поправка к началу области данных образа с загрузчиком: каталог CP/M стоит по смещению
+     * 20 480 файла, то есть 20 448 от начала образа, — на 32 байта раньше конца четырёх
+     * системных дорожек. Эти 32 байта и есть загрузчик, который лежит в начале файла.
      */
-    private static final int B01_DIR_OFFSET = -32;
+    private static final int LOADER_DIR_OFFSET = -32;
+    /** Длина загрузчика в начале файла: код запуска образа и адреса загрузчика. */
+    private static final int LOADER_SIZE = 32;
+    /** Первое слово загрузчика — начало строки BIOS «(C) cerikopik». */
+    private static final int LOADER_SIGNATURE = 0x4328;
+    /** Второе слово загрузчика — хвост той же строки BIOS. */
+    private static final int LOADER_MARKER = 0x2029;
+    /** Слагаемое контрольной суммы загрузчика. */
+    private static final int LOADER_CHECKSUM_BIAS = 0x66;
+    /**
+     * Смещение пары байтов, которую сверяет ПЗУ-загрузчик «Специалиста MX» перед передачей
+     * управления на диск. ПЗУ читает {@code 0x13FF} байт образа в буфер {@code 0xE400}, поэтому
+     * последние два байта буфера ({@code 0xF7FE} и {@code 0xF7FF}) — это байты образа по
+     * смещениям {@code 0x13FE} и {@code 0x13FF}.
+     */
+    private static final int LOADER_PAIR_OFFSET = 0x13FE;
 
     private static final List<DiskProfile> KNOWN_PROFILES;
 
@@ -75,10 +104,7 @@ public final class DiskProfileFactory {
         // различаются только раскладкой, и при равной оценке каталога побеждает первый.
         // Первым идёт «Специалист MX» — тот формат, ради которого писан конвертер, и образ
         // этого размера скорее он, чем чужой.
-        list.add(DiskProfile.SPECIALIST_MX_ODI_4SYS);
-
-        // Специалист MX / Корвет 800 КБ — 2 системные дорожки, блок 2048
-        list.add(DiskProfile.SPECIALIST_MX_800K);
+        list.add(DiskProfile.SPECIALIST_MX);
 
         // Osborne 1 SSDD (200 КБ) — 40x1x5x1024, блок 2048 (osb1sssd у cpmtools:
         // BSH 4 BLM 15 DSM 91). При блоке 1024 два блока каталога занимали бы четыре
@@ -104,9 +130,13 @@ public final class DiskProfileFactory {
     /**
      * Подбирает наиболее подходящий профиль диска по содержимому файла.
      *
-     * <p>Файл читается один раз и проходит три проверки подряд: запись B.01 (см.
-     * {@link KdiImageReader#isB01(byte[])}), заголовок контейнера KDI (см.
-     * {@link KdiImageReader}), затем размер линейного образа с голосованием каталога.
+     * <p>Файл читается один раз и проходит три проверки подряд: загрузчик в начале файла (см.
+     * {@link #hasLoader(byte[])}), объявленная в первом секторе раскладка CP/M
+     * (см. {@link CpmHeaderImageReader}), затем размер линейного образа с голосованием каталога.
+     *
+     * <p>Пара байтов загрузчика ({@link #hasLoaderPair(byte[])}) здесь <b>не</b> проверяется:
+     * конвертер обязан принимать и чужие образы — Osborne 1, IBM 8" SSSD, «Корвет». Она нужна
+     * тем местам, где диск должен запуститься на «Специалисте MX», а не просто прочитаться.
      *
      * @param file файл образа диска
      * @return профиль, описывающий раскладку образа
@@ -116,82 +146,91 @@ public final class DiskProfileFactory {
         final byte[] image = Files.readAllBytes(file.toPath());
         final String name  = file.getName();
 
-        if (KdiImageReader.isB01(image)) {
-            return b01Profile(name);
+        if (hasLoader(image)) {
+            return loaderProfile(name);
         }
 
-        final KdiImageReader.KdiHeader kdi = tryReadKdi(image, name);
-        if (kdi != null) {
-            return kdi.getProfile();
+        if (CpmHeaderImageReader.isCpmHeaderImage(image, name)) {
+            return CpmHeaderImageReader.readProfile(image, name);
         }
 
-        if (OrionImageReader.isOrionImage(image, name)) {
-            return OrionImageReader.readProfile(image, name);
-        }
+        // Профилей одного размера бывает несколько, поэтому решение принимает каталог.
+        return linearProfile(image);
+    }
 
+    /**
+     * Проверяет, что по объявленному месту действительно лежит каталог CP/M.
+     *
+     * <p>Совпадения размера мало: {@code .odi} — просто посекторный дамп, и под ним встречается
+     * не только CP/M. На «Специалисте MX» в том же формате на 800 КБ лежит и диск другой ОС
+     * ({@code bst_mx.odi}, {@code LafanG1.odi}): та же геометрия, те же четыре системные
+     * дорожки, а каталог свой — записи по 32 байта с байтами {@code D3} и {@code 8B},
+     * где CP/M держал бы код пользователя и {@code EX}/{@code S1}. Разобранный по правилам
+     * CP/M, такой каталог даёт файлы без имён с данными из чужой файловой системы, поэтому
+     * диск без каталога CP/M конвертер должен не открывать, а не «читать пустым».
+     *
+     * <p>Признак — первая запись области каталога: у CP/M это либо пометка {@code 0xE5}
+     * (освобождённая запись, весь хвост свободного диска), либо печатное ASCII-имя из восьми
+     * символов. У чужого каталога вместо имени идут байты {@code D3 D3 D3}, у кодов которых
+     * старший бит снят до управляющих значений.
+     *
+     * @param image   байты линейного образа
+     * @param profile проверяемая раскладка
+     * @return true — по смещению каталога лежат записи каталога CP/M
+     */
+    private static boolean hasCpmDirectory(final byte[] image, final DiskProfile profile) {
+        final int offset = profile.getSystemAreaSize() + profile.getDirOffset();
+        if ((offset < 0) || ((offset + DIR_ENTRY_SIZE) > image.length)) {
+            return false;
+        }
+        final int status = image[offset] & 0xFF;
+        if (status == FREE_BYTE) {
+            return true;
+        }
+        if (status > MAX_USER_NUMBER) {
+            return false;
+        }
+        for (int c = 1; c <= 8; c++) {
+            final int ch = image[offset + c] & 0x7F;
+            if ((ch < 0x20) || (ch > 0x7E)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Подбирает раскладку для линейного образа, у которого нет ни загрузчика в начале файла,
+     * ни блока параметров диска в первом секторе.
+     *
+     * @param image байты линейного образа
+     * @return профиль с наибольшей оценкой каталога
+     * @throws IOException если размер не совпал ни с одним форматом или каталога CP/M в образе нет
+     */
+    private static DiskProfile linearProfile(final byte[] image) throws IOException {
         final List<DiskProfile> candidates = linearCandidates(image.length);
         if (candidates.isEmpty()) {
             throw new IOException(String.format(
                     "Неизвестный размер образа диска: %d байт. Поддерживаются: %s",
                     image.length, knownSizes()));
         }
-
-        // Профилей одного размера бывает несколько, поэтому решение принимает каталог.
-        return selectByDirectory(image, candidates);
-    }
-
-    /**
-     * Возвращает профили, у которых размер образа совпадает с файлом.
-     *
-     * Расширение файла ни на что не влияет: один и тот же линейный образ встречается под именами
-     * {@code .img}, {@code .dsk} и {@code .odi}, а внутри линейного образа формат определяется
-     * только геометрией. Смотреть на расширение — значит повторить ту же ошибку в другом месте.
-     *
-     * @param file файл образа диска
-     * @return профили-кандидаты (пустой список, если размер ни с одним не совпал)
-     * @throws IOException если файл не читается
-     */
-    public static List<DiskProfile> candidates(final File file) throws IOException {
-        final byte[] image = Files.readAllBytes(file.toPath());
-
-        if (KdiImageReader.isB01(image)) {
-            return Collections.singletonList(b01Profile(file.getName()));
+        final DiskProfile profile = selectByDirectory(image, candidates);
+        if (!hasCpmDirectory(image, profile)) {
+            throw new IOException(String.format(
+                    "Образ не содержит каталога CP/M: размер подходит под %s, "
+                            + "но по смещению %d лежат не записи каталога. "
+                            + "Это дискета другой ОС.",
+                    profile.getName(), profile.getSystemAreaSize() + profile.getDirOffset()));
         }
-
-        final KdiImageReader.KdiHeader kdi = tryReadKdi(image, file.getName());
-        if (kdi != null) {
-            // Контейнер описывает раскладку сам, поэтому кандидат у него ровно один.
-            return Collections.singletonList(kdi.getProfile());
-        }
-
-        if (OrionImageReader.isOrionImage(image, file.getName())) {
-            return Collections.singletonList(OrionImageReader.readProfile(image, file.getName()));
-        }
-        return linearCandidates(image.length);
-    }
-
-    /**
-     * Проверяет, что конвертер умеет открывать образ такого файла: по этому признаку GUI решает,
-     * стоит ли вообще отдавать файл конвертеру.
-     *
-     * <p>Совпадения размера мало: у контейнера KDI файл на 256 байт длиннее линейного тела,
-     * у записи B.01 — на 32 байта, а у линейного образа того же диска ровно {@code 819200}
-     * байт. Поэтому служебные части проверяются отдельно, по своим признакам.
-     *
-     * @param file файл образа диска
-     * @return true — размер или заголовок образа конвертеру известен
-     * @throws IOException если файл не читается
-     */
-    public static boolean isKnownSize(final File file) throws IOException {
-        return !candidates(file).isEmpty();
+        return profile;
     }
 
     /**
      * Читает файлы с образа любого поддерживаемого формата.
      *
      * <p>Формат определяется по содержимому, тем же порядком, что и в {@link #detect(File)}:
-     * запись B.01 разбирается по профилю «Специалиста» после отрезания 32 байт, контейнер KDI —
-     * вместе со своим заголовком, линейный образ — по найденной раскладке.
+     * образ с загрузчиком разбирается по профилю «Специалиста» после отрезания 32 байт, образ с
+     * раскладкой в первом секторе — по ней же, линейный образ — по найденной раскладке.
      *
      * @param file файл образа диска
      * @return файлы в порядке появления их первых записей в каталоге
@@ -201,93 +240,126 @@ public final class DiskProfileFactory {
         final byte[] image = Files.readAllBytes(file.toPath());
         final String name  = file.getName();
 
-        if (KdiImageReader.isB01(image)) {
-            return CpmImageReader.readAllFiles(b01ToLinear(image), b01Profile(name));
+        if (hasLoader(image)) {
+            return CpmImageReader.readAllFiles(loaderToLinear(image), loaderProfile(name));
         }
 
-        final KdiImageReader.KdiHeader kdi = tryReadKdi(image, name);
-        if (kdi != null) {
-            return CpmImageReader.readAllFiles(
-                    KdiImageReader.toLinearImage(image, name), kdi.getProfile());
+        if (CpmHeaderImageReader.isCpmHeaderImage(image, name)) {
+            return CpmHeaderImageReader.readAllFiles(image, name);
         }
 
-        if (OrionImageReader.isOrionImage(image, name)) {
-            return OrionImageReader.readAllFiles(image, name);
-        }
-
-        final List<DiskProfile> candidates = linearCandidates(image.length);
-        if (candidates.isEmpty()) {
-            throw new IOException(String.format(
-                    "Неизвестный размер образа диска: %d байт. Поддерживаются: %s",
-                    image.length, knownSizes()));
-        }
-        return CpmImageReader.readAllFiles(image, selectByDirectory(image, candidates));
+        return CpmImageReader.readAllFiles(image, linearProfile(image));
     }
 
     /**
-     * Строит профиль для записи B.01.
+     * Проверяет, что первые байты файла — загрузчик, наложенный поверх образа.
      *
-     * <p>Запись B.01 — образ «Специалиста MX» с 32 байтами загрузчика «Корвета» в начале
-     * файла. Загрузчик наложен поверх начала образа, а не добавлен перед ним: каталог CP/M
-     * стоит в файле по смещению 20 480, то есть через четыре системные дорожки по 5120 байт
-     * и на 32 байта раньше, чем кончается четырёхдорожечная системная область. Те самые
-     * 32 байта и есть загрузчик — их и сдвигает {@link #b01ToLinear(byte[])}.
+     * <p>Узнать его можно по началу файла: он открывается строкой BIOS «{@code (C) cerikopik}»,
+     * то есть словами {@code 0x4328 0x2029}. Контрольной суммы в таком заголовке нет: байт на
+     * смещении 32 несёт тело образа, и сумма байтов 1..31 с ним не сходится. Расширение
+     * файла не учитывается: образ с загрузчиком встречается под {@code .kdi}, а под тем же
+     * {@code .kdi} лежит и обычный сырой образ.
      *
-     * <p>Раскладка — как у {@link DiskProfile#SPECIALIST_MX_ODI_4SYS} (80 цилиндров, две
+     * @param image байты файла образа
+     * @return true — в начале файла лежит загрузчик
+     */
+    private static boolean hasLoader(final byte[] image) {
+        if ((image.length <= LOADER_SIZE)
+                || (word(image, 0) != LOADER_SIGNATURE)
+                || (word(image, 2) != LOADER_MARKER)) {
+            return false;
+        }
+        int sum = LOADER_CHECKSUM_BIAS;
+        for (int i = 1; i < LOADER_SIZE; i++) {
+            sum += image[i] & 0xFF;
+        }
+        return (sum & 0xFF) != (image[LOADER_SIZE] & 0xFF);
+    }
+
+    /**
+     * Строит профиль для образа с загрузчиком в начале файла.
+     *
+     * <p>Это образ «Специалиста MX» с 32 байтами загрузчика в начале файла. Загрузчик наложен
+     * поверх начала образа, а не добавлен перед ним: каталог CP/M стоит в файле по смещению
+     * 20 480, то есть через четыре системные дорожки по 5120 байт и на 32 байта раньше, чем
+     * кончается четырёхдорожечная системная область. Те самые 32 байта и есть загрузчик —
+     * их и сдвигает {@link #loaderToLinear(byte[])}.
+     *
+     * <p>Раскладка — как у {@link DiskProfile#SPECIALIST_MX} (80 цилиндров, две
      * стороны, пять секторов по 1024, блок 2048, 128 записей каталога, 16-битные указатели
-     * блоков), только начало области данных сдвинуто на {@value #B01_DIR_OFFSET} байт.
+     * блоков), только начало области данных сдвинуто на {@value #LOADER_DIR_OFFSET} байт.
      * Готовый профиль не переиспользуется: имя должно сказать в диалоге конвертера, что
-     * образ пришёл из записи B.01, а не из {@code *.odi}.
+     * образ пришёл с загрузчиком в начале файла, а не из {@code *.odi}.
      *
-     * <p>Голосовать каталогом здесь нельзя: записи B.01 не описывают себя вообще, а каталог
+     * <p>Голосовать каталогом здесь нельзя: такие образы не описывают себя вообще, а каталог
      * другого формата того же размера читается по сдвинутой раскладке и даёт мусор вместо
-     * имён файлов. Поэтому B.01 узнаётся по подписи и признаку в {@link KdiImageReader#isB01}.
+     * имён файлов. Поэтому образ узнаётся по подписи и признаку в {@link #hasLoader(byte[])}.
      *
      * @param fileName имя файла образа
      * @return профиль раскладки образа «Специалиста MX» на 800 КБ
      */
-    private static DiskProfile b01Profile(final String fileName) {
-        return new DiskProfile("B.01 Specialist MX — " + fileName,
-                80, 2, 5, 1024, B01_SYSTEM_TRACKS, 2048, 128, null, B01_DIR_OFFSET);
+    private static DiskProfile loaderProfile(final String fileName) {
+        return new DiskProfile("Specialist MX (loader) — " + fileName,
+                80, 2, 5, 1024, LOADER_SYSTEM_TRACKS, 2048, 128, null, LOADER_DIR_OFFSET);
     }
 
     /**
-     * Собирает линейный образ из записи B.01.
+     * Собирает линейный образ из образа с загрузчиком в начале файла.
      *
-     * <p>В файле записи B.01 первые 32 байта — загрузчик «Корвета», наложенный поверх начала
+     * <p>В таком файле первые 32 байта — загрузчик, наложенный поверх начала
      * образа. Данные диска начинаются с байта 32 файла, поэтому образ сдвигается на 32 байта
      * назад: байты {@code [32..819199]} становятся байтами {@code [0..819167]}, длина образа
      * остаётся {@code 819168} байт.
      *
      * <p>После сдвига каталог CP/M оказывается на 20 448 — ровно там, куда его ставит
-     * {@link DiskProfile#getDirOffset()} профиля записи B.01, а номера блоков в каталоге
+     * {@link DiskProfile#getDirOffset()} профиля, а номера блоков в каталоге
      * отсчитываются уже от начала сдвинутого образа. Сами байты загрузчика копируются обратно
      * на места {@code 0..31}: они лежат внутри последней системной дорожки, на чтение каталога
      * и файлов не влияют, но с ними картинка диска в отладчике остаётся узнаваемой.
      *
-     * @param image байты файла записи B.01
+     * @param image байты файла образа с загрузчиком
      * @return линейный образ «Специалиста MX» со сдвигом на 32 байта
      */
-    private static byte[] b01ToLinear(final byte[] image) {
-        final byte[] linear = Arrays.copyOfRange(image, KdiImageReader.B01_HEADER_SIZE,
-                image.length);
-        System.arraycopy(image, 0, linear, 0, KdiImageReader.B01_HEADER_SIZE);
+    private static byte[] loaderToLinear(final byte[] image) {
+        final byte[] linear = Arrays.copyOfRange(image, LOADER_SIZE, image.length);
+        System.arraycopy(image, 0, linear, 0, LOADER_SIZE);
         return linear;
     }
 
     /**
-     * Пробует прочитать заголовок контейнера KDI.
+     * Читает слово Z80 (младший байт первым).
      *
-     * @param image байты файла образа
-     * @param name  имя файла для сообщения об ошибке
-     * @return заголовок контейнера или null, если файл не KDI
+     * @param data байты
+     * @param off  смещение
+     * @return значение от 0 до 65535
      */
-    private static KdiImageReader.KdiHeader tryReadKdi(final byte[] image, final String name) {
-        try {
-            return KdiImageReader.readHeader(image, name);
-        } catch (final IOException | RuntimeException e) {
-            return null;
+    private static int word(final byte[] data, final int off) {
+        return (data[off] & 0xFF) | ((data[off + 1] & 0xFF) << 8);
+    }
+
+    /**
+     * Проверяет пару байтов, которую сверяет ПЗУ-загрузчик «Специалиста MX» перед запуском диска.
+     *
+     * <p>ПЗУ читает {@code 0x13FF} байт образа в буфер {@code 0xE400}, затем сравнивает
+     * {@code [0xF7FF]} с {@code [0xF7FE] + 1} — то есть байт {@code 0x13FF} образа с
+     * увеличенным на единицу байтом {@code 0x13FE}. Совпали — ПЗУ делает {@code CALL 0xE400}
+     * и диск стартует; не совпали — переход в ветку отказа. Байты конкретных значений не
+     * важны: подходят любые, лишь бы второй был первым плюс один.
+     *
+     * <p>Проверка отделяет диски «Специалиста MX» от прочих в том же формате: у Ориона
+     * ({@code CI.odi}, {@code C_koi8.odi}) стоит {@code 0x2A 0x39}, у образа Корвета —
+     * {@code 0xD7 0xC1}, и такая пара не сходится. Образ, пересобранный конвертером, пару
+     * получает от {@link CpmImageWriter} и проходит проверку.
+     *
+     * @param image байты образа
+     * @return true — пара сходится и диск загрузится на «Специалисте MX»
+     */
+    public static boolean hasLoaderPair(final byte[] image) {
+        if (image.length <= LOADER_PAIR_OFFSET + 1) {
+            return false;
         }
+        final int base = image[LOADER_PAIR_OFFSET] & 0xFF;
+        return ((base + 1) & 0xFF) == (image[LOADER_PAIR_OFFSET + 1] & 0xFF);
     }
 
     /**

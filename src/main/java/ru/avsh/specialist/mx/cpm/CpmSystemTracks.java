@@ -15,7 +15,7 @@ import java.util.Arrays;
  * (данные с 0x4EF — 9216 байт, хвост с 0x28EF — килобайт в 0x4C00): так эта программа
  * пишет диск сама, и результат совпадает с {@code CPM_TurboPascalZ80.odi} до байта.
  *
- * <p>Ресурс привязан к профилю {@link DiskProfile#SPECIALIST_MX_ODI_4SYS}: размер системной
+ * <p>Ресурс привязан к профилю {@link DiskProfile#SPECIALIST_MX}: размер системной
  * области (20 480) должен совпадать с ним точно. Поэтому {@link #blankImage(DiskProfile)}
  * годится только для профилей с четырьмя системными дорожками по 5×1024 байта, и GUI
  * использует его единственно с этим профилем.
@@ -45,7 +45,7 @@ public final class CpmSystemTracks {
         try (final InputStream stream = Constants.getResourceAsStream(RESOURCE).orElseThrow(
                   () -> new FileNotFoundException("в ресурсах нет " + RESOURCE))) {
 
-            final byte[] tracks = new byte[DiskProfile.SPECIALIST_MX_ODI_4SYS.getSystemAreaSize()];
+            final byte[] tracks = new byte[DiskProfile.SPECIALIST_MX.getSystemAreaSize()];
             int read = 0;
             while (read < tracks.length) {
                 final int count = stream.read(tracks, read, tracks.length - read);

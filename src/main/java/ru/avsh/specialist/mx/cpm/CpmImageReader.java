@@ -32,7 +32,7 @@ import java.util.*;
  * вычисляется как {@code maxRecordsPerEntry / 128 - 1} = 1, тогда как писатель
  * ({@link CpmImageWriter}) эту маску в номер экстента не закладывает. Такие образы
  * читались бы неверно — поэтому раскладки с блоком 4096 в {@link DiskProfileFactory}
- * нет, а профиль, пришедший из заголовка KDI или «Ориона», остаётся на совести
+ * нет, а профиль, объявленный в первом секторе образа, остаётся на совести
  * того, кто его объявил.
  *
  * @author -=AVSh=-
@@ -41,7 +41,7 @@ public final class CpmImageReader {
     /** Предел одной записи каталога CP/M: 16 КБ, то есть 128 записей по 128 байт. */
     private static final int MAX_RECORDS_IN_ENTRY = 128;
     /** Символы, недопустимые в имени файла на ПК: в имени CP/M они законны. */
-    private static final String INVALID_HOST_CHARS = "[\\\\/:*?\"<>|]";
+    static final String INVALID_HOST_CHARS = "[\\\\/:*?\"<>|]";
     /** Байт «свободно» в каталоге CP/M. */
     private static final int FREE_BYTE = 0xE5;
     /** Код пользователя CP/M — от 0 до 15; всё выше — уже не каталог, а данные. */
@@ -164,20 +164,6 @@ public final class CpmImageReader {
             this.fRecordCount = recordCount;
             this.fBlocks      = blocks     ;
         }
-
-        /**
-         * @return код пользователя CP/M
-         */
-        int getUser() {
-            return fUser;
-        }
-
-        /**
-         * @return имя файла в форме 8.3
-         */
-        String getFullName() {
-            return fFullName;
-        }
     }
 
     private final byte[]      fImage  ;
@@ -212,11 +198,12 @@ public final class CpmImageReader {
     /**
      * Читает файлы из образа, который уже лежит в памяти.
      *
-     * <p>Нужен контейнерам: KDI хранит линейный образ за 256-байтным заголовком
-     * (см. {@link KdiImageReader}), и отрезанное тело незачем писать на диск, чтобы прочитать.
+     * <p>Нужен, когда образ лежит в памяти не целиком: тело образа с загрузчиком в начале
+     * файла после снятия 32 байт загрузчика (см. {@link DiskProfileFactory}) либо отрезанный
+     * хвост образа с раскладкой в первом секторе — писать его на диск, чтобы прочитать, незачем.
      *
      * @param image   байты линейного образа диска
-     * @param profile раскладка образа, для KDI — построенная по его заголовку
+     * @param profile раскладка образа
      * @return список файлов в порядке появления их первых записей в каталоге
      */
     public static List<CpmFile> readAllFiles(final byte[] image, final DiskProfile profile) {

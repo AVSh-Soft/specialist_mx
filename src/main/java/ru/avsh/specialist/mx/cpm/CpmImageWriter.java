@@ -28,7 +28,7 @@ import java.util.*;
  * диски «Специалиста MX» (блок 2048) и Osborne (блок 2048) собираются верно. Для блока 4096
  * маска экстента в записи должна кодировать позицию внутри «экстента» иначе, поэтому
  * такие образы собирались бы неверно — раскладки с блоком 4096 в {@link DiskProfileFactory}
- * нет; GUI всегда пишет в {@link DiskProfile#SPECIALIST_MX_ODI_4SYS}.
+ * нет; GUI всегда пишет в {@link DiskProfile#SPECIALIST_MX}.
  *
  * @author -=AVSh=-
  */
@@ -128,20 +128,14 @@ public final class CpmImageWriter {
      */
     public void writeFiles(final List<CpmImageReader.CpmFile> files, final boolean overwrite) throws IOException {
         final Set<String> writtenInBatch = new HashSet<>();
+        // Каталог читается один раз на весь пакет. Если читать его заново перед каждым файлом,
+        // второй файл увидит каталог, куда первый уже лёг на место освобождённой записи, —
+        // и граница живых записей сдвинется, обрезав всё, что лежит за ней.
+        final byte[] dirArea = readDirArea();
         for (final CpmImageReader.CpmFile file : files) {
-            writeFileInternal(file, overwrite, writtenInBatch);
+            writeFileInternal(file, overwrite, writtenInBatch, dirArea);
         }
-    }
-
-    /**
-     * Записывает один CP/M-файл в образ.
-     *
-     * @param file      файл для записи
-     * @param overwrite true — заменять существующий файл, false — подбирать новое имя
-     * @throws IOException если на диске нет места или каталог заполнен
-     */
-    public void writeFile(final CpmImageReader.CpmFile file, final boolean overwrite) throws IOException {
-        writeFileInternal(file, overwrite, new HashSet<>());
+        writeDirArea(dirArea);
     }
 
     /**
@@ -153,6 +147,252 @@ public final class CpmImageWriter {
      * @throws IOException если на диске нет места или каталог заполнен
      */
     public void writeHostFiles(final List<File> hostFiles, final int userNumber, final boolean overwrite)
+            throws IOException {
+        // Имя с ПК приводится к верхнему регистру здесь: имена из каталога
+        // пишутся обратно как есть, чтобы не менять байты записи диска.
+        writeFiles(toCpmFiles(hostFiles, userNumber), overwrite);
+    }
+
+    /**
+     * Возвращает имена из списка файлов с ПК, которые уже есть в образе в этой области
+     * пользователя — то, из-за чего вызывающая сторона должна спросить, заменить файлы
+     * или дописать копии.
+     *
+     * <p>Сравнение идёт по имени, которое файл получит в каталоге ({@link #cpmNameKey}):
+     * {@code TurboPascalLongName.com} и {@code TURBO.COM} — одно и то же имя 8.3, и без
+     * приведения к нему {@code writeFiles} молча дописал бы копию.
+     *
+     * <p>Файлы, совпавшие друг с другом внутри самого списка, тоже попадают в результат:
+     * {@code LONGFILE1.TXT} и {@code LONGFILE2.TXT} усекаются до одного {@code LONGFILE.TXT},
+     * и без вопроса второй молча получил бы {@code LONGFILE~1.TXT} — то, чего пользователь
+     * не выбирал.
+     *
+     * @param hostFiles  файлы с ПК
+     * @param userNumber номер области пользователя CP/M
+     * @return имена в форме 8.3, по одному разу, в порядке появления в списке
+     */
+    public List<String> findNameConflicts(final List<File> hostFiles, final int userNumber) {
+        final Set<String> existing = new HashSet<>();
+        for (final String name : listFileNames(userNumber)) {
+            existing.add(cpmNameKey(name));
+        }
+        final List<String> conflicts = new ArrayList<>();
+        final Set<String> seenInBatch = new HashSet<>();
+        for (final File hostFile : hostFiles) {
+            if ((hostFile == null) || !hostFile.isFile()) {
+                continue;
+            }
+            final String key = cpmNameKey(hostFile.getName());
+            if ((existing.contains(key) || !seenInBatch.add(key)) && !conflicts.contains(key)) {
+                conflicts.add(key);
+            }
+        }
+        return conflicts;
+    }
+
+    /**
+     * Проверяет, что каждый файл с ПК нашёлся в каталоге образа.
+     *
+     * <p>Сверяется по ключу 8.3, а не по сырому имени: после записи имя могло поменяться
+     * (приведение к 8.3, суффикс {@code ~N}), но база и расширение должны совпасть.
+     *
+     * @param hostFiles файлы с ПК (папки пропускаются, как и в {@link #writeHostFiles})
+     * @param readBack  файлы, прочитанные из готового образа
+     * @param overwrite true — режим замены, иначе имена могли получить суффикс
+     * @return true — все файлы на месте
+     */
+    public static boolean containsHostFiles(final List<File>                  hostFiles,
+                                            final List<CpmImageReader.CpmFile> readBack,
+                                            final boolean                     overwrite) {
+        final Set<String> written = new HashSet<>();
+        for (final CpmImageReader.CpmFile file : readBack) {
+            written.add(cpmNameKey(file.getName()));
+        }
+        for (final File hostFile : hostFiles) {
+            if ((hostFile == null) || !hostFile.isFile()) {
+                continue;
+            }
+            final String key   = cpmNameKey(hostFile.getName());
+            final String alias = withCopySuffix(key);
+            if (!written.contains(key) && !(!overwrite && written.contains(alias))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Сохраняет итоговый образ на диск.
+     *
+     * @param targetFile файл, куда пишется образ
+     * @throws IOException если файл не удаётся записать
+     */
+    public void saveTo(final File targetFile) throws IOException {
+        Files.write(targetFile.toPath(), fImage);
+    }
+
+    /**
+     * Проверяет, что образ можно принять для дозаписи файлов.
+     *
+     * <p>Кроме существования и защиты от записи проверяется, что образ читается по нужной
+     * раскладке: у «Специалиста MX» с двумя и с четырьмя системными дорожками размер одинаков,
+     * а каталог стоит по разному смещению, поэтому одной длины мало. Образ, у которого по
+     * этой раскладке не читается ни одного файла, отклоняется — писать в него значило бы
+     * разложить записи по чужим блокам.
+     *
+     * @param image   файл образа
+     * @param profile раскладка, в которую собираемся писать
+     * @return null, если образ годен, иначе текст причины для показа пользователю
+     */
+    public static String checkAppendable(final File image, final DiskProfile profile) {
+        if (!image.isFile()) {
+            return String.format("Файл образа не найден: %s", image.getPath());
+        }
+        if (!image.canWrite()) {
+            return String.format("Файл образа защищён от записи: %n%s", image.getPath());
+        }
+        final String result = String.format(
+                "Неверный формат образа: %s (%d байт)%n%n"
+                        + "Добавлять файлы можно только в образ \"%s\" размером %d байт.",
+                image.getName(), image.length(), profile.getName(), profile.getImageSize());
+        if (image.length() != (long) profile.getImageSize()) {
+            return result;
+        }
+        try {
+            final byte[] data = Files.readAllBytes(image.toPath());
+
+            // Пара байтов загрузчика проверяется первой: она отвечает на вопрос «запустится
+            // ли диск на «Специалисте MX»», и для дозаписи он важнее «есть ли каталог CP/M».
+            // Диск другой машины дописывать нельзя: загрузчик в нём останется чужим, и образ
+            // так и не загрузится — конвертер для этого и существует.
+            //
+            // В сообщении не называются ни проверяемое смещение, ни сами байты: пользователю
+            // оно ничего не даёт, а подсказку «какие два байта правят диск» он получает даром.
+            if (!DiskProfileFactory.hasLoaderPair(data)) {
+                return String.format(
+                        "Файл образа не подходит: %s%n%n"
+                                + "Это не образ от «Специалиста MX»: его загрузчик эмулятор "
+                                + "не примет, и такой диск не запустится. Дописывать в него "
+                                + "файлы нельзя — сначала пересоберите его конвертером.",
+                        image.getName());
+            }
+
+            // Настоящая проверка формата — у фабрики: она же смотрит, что по смещению каталога
+            // лежат записи каталога CP/M, а не файловая система другого вида (диск другой ОС в .odi).
+            final DiskProfile detected = DiskProfileFactory.detect(image);
+            if (!detected.getName().equals(profile.getName())) {
+                return result;
+            }
+            if (new CpmImageReader(image, profile).readAllFiles().isEmpty()) {
+                return result;
+            }
+        } catch (final IOException e) {
+            return String.format("Файл образа не подходит: %s%n%n%s", image.getName(), e.getMessage());
+        } catch (final RuntimeException e) {
+            return String.format("Не удалось прочитать образ: %s%n%s", image.getName(), e);
+        }
+        return null;
+    }
+
+    /**
+     * Возвращает итоговый образ целиком — например, чтобы перечитать каталог после записи.
+     *
+     * @return содержимое образа
+     */
+    public byte[] getImageData() {
+        return fImage.clone();
+    }
+
+    /**
+     * Возвращает число живых записей каталога: освобождённые записи и хвост чужого кода
+     * (у Osborne 1) не считаются.
+     *
+     * @return число записей каталога, занятых файлами
+     */
+    public int getUsedDirEntries() {
+        final byte[] dirArea = readDirArea();
+        final int limit = liveEntriesLimit(dirArea, fProfile.getDirEntries());
+        int used = 0;
+        for (int i = 0; i < limit; i++) {
+            final int status = dirArea[i * DIR_ENTRY_SIZE] & 0xFF;
+            if (status != (FREE_BYTE & 0xFF)) {
+                used++;
+            }
+        }
+        return used;
+    }
+
+    /**
+     * Возвращает число записей каталога этой раскладки — верхняя граница занятости.
+     *
+     * @return число записей каталога
+     */
+    public int getDirEntries() {
+        return fProfile.getDirEntries();
+    }
+
+    /**
+     * Возвращает логическую область каталога этого образа: блоки каталога по раскладке
+     * профиля, собранные подряд и дополненные байтом «свободно».
+     *
+     * <p>Нужен вызывающей стороне и проверкам, чтобы найти в каталоге конкретную запись
+     * (например, ту, что CP/M только что пометила удалённой), не зная вручную, где он
+     * лежит в файле.
+     *
+     * @return копия байтов области каталога
+     */
+    public byte[] getDirAreaRaw() {
+        return readDirArea();
+    }
+
+    /**
+     * Возвращает имена файлов указанной области пользователя, которые уже есть в образе
+     * (в форме 8.3 без дополняющих пробелов).
+     *
+     * <p>Нужен вызывающей стороне, чтобы спросить, что делать с совпадающими именами,
+     * до того как пакет начнут писать: внутри {@link #writeFiles(List, boolean)} режим
+     * один на весь пакет, а файлы приходят с ПК в произвольном порядке.
+     *
+     * @param userNumber номер области пользователя CP/M
+     * @return имена в верхнем регистре, например {@code README.TXT}; экстенты одного файла
+     *         дают одно имя
+     */
+    public Set<String> listFileNames(final int userNumber) {
+        final Set<String> names = new HashSet<>();
+        final int user = userNumber & MAX_USER_NUMBER;
+        final byte[] dirArea = readDirArea();
+        final int limit = liveEntriesLimit(dirArea, fProfile.getDirEntries());
+        for (int i = 0; i < limit; i++) {
+            final int off = i * DIR_ENTRY_SIZE;
+            final int status = dirArea[off] & 0xFF;
+            if (status != user) {
+                continue;
+            }
+            final StringBuilder name = new StringBuilder(12);
+            for (int j = 1; j <= 8; j++) {
+                name.append((char) (dirArea[off + j] & 0x7F));
+            }
+            final String base = name.toString().trim();
+            name.setLength(0);
+            for (int j = 9; j <= 11; j++) {
+                name.append((char) (dirArea[off + j] & 0x7F));
+            }
+            final String ext = name.toString().trim();
+            names.add((ext.isEmpty() ? base : base + "." + ext).toUpperCase(Locale.ROOT));
+        }
+        return names;
+    }
+
+    /**
+     * Приводит файлы с ПК к CP/M-файлам: папки пропускаются, имя — в верхнем регистре,
+     * «только чтение» берётся у файла на ПК.
+     *
+     * @param hostFiles  файлы с ПК
+     * @param userNumber номер области пользователя CP/M
+     * @return CP/M-файлы для записи
+     * @throws IOException если файл с ПК не читается
+     */
+    private static List<CpmImageReader.CpmFile> toCpmFiles(final List<File> hostFiles, final int userNumber)
             throws IOException {
         final List<CpmImageReader.CpmFile> cpmFiles = new ArrayList<>();
         for (final File hostFile : hostFiles) {
@@ -170,17 +410,43 @@ public final class CpmImageWriter {
                     data
             ));
         }
-        writeFiles(cpmFiles, overwrite);
+        return cpmFiles;
     }
 
     /**
-     * Сохраняет итоговый образ на диск.
+     * Приводит имя файла к ключу сравнения: 8.3, верхний регистр, с заменой символов так же,
+     * как их заменяет читатель: символ {@code |} в каталоге читается как {@code _},
+     * и сверка должна видеть оба одинаково.
      *
-     * @param targetFile файл, куда пишется образ
-     * @throws IOException если файл не удаётся записать
+     * @param name имя файла
+     * @return ключ в виде {@code NAME.EXT}
      */
-    public void saveTo(final File targetFile) throws IOException {
-        Files.write(targetFile.toPath(), fImage);
+    private static String cpmNameKey(final String name) {
+        final String[] parts = format83Name(name);
+        return parts[0].trim()
+                         .replaceAll(CpmImageReader.INVALID_HOST_CHARS, "_")
+                         .toUpperCase(Locale.ROOT)
+                + "."
+                + parts[1].trim()
+                          .replaceAll(CpmImageReader.INVALID_HOST_CHARS, "_")
+                          .toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * Имя, под которым окажется файл при выборе «дописать копию».
+     *
+     * @param key ключ {@code NAME.EXT}
+     * @return ключ копии {@code NAME~1.EXT}
+     */
+    private static String withCopySuffix(final String key) {
+        final int    dot   = key.lastIndexOf('.');
+        final String base  = (dot >= 0) ? key.substring(0, dot) : key;
+        final String ext   = (dot >= 0) ? key.substring(dot + 1) : "";
+        final String suffix = "~1";
+        final String prefix = (base.length() > 8 - suffix.length())
+                ? base.substring(0, 8 - suffix.length())
+                : base;
+        return prefix + suffix + "." + ext;
     }
 
     /**
@@ -189,14 +455,13 @@ public final class CpmImageWriter {
      * @param file           файл для записи
      * @param overwrite      true — заменять существующий файл
      * @param writtenInBatch имена, уже записанные в текущем пакете
+     * @param dirArea        область каталога, общая на весь пакет
      * @throws IOException если на диске нет места или каталог заполнен
      */
     private void writeFileInternal(final CpmImageReader.CpmFile file,
                                    final boolean overwrite,
-                                   final Set<String> writtenInBatch) throws IOException {
-        // Считываем область каталога: записи лежат подряд с шагом 32 байта от начала каталога
-        final byte[] dirArea = readDirArea();
-
+                                   final Set<String> writtenInBatch,
+                                   final byte[] dirArea) throws IOException {
         // Форматируем базовое имя в 8.3
         final String[] nameExt = format83Name(file.getName());
         final int user = file.getUserNumber() & MAX_USER_NUMBER;
@@ -357,19 +622,12 @@ public final class CpmImageWriter {
             }
             recordsLeft -= recordsInThisEntry;
         }
-
-        writeDirArea(dirArea);
     }
 
     private byte[] readDirArea() {
         final byte[] dirArea = new byte[fProfile.getDirEntries() * DIR_ENTRY_SIZE];
         Arrays.fill(dirArea, FREE_BYTE);
 
-        // Первая запись с кодом пользователя вне 0–15 — это уже не каталог, а чужие байты
-        // (у Osborne 1 за живыми записями идёт код программы). Всё, что стоит за ней, при
-        // пересборке остаётся пометками «свободно»: иначе освобождение такой «записи»
-        // записало бы в каталог обрывки кода на месте удалённого файла.
-        int entries = fProfile.getDirEntries();
         final int dirBlocks = dirBlocksCount();
         int copied = 0;
         for (int b = 0; (b < dirBlocks) && (copied < dirArea.length); b++) {
@@ -377,14 +635,44 @@ public final class CpmImageWriter {
             final int len = Math.min(block.length, dirArea.length - copied);
             System.arraycopy(block, 0, dirArea, copied, len);
             copied += len;
-            for (int i = 0; (i * DIR_ENTRY_SIZE) < copied; i++) {
-                if ((dirArea[i * DIR_ENTRY_SIZE] & 0xFF) > MAX_USER_NUMBER) {
-                    entries = Math.min(entries, i);
-                }
+        }
+
+        final int entries = liveEntriesLimit(dirArea, fProfile.getDirEntries());
+        // Всё, что стоит за последней живой записью и уже помечено «свободно», остаётся
+        // пометками: это места удалённых файлов. Если же там стоит код пользователя вне 0–15
+        // (у Osborne 1 за живыми записями идёт код программы), эти байты не записи каталога,
+        // и трогать их нельзя — освобождение такой «записи» записало бы в каталог обрывки кода.
+        for (int i = entries; i < fProfile.getDirEntries(); i++) {
+            final int status = dirArea[i * DIR_ENTRY_SIZE] & 0xFF;
+            if ((status > MAX_USER_NUMBER) && (status != (FREE_BYTE & 0xFF))) {
+                Arrays.fill(dirArea, i * DIR_ENTRY_SIZE, dirArea.length, FREE_BYTE);
+                break;
             }
         }
-        Arrays.fill(dirArea, entries * DIR_ENTRY_SIZE, dirArea.length, FREE_BYTE);
         return dirArea;
+    }
+
+    /**
+     * Возвращает номер записи, следующей за последней живой записью каталога.
+     *
+     * <p>Пометку {@code 0xE5} записью каталога считать нельзя: CP/M ставит её на месте
+     * удалённого файла где угодно в каталоге. Из-за этого хвостом считалась первая же
+     * освобождённая запись, и всё, что стояло за ней (в том числе только что добавленные
+     * файлы), при следующей записи затиралось байтом {@code 0xE5}.
+     *
+     * @param dirArea байты области каталога
+     * @param limit   число записей в профиле
+     * @return номер первой записи за последней живой ({@code limit}, если за ней ничего нет)
+     */
+    private static int liveEntriesLimit(final byte[] dirArea, final int limit) {
+        int lastLive = -1;
+        for (int i = 0; i < limit; i++) {
+            final int status = dirArea[i * DIR_ENTRY_SIZE] & 0xFF;
+            if (status <= MAX_USER_NUMBER) {
+                lastLive = i;
+            }
+        }
+        return lastLive + 1;
     }
 
     /**
@@ -426,7 +714,11 @@ public final class CpmImageWriter {
     }
 
     /**
-     * Помечает занятыми блоки, на которые ссылаются все живые записи каталога.
+     * Помечает занятыми блоки, на которые ссылаются записи каталога.
+     *
+     * <p>Удалённые записи тоже держат блоки до тех пор, пока их не отдадут новому файлу:
+     * {@code $$$.SUB} остаётся в каталоге со {@code 0xE5} и ссылкой на блок. Если такой блок
+     * не отметить, новый файл получит тот же номер, и данные в нём затрёт чужие.
      *
      * @param dirArea    байты области каталога
      * @param usedBlocks отметки занятости блоков
@@ -435,14 +727,11 @@ public final class CpmImageWriter {
         for (int i = 0; i < fProfile.getDirEntries(); i++) {
             final int off    = i * DIR_ENTRY_SIZE ;
             final int status = dirArea[off] & 0xFF;
-            // Запись с кодом пользователя вне 0–15 — не запись каталога, а чужие байты:
-            // на Osborne 1 за живыми записями идёт код программы. Номера блоков из такой
-            // «записи» пометили бы занятыми произвольные блоки диска, поэтому поиск
-            // останавливается на первой же такой записи.
-            if (status > MAX_USER_NUMBER) {
-                break;
-            }
-            if (status == (FREE_BYTE & 0xFF)) {
+            // Удалённая CP/M запись (0xE5) блоки ещё держит: у «Специалиста MX» после последнего
+            // живого файла так лежит $$$.SUB. Отдавать её блок новому файлу нельзя — иначе два
+            // файла получат один блок. Записи, освобождённые текущей перезаписью, в этом
+            // проходе блоков уже не несут: их обнуляет collectFileSlots.
+            if ((status > MAX_USER_NUMBER) && (status != (FREE_BYTE & 0xFF))) {
                 continue;
             }
             for (final int blk : readEntryBlocks(dirArea, off)) {
@@ -492,11 +781,11 @@ public final class CpmImageWriter {
             final int off = i * DIR_ENTRY_SIZE;
             if (((dirArea[off] & 0xFF) == user) && matchesName(dirArea, off, name, ext)) {
                 slots.add(i);
-                // Стирается только байт статуса: на дисках «Специалиста MX» снесённые удалением
-                // записи ($$$.SUB от SUBMIT.COM) выглядят именно так — 0xE5 в статусе, освобождённые
-                // ссылки на блоки на своих местах. Заполнять всю запись 0xE5 было бы расхождением
-                // с BDOS и портило бы побайтную сверку пересобранного образа с эталоном.
+                // Стирается байт статуса и ссылки на блоки: запись удалена, её блоки свободны
+                // для новой версии этого же файла. Имя оставляется — на дисках «Специалиста MX»
+                // снесённые удалением записи ($$$.SUB от SUBMIT.COM) выглядят именно так.
                 dirArea[off] = FREE_BYTE;
+                Arrays.fill(dirArea, off + 16, off + DIR_ENTRY_SIZE, (byte) 0x00);
             }
         }
         return slots;
@@ -547,40 +836,34 @@ public final class CpmImageWriter {
     }
 
     /**
-     * Находит первую свободную запись каталога начиная с {@link #firstFreeCandidate(byte[])}.
+     * Находит свободную запись каталога.
+     *
+     * <p>Сначала отдаётся первая свободная запись после последней живой — так ищет место сам BDOS.
+     * Если её нет, свободное место ищется <b>по всему</b> каталогу: CP/M оставляет {@code 0xE5}
+     * на месте удалённых файлов, и эти места и надо занимать, иначе дозапись в почти полный
+     * каталог не проходит, хотя места в нём сколько угодно.
      *
      * @param dirArea байты области каталога
-     * @return номер записи или -1, если каталог заполнен
+     * @return номер записи или -1, если каталог действительно заполнен
      */
     private int findFreeDirSlot(final byte[] dirArea) {
-        for (int i = firstFreeCandidate(dirArea); i < fProfile.getDirEntries(); i++) {
-            if ((dirArea[i * DIR_ENTRY_SIZE] & 0xFF) == (FREE_BYTE & 0xFF)) {
-                return i;
+        final int limit = fProfile.getDirEntries() * DIR_ENTRY_SIZE;
+        // Отсчёт начинается сразу после последней живой записи: так разместил бы файл сам BDOS.
+        // Хвост Osborne 1 (код программы вместо записей) сюда не попадает — он вне 0–15 и не
+        // считается живым; 0xE5 в нём от пометок «свободно» неотличим, поэтому первый проход
+        // его и не смотрит, а второй — только когда других мест не осталось.
+        final int first = liveEntriesLimit(dirArea, fProfile.getDirEntries());
+        for (int i = first * DIR_ENTRY_SIZE; (i + DIR_ENTRY_SIZE) <= limit; i += DIR_ENTRY_SIZE) {
+            if ((dirArea[i] & 0xFF) == (FREE_BYTE & 0xFF)) {
+                return i / DIR_ENTRY_SIZE;
+            }
+        }
+        for (int i = 0; (i + DIR_ENTRY_SIZE) <= limit; i += DIR_ENTRY_SIZE) {
+            if ((dirArea[i] & 0xFF) == (FREE_BYTE & 0xFF)) {
+                return i / DIR_ENTRY_SIZE;
             }
         }
         return -1;
-    }
-
-    /**
-     * Возвращает номер записи, с которой можно искать свободные места: сразу после последней
-     * живой записи каталога.
-     *
-     * Признак — код пользователя больше 15: так выглядит хвост каталога Osborne 1, где после
-     * записей идёт код программы. Байты этого кода вперемешку с {@code 0xE5} не отличить от
-     * пометок «свободно», и запись в такой хвост испортила бы данные. Если хвоста нет, поиск
-     * начинается с нулевой записи, и свободное место ищется по всему каталогу, в том числе
-     * после последней живой записи, — так разместил бы файл сам BDOS.
-     *
-     * @param dirArea байты области каталога
-     * @return номер записи (0, если каталог пуст)
-     */
-    private int firstFreeCandidate(final byte[] dirArea) {
-        for (int i = 0; i < fProfile.getDirEntries(); i++) {
-            if ((dirArea[i * DIR_ENTRY_SIZE] & 0xFF) > MAX_USER_NUMBER) {
-                return i;
-            }
-        }
-        return 0;
     }
 
     /**
@@ -615,13 +898,13 @@ public final class CpmImageWriter {
     }
 
     /**
-     * Приводит имя файла к форме 8.3: верхний регистр, допустимые символы CP/M, дополнение
-     * пробелами.
+     * Приводит имя файла к форме 8.3: допустимые символы CP/M, дополнение пробелами.
+     * Регистр не меняется — его приводит вызывающая сторона.
      *
      * @param rawName исходное имя
      * @return имя и расширение, каждое дополнено пробелами до 8 и 3 символов
      */
-    private String[] format83Name(final String rawName) {
+    private static String[] format83Name(final String rawName) {
         // Имя из каталога пишется обратно как есть, вместе с регистром: в microdos.kdi есть
         // файл «aa», и перевод в верхний регистр менял его на «AA» при круговой сверке —
         // запись с другим регистром CP/M находит по тому же имени, но байты каталога

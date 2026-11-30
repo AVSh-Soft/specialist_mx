@@ -5,14 +5,15 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Разбирает образ диска, у которого формат объявлен в первом секторе, — так называемый
- * «Орион-стандарт»: параметры диска (DPH/DPB) прямо в начале файла.
+ * Разбирает сырой образ диска CP/M, у которого раскладка объявлена в первом секторе:
+ * блок параметров диска (DPB) CP/M 2.2 лежит прямо в начале файла.
  *
  * <p>Такие образы встречаются под расширением {@code .kdi} (каталог 8020: {@code cpm80.kdi},
- * {@code Ep.kdi}, {@code Games01..09.kdi} и д.), но контейнером KDI они не являются: у контейнера
- * 256-байтный заголовок с адресами загрузки и таблицей перемежения, а здесь первые байты — это
- * обычный первый сектор образа. Признак — код загрузчика {@code 0x80} в первом байте и связный
- * блок параметров диска CP/M 2.2 на смещении 16.
+ * {@code Ep.kdi}, {@code Games01..09.kdi} и д.): контейнером KDI они не являются — по
+ * исторической справке KDI это сырой посекторный дамп без заголовка. Здесь первые байты —
+ * обычный первый сектор образа, содержимое диска начинается с нуля файла. Признак — код
+ * загрузчика {@code 0x80} в первом байте и связный блок параметров диска CP/M 2.2 на
+ * смещении 16.
  *
  * <p><b>Заголовок не сдвигает тело.</b> Байты {@code 0..31} лежат на своих местах в образе:
  * это содержимое первого блока, поэтому каталог и все смещения считаются от начала файла,
@@ -45,15 +46,14 @@ import java.util.List;
  * одностороннего диска, а не 80 цилиндров двустороннего. У {@code microdos.kdi} {@code OFS = 3}
  * и каталог на 15 360, где лежит первая запись {@code BASHE.BAS}.
  *
- * <p>Контрольной суммы в заголовке нет: ни сумма байтов, ни сумма со слагаемым KDI
- * ({@code 0x66}), ни XOR с байтом 31 не дают совпадения ни на одном образе. Проверка
- * «Орион-стандарта» по утилите Black Cat'а опирается, видимо, на другие правила, и пока
- * они не известны, узнавать заголовок приходится по связности DPB и по каталогу, который
- * действительно начинается с объявленного места.
+ * <p>Контрольной суммы в заголовке нет: ни сумма байтов, ни сумма со слагаемым {@code 0x66},
+ * ни XOR с байтом 31 не дают совпадения ни на одном образе. Поэтому узнавать раскладку
+ * приходится по связности DPB и по каталогу, который действительно начинается с объявленного
+ * места.
  *
  * @author -=AVSh=-
  */
-final class OrionImageReader {
+final class CpmHeaderImageReader {
     /** Смещение блока параметров диска: он лежит в первом секторе образа. */
     private static final int DPB_OFFSET = 16;
     /** Смещение поля {@code OFS} — числа системных дорожек одной стороны. */
@@ -80,7 +80,7 @@ final class OrionImageReader {
     /**
      * Конструктор.
      */
-    private OrionImageReader() {
+    private CpmHeaderImageReader() {
         //
     }
 
@@ -88,13 +88,14 @@ final class OrionImageReader {
      * Проверяет, что первый сектор файла описывает формат диска CP/M и файл является образом.
      *
      * <p>Признаки проверяются вместе, потому что по отдельности каждый встречается и в чужих
-     * файлах: у контейнера KDI на смещении 16 лежит мусор, у записи B.01 — код загрузчика.
+     * файлах: у образа с загрузчиком в начале файла на смещении 16 лежит код загрузчика,
+     * а у линейного образа — произвольные байты первого блока.
      *
      * @param image байты файла образа
      * @param name  имя файла для сообщения
      * @return true — образ объявляет свой формат в первом секторе
      */
-    static boolean isOrionImage(final byte[] image, final String name) {
+    static boolean isCpmHeaderImage(final byte[] image, final String name) {
         if ((image.length <= DPB_OFFSET) || (image[0] != (byte) 0x80)) {
             return false;
         }
@@ -116,7 +117,7 @@ final class OrionImageReader {
      */
     static DiskProfile readProfile(final byte[] image, final String name) throws IOException {
         if ((image.length <= DPB_OFFSET) || (image[0] != (byte) 0x80)) {
-            throw new IOException("Не «Орион-образ»: нет кода загрузчика 0x80 в первом байте (" + name + ")");
+            throw new IOException("Не «CP/M-образ с раскладкой в первом секторе»: нет кода загрузчика 0x80 в первом байте (" + name + ")");
         }
         return buildProfile(image, name);
     }
@@ -166,26 +167,26 @@ final class OrionImageReader {
 
         if ((bsh < 3) || (bsh > 7)) {
             throw new IOException(String.format(
-                    "«Орион-образ»: BSH=%d вне диапазона 3..7 (%s)", bsh, name));
+                    "«CP/M-образ с раскладкой в первом секторе»: BSH=%d вне диапазона 3..7 (%s)", bsh, name));
         }
         final int blockSize = RECORD_SIZE << bsh;
         // BLM — маска младших разрядов номера записи в блоке: число записей всегда степень двойки.
         if (blm != ((blockSize / RECORD_SIZE) - 1)) {
             throw new IOException(String.format(
-                    "«Орион-образ»: BLM=%02X не согласован с BSH=%d (блок %d байт) (%s)",
+                    "«CP/M-образ с раскладкой в первом секторе»: BLM=%02X не согласован с BSH=%d (блок %d байт) (%s)",
                     blm, bsh, blockSize, name));
         }
         // Байт 8 — признак формата, а не дубль OFS: у microdos OFS=3, а там всё равно 1.
         if ((spt <= 0) || (cylinders == 0) || (sectorsPerSide == 0)
                 || ((spt % sectorsPerSide) != 0) || (byteAt(image, MARK_OFFSET) != 1)) {
             throw new IOException(String.format(
-                    "«Орион-образ»: геометрия не согласована — SPT=%d, секторов на дорожке %d, "
+                    "«CP/M-образ с раскладкой в первом секторе»: геометрия не согласована — SPT=%d, секторов на дорожке %d, "
                             + "цилиндров %d, байт 8 = %d (%s)",
                     spt, sectorsPerSide, cylinders, byteAt(image, MARK_OFFSET), name));
         }
         if (((drm + 1) > MAX_DIR_ENTRIES) || ((dsm + 1) > MAX_BLOCKS)) {
             throw new IOException(String.format(
-                    "«Орион-образ»: параметры за пределами CP/M 2.2 — записей каталога %d, блоков %d (%s)",
+                    "«CP/M-образ с раскладкой в первом секторе»: параметры за пределами CP/M 2.2 — записей каталога %d, блоков %d (%s)",
                     drm + 1, dsm + 1, name));
         }
 
@@ -199,7 +200,7 @@ final class OrionImageReader {
         // где и лежит первая запись BASHE.BAS.
         if ((ofs <= 0) || ((ofs * sideSize) >= length)) {
             throw new IOException(String.format(
-                    "«Орион-образ»: системных дорожек %d при образе %d байт (%s)",
+                    "«CP/M-образ с раскладкой в первом секторе»: системных дорожек %d при образе %d байт (%s)",
                     ofs, length, name));
         }
         final int dirOffset = ofs * sideSize;
@@ -213,7 +214,7 @@ final class OrionImageReader {
             sides = 2;
         } else {
             throw new IOException(String.format(
-                    "«Орион-образ»: по смещениям %d и %d нет каталога CP/M (%s)",
+                    "«CP/M-образ с раскладкой в первом секторе»: по смещениям %d и %d нет каталога CP/M (%s)",
                     dirOffset, dirOffset + sideSize, name));
         }
 
@@ -222,7 +223,7 @@ final class OrionImageReader {
             // а каталог и все блоки, на которые он ссылается, лежат целиком.
             if ((length - (length % sideSize)) <= sideSize) {
                 throw new IOException(String.format(
-                        "«Орион-образ»: образ %d байт не кратен дорожке %d байт (%s)",
+                        "«CP/M-образ с раскладкой в первом секторе»: образ %d байт не кратен дорожке %d байт (%s)",
                         length, sideSize, name));
             }
         }
@@ -231,16 +232,16 @@ final class OrionImageReader {
         final int tracks = (length + sideSize - 1) / sideSize;
         if (ofs >= tracks) {
             throw new IOException(String.format(
-                    "«Орион-образ»: системных дорожек %d при %d дорожках (%s)",
+                    "«CP/M-образ с раскладкой в первом секторе»: системных дорожек %d при %d дорожках (%s)",
                     ofs, tracks, name));
         }
 
         final String profileName = String.format(
-                "«Орион-образ» %dx%dx%dx%d (%d KB, block %d, %d dir, %d sys) — %s",
+                "«CP/M-образ с раскладкой в первом секторе» %dx%dx%dx%d (%d KB, block %d, %d dir, %d sys) — %s",
                 tracks, sides, sectorsPerSide, sectorSize, length / 1024,
                 blockSize, drm + 1, ofs, name);
 
-        return DiskProfile.of(profileName, tracks, sides, sectorsPerSide, sectorSize, ofs,
+        return new DiskProfile(profileName, tracks, sides, sectorsPerSide, sectorSize, ofs,
                 blockSize, drm + 1, null, 0);
     }
 

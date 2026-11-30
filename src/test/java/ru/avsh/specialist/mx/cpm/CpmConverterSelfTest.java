@@ -4,218 +4,252 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+/**
+ * Проверка конвертера CP/M на настоящих образах дисков.
+ *
+ * <p>Каждый эталонный образ из {@code src/test/resources/cpm} прогоняется по одному сценарию:
+ * файл читается через {@link CpmImageReader}, пересобирается через {@link CpmImageWriter}
+ * в образ «Специалиста MX» (800 КБ, 4 системные дорожки), затем снова читается и сверяется
+ * побайтно с исходными данными. Дополнительно у каждого образа проверяется, что
+ * {@link DiskProfileFactory} определяет именно тот профиль, для которого образ предназначен.
+ *
+ * <p>Совет из первоисточника (передан пользователем): синтетические образы проверяют только
+ * арифметику раскладки, а реальные ловят то, что синтетика скрывает — обрыв кода после байта
+ * 0x1A в текстовых файлах, освобождённые записи (0xE5) в середине каталога, мусор в полях
+ * атрибутов, нестандартные имена с битом атрибута в старшем бите. Поэтому здесь работают
+ * только образы, снятые с настоящих дисков.
+ *
+ * @author -=AVSh=-
+ */
 public final class CpmConverterSelfTest {
+
+    /** Каталог эталонных образов. */
+    private static final String RESOURCE_DIR = "src/test/resources/cpm";
+
+    /**
+     * Эталонный образ и профиль, который для него должен определить {@link DiskProfileFactory}.
+     */
+    private static final class Sample {
+        final String      fFileName;
+        final String      fProfileName;
+        final int         fFileCount;
+        final String      fLargestFile;
+        final int         fLargestSize;
+        final boolean     fNeedsLoaderShift;
+
+        Sample(final String fileName,
+               final String profileName,
+               final int    fileCount,
+               final String largestFile,
+               final int    largestSize) {
+            this(fileName, profileName, fileCount, largestFile, largestSize, false);
+        }
+
+        /**
+         * @param needsLoaderShift true — образ с загрузчиком в начале файла: его файлы читаются
+         *                         только через {@link DiskProfileFactory#readAllFiles}, потому что
+         *                         перед разбором с начала файла снимаются 32 байта загрузчика
+         */
+        Sample(final String  fileName,
+               final String  profileName,
+               final int     fileCount,
+               final String  largestFile,
+               final int     largestSize,
+               final boolean needsLoaderShift) {
+            this.fFileName           = fileName;
+            this.fProfileName        = profileName;
+            this.fFileCount          = fileCount;
+            this.fLargestFile        = largestFile;
+            this.fLargestSize        = largestSize;
+            this.fNeedsLoaderShift   = needsLoaderShift;
+        }
+    }
+
+    /**
+     * Эталонные образы. Число файлов и размеры сняты с самих образов и служат контрольной
+     * суммой: если читатель каталога сдвинется, изменится и они.
+     *
+     * <p>По одному образу на семейство. Osborne 1 SSSD (100 КБ) в набор не входит:
+     * {@code os1syss.td0} — не образ Osborne, и собранный из него «{@code .img}» читался только
+     * потому, что профиль подгонялся под него. Держать такой эталон в наборе нельзя: он
+     * закрепляет ошибку раскладки вместо того, чтобы её ловить.
+     *
+     * <p>{@code Ep.kdi} — образ с сайта Корвета (каталог 8020): раскладка объявлена в первом
+     * секторе (блок параметров диска CP/M), каталог через две дорожки, у файла {@code EP.COM}
+     * 16 последовательных экстентов. Он проверяет чтение длинного файла, чего остальные
+     * эталоны не дают.
+     *
+     * <p>{@code bstam.img} — настоящий образ дискеты IBM 8" SSSD с дистрибутивом BSTAM
+     * от Byrom Software (256 256 байт, 77 дорожек по 26 секторов по 128 байт, две системные
+     * дорожки). Это единственный эталон с перемежением на 6 и с системной областью, размер
+     * которой не кратен блоку (6656 против 1024): без него таблица перемежения проверялась
+     * только синтетикой. В {@code RECEIVE.COM} и {@code TRANSMIT.COM} одинаковое начало
+     * ({@code c3 5e 09} — переход на общий код BIOS BSTAM), а {@code UDEC.HEX} начинается
+     * с {@code :10010300} — тот адрес, что объявлен {@code BEGIN ORG 103H} в {@code UDEC.ASM}.
+     */
+    private static final Sample[] SAMPLES = {
+            new Sample("os1sysd.img", "Osborne 1 SSDD (200 KB)", 16, "HELP.COM", 20480),
+            new Sample("bstam.img", "IBM 8\" SSSD (250 KB)", 38, "TRANSMIT.COM", 8960),
+            new Sample("CPM_TurboPascalZ80.odi", "Specialist MX (800 KB)", 31, "GRAPH.PK2", 112640),
+            new Sample("cpm_sys.kdi", "Specialist MX (loader) — cpm_sys.kdi", 21, "WSOVLY1.OVR", 34048, true),
+            new Sample("Ep.kdi", "«CP/M-образ с раскладкой в первом секторе» 160x1x5x1024 (800 KB, block 2048, 128 dir, 2 sys) — Ep.kdi",
+                    36, "EP.COM", 45312),
+    };
 
     private CpmConverterSelfTest() {
         //
     }
 
     /**
-     * Все 12 профилей и эталонный CPM_TurboPascalZ80.odi (31 файл) прошли CpmConverterSelfTest2 с
-     * первого прогона — даже парные форматы с одинаковым размером файла
-     * (800 КБ, 200 КБ Osborne/Kaypro, 180 КБ Amstrad Data/System) распознались точно и прошли побайтовую сверку.
-     * <p>
-     * Что это подтверждает в вашем коде
-     * <p>
-     * • Математика BlockLayout + CpmImageReader + CpmImageWriter теперь полностью симметрична для всех трёх режимов:
-     * • без интерлива (ODI, Kaypro II/4, Amstrad, CP/M 720 KB);
-     * • с таблицей перемежения skewTable и пересечением границ дорожек (IBM 8" SSSD, Osborne 1 SSSD/SSDD);
-     * • с экстент-маской EXM = 1 на 4-килобайтных блоках (Specialist MX ODI 800 KB, 4K block).
-     * • Скоринг каталога в DiskProfileFactory корректно разводит профили одного объёма за счёт проверки валидности
-     * записей каталога и диапазона указателей блоков, даже когда системные дорожки у синтетического образа не заполнены
-     * загрузчиком.
-     * • Реальный образ CPM_TurboPascalZ80.odi полностью пересобирается со всеми 31 файлами (включая многоэкстентный GRAPH.PK2)
-     * и запускается в эмуляторе.
-     * <p>
-     * Один практический нюанс на будущее (при работе с реальными файлами из интернета)
-     * <p>
-     * Если в GUI будут открывать образы, скачанные из сети:
-     * • Сырые посекторные дампы (.img, .odi, .dsk без заголовка) — все 12 профилей откроются сразу.
-     * • Эмуляторные контейнеры с заголовками (например, .imd от ImageDisk, .td0 от Teledisk или .dsk с 256-байтным
-     * заголовком MV - CPC / EXTENDED CPC DSK от Amstrad) — имеют размер больше сырого дампа и требуют предварительного извлечения секторов перед передачей в DiskProfileFactory.
+     * Точка входа.
+     *
+     * @param args аргументы командной строки (не используются)
+     * @throws Exception если проверка не прошла
      */
-
     public static void main(final String[] args) throws Exception {
         final Path tempDir = Files.createTempDirectory("spmx_cpm_selftest_");
+        int passed = 0;
         try {
-            // 1. Все варианты 800 КБ (.odi)
-            testProfile(tempDir, "odi_4sys", DiskProfile.SPECIALIST_MX_ODI_4SYS, true);
-            testProfile(tempDir, "odi_2sys", DiskProfile.SPECIALIST_MX_800K, false);
-            testProfileByName(tempDir, "odi_3sys", "Specialist MX / Korvet ODI (800 KB, 3 sys tracks)");
-            testProfileByName(tempDir, "odi_4k", "Specialist MX ODI (800 KB, 4K block)");
-
-            // 2. Советский 720 КБ и IBM 8"
-            testProfileByName(tempDir, "cpm_720k", "CP/M 720 KB (80x2x9x512)");
-            testProfile(tempDir, "ibm_8_sssd", DiskProfile.IBM_8_SSSD, false);
-
-            // 3. Osborne и Kaypro (включая конфликтные 200 КБ)
-            testProfileByName(tempDir, "osborne_ssdd", "Osborne 1 SSDD (200 KB)");
-            testProfileByName(tempDir, "osborne_sssd", "Osborne 1 SSSD (100 KB)");
-            testProfileByName(tempDir, "kaypro_4", "Kaypro 4 (400 KB)");
-
-            // 4. Amstrad CPC (Data vs System одинакового размера 180 КБ)
-            testProfileByName(tempDir, "amstrad_data", "Amstrad CPC Data (180 KB)");
-            testProfileByName(tempDir, "amstrad_sys", "Amstrad CPC System (180 KB)");
-
-            // 5. Эталонный диск Turbo Pascal
-            testReferenceTurboPascalDisk(tempDir);
-
-            System.out.println("CpmConverterSelfTest: OK (все 12 профилей + эталон пройдены)");
+            for (final Sample sample : SAMPLES) {
+                checkSample(tempDir, sample);
+                passed++;
+            }
         } finally {
             deleteRecursively(tempDir);
         }
-    }
-
-    private static void testProfileByName(final Path tempDir,
-                                          final String tag,
-                                          final String profileName) throws IOException {
-        final int[] knownSizes = {
-                819200, 737280, 256256, 409600, 204800, 102400, 184320
-        };
-        for (final int size : knownSizes) {
-            final File probe = tempDir.resolve("probe_" + size + ".img").toFile();
-            if (!probe.exists()) {
-                final byte[] blank = new byte[size];
-                Arrays.fill(blank, (byte) 0xE5);
-                Files.write(probe.toPath(), blank);
-            }
-            for (final DiskProfile candidate : DiskProfileFactory.candidates(probe)) {
-                if (profileName.equals(candidate.getName())) {
-                    testProfile(tempDir, tag, candidate, false);
-                    return;
-                }
-            }
-        }
-        throw new AssertionError("Профиль не найден в DiskProfileFactory: " + profileName);
-    }
-
-    private static void testProfile(final Path tempDir,
-                                    final String tag,
-                                    final DiskProfile expectedProfile,
-                                    final boolean withSystemTracks) throws IOException {
-        final CpmImageWriter writer = withSystemTracks
-                ? new CpmImageWriter(expectedProfile, true)
-                : new CpmImageWriter(expectedProfile);
-
-        final byte[] smallData = makePatternData(350, 0x11);
-        final byte[] mediumData = makePatternData(4096, 0x37);
-        final byte[] largeData = makePatternData(36000, 0x5A); // > 32 КБ: проверяет EXM=1 на блоке 4КБ
-
-        final List<CpmImageReader.CpmFile> sourceFiles = new ArrayList<>();
-        sourceFiles.add(new CpmImageReader.CpmFile("SMALL.TXT", 0, false, false, smallData));
-        sourceFiles.add(new CpmImageReader.CpmFile("MEDIUM.COM", 0, true, false, mediumData));
-        sourceFiles.add(new CpmImageReader.CpmFile("BIGFILE.DAT", 0, false, true, largeData));
-
-        writer.writeFiles(sourceFiles, false);
-
-        final File imageFile = tempDir.resolve(tag + ".img").toFile();
-        writer.saveTo(imageFile);
-
-        final DiskProfile detected = DiskProfileFactory.detect(imageFile);
-        if (!expectedProfile.getName().equals(detected.getName())) {
-            throw new AssertionError(String.format(
-                    "[%s] Неверно определён профиль: ожидался '%s', получен '%s'",
-                    tag, expectedProfile.getName(), detected.getName()));
-        }
-
-        final List<CpmImageReader.CpmFile> readBack = new CpmImageReader(imageFile, detected).readAllFiles();
-        if (readBack.size() != sourceFiles.size()) {
-            throw new AssertionError(String.format(
-                    "[%s] Неверное число файлов: ожидалось %d, прочитано %d",
-                    tag, sourceFiles.size(), readBack.size()));
-        }
-
-        for (int i = 0; i < sourceFiles.size(); i++) {
-            final CpmImageReader.CpmFile expected = sourceFiles.get(i);
-            final CpmImageReader.CpmFile actual = readBack.get(i);
-            final byte[] expBytes = expected.getData();
-            final byte[] actBytes = actual.getData();
-
-            for (int b = 0; b < expBytes.length; b++) {
-                if (expBytes[b] != actBytes[b]) {
-                    throw new AssertionError(String.format(
-                            "[%s] Расхождение в %s на смещении %d: 0x%02X != 0x%02X",
-                            tag, expected.getName(), b, expBytes[b] & 0xFF, actBytes[b] & 0xFF));
-                }
-            }
-        }
-        System.out.println("  [PASS] " + expectedProfile.getName());
+        System.out.println(String.format(
+                "CpmConverterSelfTest: OK (passed=%d failed=0)", passed));
     }
 
     /**
-     * Проверяет эталонный образ {@code CPM_TurboPascalZ80.odi}: перегоняет все файлы в новый .odi
-     * и сверяет побайтовую идентичность каждого файла (включая TURBO.COM и 110-КБ GRAPH.PK2).
+     * Прогоняет один эталонный образ: определение профиля, чтение, пересборку и сверку.
+     *
+     * @param tempDir временный каталог
+     * @param sample  эталон
+     * @throws IOException  если файл не читается или не пишется
+     * @throws AssertionError если результат не совпал с эталоном
      */
-    private static void testReferenceTurboPascalDisk(final Path tempDir) throws IOException {
-        final File refFile = Paths.get("src", "test", "resources", "cpm", "CPM_TurboPascalZ80.odi").toFile();
-        if (!refFile.isFile()) {
-            System.out.println("  [SKIP] Эталонный диск не найден по пути: " + refFile.getPath());
-            return;
+    private static void checkSample(final Path tempDir, final Sample sample) throws IOException {
+        final File source = new File(RESOURCE_DIR, sample.fFileName);
+        if (!source.isFile()) {
+            throw new AssertionError("Нет эталонного образа: " + source.getPath());
         }
 
-        final DiskProfile detected = DiskProfileFactory.detect(refFile);
-        if (!DiskProfile.SPECIALIST_MX_ODI_4SYS.getName().equals(detected.getName())) {
-            throw new AssertionError("Эталонный диск распознан неверно: " + detected.getName());
+        final DiskProfile detected = DiskProfileFactory.detect(source);
+        if (!sample.fProfileName.equals(detected.getName())) {
+            throw new AssertionError(String.format(
+                    "[%s] неверный профиль: ожидался '%s', получен '%s'",
+                    sample.fFileName, sample.fProfileName, detected.getName()));
         }
 
-        final List<CpmImageReader.CpmFile> originalFiles = new CpmImageReader(refFile, detected).readAllFiles();
-        if (originalFiles.isEmpty()) {
-            throw new AssertionError("На эталонном диске не найдено ни одного файла");
+        final List<CpmImageReader.CpmFile> original = sample.fNeedsLoaderShift
+                ? DiskProfileFactory.readAllFiles(source)
+                : new CpmImageReader(source, detected).readAllFiles();
+        if (original.size() != sample.fFileCount) {
+            throw new AssertionError(String.format(
+                    "[%s] неверное число файлов: ожидалось %d, прочитано %d",
+                    sample.fFileName, sample.fFileCount, original.size()));
         }
+        checkLargest(original, sample);
 
-        final CpmImageWriter writer = new CpmImageWriter(DiskProfile.SPECIALIST_MX_ODI_4SYS, true);
-        writer.writeFiles(originalFiles, false);
-
-        final File rebuiltFile = tempDir.resolve("rebuilt_tpas.odi").toFile();
+        final File rebuiltFile = tempDir.resolve(sample.fFileName.replace('.', '_') + "_rebuilt.odi")
+                .toFile();
+        final CpmImageWriter writer = new CpmImageWriter(DiskProfile.SPECIALIST_MX, true);
+        writer.writeFiles(original, false);
         writer.saveTo(rebuiltFile);
 
-        final List<CpmImageReader.CpmFile> rebuiltFiles = new CpmImageReader(rebuiltFile, detected).readAllFiles();
-        if (originalFiles.size() != rebuiltFiles.size()) {
-            throw new AssertionError(String.format(
-                    "Число файлов после пересборки эталона не совпало: %d != %d",
-                    originalFiles.size(), rebuiltFiles.size()));
+        if (!DiskProfile.SPECIALIST_MX.getName()
+                .equals(DiskProfileFactory.detect(rebuiltFile).getName())) {
+            throw new AssertionError("[" + sample.fFileName + "] пересобранный образ не опознан");
         }
 
-        for (int i = 0; i < originalFiles.size(); i++) {
-            final CpmImageReader.CpmFile orig = originalFiles.get(i);
-            final CpmImageReader.CpmFile copy = rebuiltFiles.get(i);
-            if (!orig.getName().equals(copy.getName()) || !Arrays.equals(orig.getData(), copy.getData())) {
-                throw new AssertionError("Файл после пересборки отличается от эталона: " + orig.getName());
+        final List<CpmImageReader.CpmFile> rebuilt = new CpmImageReader(
+                rebuiltFile, DiskProfile.SPECIALIST_MX).readAllFiles();
+        if (original.size() != rebuilt.size()) {
+            throw new AssertionError(String.format(
+                    "[%s] после пересборки %d файлов вместо %d",
+                    sample.fFileName, rebuilt.size(), original.size()));
+        }
+
+        for (int i = 0; i < original.size(); i++) {
+            final CpmImageReader.CpmFile expected = original.get(i);
+            final CpmImageReader.CpmFile actual   = rebuilt.get(i);
+            if (!expected.getName().equals(actual.getName())) {
+                throw new AssertionError(String.format(
+                        "[%s] файл %d после пересборки называется %s вместо %s",
+                        sample.fFileName, i, actual.getName(), expected.getName()));
+            }
+            if (!Arrays.equals(expected.getData(), actual.getData())) {
+                throw new AssertionError(String.format(
+                        "[%s] содержимое %s изменилось при пересборке",
+                        sample.fFileName, expected.getName()));
+            }
+            if ((expected.isSystem() != actual.isSystem())
+                    || (expected.isReadOnly() != actual.isReadOnly())) {
+                throw new AssertionError(String.format(
+                        "[%s] у %s потеряны атрибуты при пересборке (системный %b→%b, только чтение %b→%b)",
+                        sample.fFileName, expected.getName(),
+                        expected.isSystem(), actual.isSystem(),
+                        expected.isReadOnly(), actual.isReadOnly()));
             }
         }
-
-        System.out.println("  [PASS] Эталон CPM_TurboPascalZ80.odi (" + originalFiles.size() + " файлов)");
+        System.out.println(String.format("  [PASS] %-22s %-42s %2d файлов",
+                sample.fFileName, sample.fProfileName, original.size()));
     }
 
-    private static byte[] makePatternData(final int size, final int seed) {
-        final byte[] data = new byte[size];
-        for (int i = 0; i < size; i++) {
-            data[i] = (byte) ((i * 31 + (i >> 7) + seed) & 0xFF);
+    /**
+     * Проверяет, что самый большой файл образа прочитан своей настоящей длины.
+     *
+     * Длина берётся не из поля {@code rc} записи каталога (оно неоднозначно), а из числа
+     * назначенных блоков: у больших файлов ошибка в экстент-арифметике сокращает или
+     * удлиняет файл — эта проверка её и ловит.
+     *
+     * @param files  прочитанные файлы
+     * @param sample эталон
+     */
+    private static void checkLargest(final List<CpmImageReader.CpmFile> files, final Sample sample) {
+        CpmImageReader.CpmFile largest = null;
+        for (final CpmImageReader.CpmFile file : files) {
+            if ((largest == null) || (file.getData().length > largest.getData().length)) {
+                largest = file;
+            }
         }
-        return data;
+        if ((largest == null) || !sample.fLargestFile.equals(largest.getName())
+                || (largest.getData().length != sample.fLargestSize)) {
+            throw new AssertionError(String.format(
+                    "[%s] самый большой файл: ожидался %s (%d байт), получен %s (%d байт)",
+                    sample.fFileName, sample.fLargestFile, sample.fLargestSize,
+                    (largest == null) ? "нет" : largest.getName(),
+                    (largest == null) ? 0 : largest.getData().length));
+        }
     }
 
+    /**
+     * Удаляет временный каталог со всем содержимым.
+     *
+     * @param root каталог
+     */
     private static void deleteRecursively(final Path root) {
         if ((root == null) || !Files.exists(root)) {
             return;
         }
+        final List<Path> paths = new ArrayList<>();
         try {
-            Files.walk(root)
-                    .sorted((a, b) -> b.compareTo(a))
-                    .forEach(p -> {
-                        try {
-                            Files.deleteIfExists(p);
-                        } catch (final IOException ignored) {
-                            //
-                        }
-                    });
+            Files.walk(root).forEach(paths::add);
         } catch (final IOException ignored) {
-            //
+            return;
+        }
+        paths.sort((a, b) -> b.compareTo(a));
+        for (final Path path : paths) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (final IOException ignored) {
+                //
+            }
         }
     }
 }
