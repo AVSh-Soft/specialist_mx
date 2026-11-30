@@ -109,10 +109,7 @@ public final class DiskProfileFactory {
         // Osborne 1 SSDD (200 КБ) — 40x1x5x1024, блок 2048 (osb1sssd у cpmtools:
         // BSH 4 BLM 15 DSM 91). При блоке 1024 два блока каталога занимали бы четыре
         // дорожки, и первые же блоки данных попадали бы в область каталога.
-        list.add(new DiskProfile(
-                "Osborne 1 SSDD (200 KB)", 40, 1, 5, 1024, 3, 2048, 64,
-                new int[]{1, 3, 5, 2, 4}
-        ));
+        list.add(DiskProfile.OSBORNE_1_SSDD);
 
         // IBM 8" SSSD (250 КБ) — 77x1x26x128, перемежение на 6
         list.add(DiskProfile.IBM_8_SSSD);

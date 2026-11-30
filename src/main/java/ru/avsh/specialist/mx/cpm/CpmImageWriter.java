@@ -251,9 +251,8 @@ public final class CpmImageWriter {
         if (!image.canWrite()) {
             return String.format("Файл образа защищён от записи: %n%s", image.getPath());
         }
-        final String result = String.format(
-                "Неверный формат образа: %s (%d байт)%n%n"
-                        + "Добавлять файлы можно только в образ \"%s\" размером %d байт.",
+        final String result = String.format("Неверный формат образа: %s (%d байт)%n%n" +
+                        "Добавлять файлы можно только в CP/M образ \"%s\" размером %d байт.",
                 image.getName(), image.length(), profile.getName(), profile.getImageSize());
         if (image.length() != (long) profile.getImageSize()) {
             return result;

@@ -95,6 +95,7 @@ public final class CpmConverterSelfTest {
             new Sample("os1sysd.img", "Osborne 1 SSDD (200 KB)", 16, "HELP.COM", 20480),
             new Sample("bstam.img", "IBM 8\" SSSD (250 KB)", 38, "TRANSMIT.COM", 8960),
             new Sample("CPM_TurboPascalZ80.odi", "Specialist MX (800 KB)", 31, "GRAPH.PK2", 112640),
+            // https://zxbyte.org/download.htm
             new Sample("cpm_sys.kdi", "Specialist MX (loader) — cpm_sys.kdi", 21, "WSOVLY1.OVR", 34048, true),
             new Sample("Ep.kdi", "«CP/M-образ с раскладкой в первом секторе» 160x1x5x1024 (800 KB, block 2048, 128 dir, 2 sys) — Ep.kdi",
                     36, "EP.COM", 45312),

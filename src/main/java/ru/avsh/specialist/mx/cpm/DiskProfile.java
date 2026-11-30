@@ -16,6 +16,36 @@ package ru.avsh.specialist.mx.cpm;
  * @author -=AVSh=-
  */
 public final class DiskProfile {
+    /**
+     * Раскладка диска «Специалиста MX» на 800 КБ ({@code bst_cpm_v1.3.odi},
+     * {@code CPM_TurboPascalZ80.odi}, образ с загрузчиком в начале файла): 80 цилиндров, две стороны, пять
+     * секторов по 1024 байта, четыре системные дорожки ({@code bst_cpm_v1.3.odi} — 20 480 байт),
+     * блок 2048 (304 блока, 16-битные указатели), каталог 128 записей (четыре блока).
+     *
+     * <p>Это базовый профиль конвертера: в него пишет GUI и по нему же читается тело
+     * образа с загрузчиком в начале файла (со сдвигом {@code dirOffset = -32},
+     * см. {@code DiskProfileFactory}). Другой раскладки «Специалиста» в конвертере нет.
+     *
+     * <p>Известное ограничение: диски с блоком 4096 на этом коде не читаются корректно —
+     * см. {@link CpmImageReader} и {@link CpmImageWriter}. Раскладки с блоком 4096
+     * в конвертере нет.
+     */
+    public static final DiskProfile SPECIALIST_MX = new DiskProfile(
+            "Specialist MX (800 KB)", 80, 2, 5, 1024, 4, 2048, 128, null
+    );
+
+    /** Стандарт Osborne 1 SSDD (200 КБ). */
+    public static final DiskProfile OSBORNE_1_SSDD = new DiskProfile(
+            "Osborne 1 SSDD (200 KB)", 40, 1, 5, 1024, 3, 2048, 64,
+            new int[]{1, 3, 5, 2, 4}
+    );
+
+    /** Стандарт IBM 8" SSSD (250 КБ). */
+    public static final DiskProfile IBM_8_SSSD = new DiskProfile(
+            "IBM 8\" SSSD (250 KB)", 77, 1, 26, 128, 2, 1024, 64,
+            new int[]{1, 7, 13, 19, 25, 5, 11, 17, 23, 3, 9, 15, 21, 2, 8, 14, 20, 26, 6, 12, 18, 24, 4, 10, 16, 22}
+    );
+
     private final String  fName  ;
     private final int     fTracks;
     private final int     fSides ;
@@ -215,29 +245,4 @@ public final class DiskProfile {
     public boolean is16BitBlockPointers() {
         return totalBlocks() > 255;
     }
-
-    /** Стандарт IBM 8" SSSD (250 КБ). */
-    public static final DiskProfile IBM_8_SSSD = new DiskProfile(
-            "IBM 8\" SSSD (250 KB)", 77, 1, 26, 128, 2, 1024, 64,
-            new int[]{1, 7, 13, 19, 25, 5, 11, 17, 23, 3, 9, 15, 21, 2, 8, 14, 20, 26, 6, 12, 18, 24, 4, 10, 16, 22}
-    );
-
-    /**
-     * Раскладка диска «Специалиста MX» на 800 КБ ({@code bst_cpm_v1.3.odi},
-     * {@code CPM_TurboPascalZ80.odi}, образ с загрузчиком в начале файла): 80 цилиндров, две стороны, пять
-     * секторов по 1024 байта, четыре системные дорожки ({@code bst_cpm_v1.3.odi} — 20 480 байт),
-     * блок 2048 (304 блока, 16-битные указатели), каталог 128 записей (четыре блока).
-     *
-     * <p>Это базовый профиль конвертера: в него пишет GUI и по нему же читается тело
-     * образа с загрузчиком в начале файла (со сдвигом {@code dirOffset = -32},
-     * см. {@code DiskProfileFactory}). Другой
-     * раскладки «Специалиста» в конвертере нет.
-     *
-     * <p>Известное ограничение: диски с блоком 4096 на этом коде не читаются корректно —
-     * см. {@link CpmImageReader} и {@link CpmImageWriter}. Раскладки с блоком 4096
-     * в конвертере нет.
-     */
-    public static final DiskProfile SPECIALIST_MX = new DiskProfile(
-            "Specialist MX (800 KB)", 80, 2, 5, 1024, 4, 2048, 128, null
-    );
 }
