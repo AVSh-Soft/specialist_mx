@@ -4,10 +4,11 @@ import org.jetbrains.annotations.NotNull;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.DebugRegPair;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.EventType;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.MemoryPageType;
-import ru.avsh.specialist.mx.helpers.Constants;
-import ru.avsh.specialist.mx.helpers.Trap;
 import ru.avsh.specialist.mx.root.SpecialistMX;
+import ru.avsh.specialist.mx.units.memory.units.MainMemory;
 import ru.avsh.specialist.mx.units.types.CpuDebugCore;
+import ru.avsh.specialist.mx.utils.Constants;
+import ru.avsh.specialist.mx.utils.Trap;
 
 import java.util.Observable;
 
@@ -92,7 +93,7 @@ public class EmulatorLayer extends Observable {
      * @param checkDetail проверочные детали события (для null детали не важны)
      * @return true = событие необходимо обработать
      */
-    public boolean eventCheck(@NotNull final InnerEvent event, final EventType checkType, final Object checkDetail) {
+    public boolean eventCheck(final @NotNull InnerEvent event, final EventType checkType, final Object checkDetail) {
         if (event.getType() == checkType) {
             final Object detail = event.getDetail();
             return (detail == null) || (checkDetail == null) || detail.equals(checkDetail);
@@ -111,7 +112,7 @@ public class EmulatorLayer extends Observable {
         cpu.hold(false);
         // Отключаем режим "Пауза" для запоминающие устройств
         cpu.pauseMemoryUnits(false);
-        // Выполнем одну команду CPU
+        // Выполняем одну команду CPU
         final boolean result = fSpMX.getGen().execOneCmdCPU();
         // Включаем режим "Пауза" для запоминающие устройств
         cpu.pauseMemoryUnits(true);
@@ -354,6 +355,7 @@ public class EmulatorLayer extends Observable {
         return Constants.NUMBER_PAGES_RAMDISK + 2; // Основная память и ROM-диск не учтены в параметре NUMBER_PAGES_RAMDISK
     }
 
+
     /**
      * Возвращает имя страницы памяти.
      *
@@ -361,12 +363,25 @@ public class EmulatorLayer extends Observable {
      * @return имя страницы
      */
     public String getPageName(final int page) {
+        return getPageName(page, 0);
+    }
+
+    /**
+     * Возвращает имя страницы памяти.
+     * (Для страницы ROM-диска учитывает и текущий адрес обращения.
+     * Требуется для специальных методов, где нужна точная трактовка имени страницы.)
+     *
+     * @param page    номер страницы
+     * @param address адрес
+     * @return имя страницы
+     */
+    public String getPageName(final int page, final int address) {
         if (page == 0) {
             return "RAM";
         } else if ((page > 0) && (page < getNumPages() - 1)) {
             return String.format("RAM disk %d", page);
         } else {
-            return "ROM disk";
+            return (address < MainMemory.ROM_DISK_SIZE) ? "ROM disk" : "RAM";
         }
     }
 
@@ -421,6 +436,34 @@ public class EmulatorLayer extends Observable {
             fSpMX.setPage(   page);
         }
         fSpMX.writeByte(address, value);
+        if (page !=       curPage) {
+            fSpMX.setPage(curPage);
+        }
+        sendEvent(EventType.MEMORY, page);
+    }
+
+    /**
+     * Записывает подряд идущие байты в память одной пачкой.
+     * Оптимальнее, чем {@link #writeByte(int, int, int)} в цикле: страница переключается один раз,
+     * событие наблюдателям отправляется одно на всю пачку.
+     *
+     * @param page    страница памяти
+     * @param address адрес первого байта
+     * @param data    массив записываемых байт
+     * @param offset  смещение в массиве, с которого начинаются записываемые байты
+     * @param length  количество записываемых байт
+     */
+    public synchronized void writeBytes(final int page, final int address, final byte[] data, final int offset, final int length) {
+        if ((data == null) || (offset < 0) || (length <= 0)) {
+            return;
+        }
+        final int curPage  = fSpMX.getPage();
+        if (      curPage != page) {
+            fSpMX.setPage(   page);
+        }
+        for (int i = 0; i < length; i++) {
+            fSpMX.writeByte(address + i, data[offset + i]);
+        }
         if (page !=       curPage) {
             fSpMX.setPage(curPage);
         }

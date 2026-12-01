@@ -7,21 +7,28 @@ import javafx.event.EventHandler;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
+import javafx.scene.text.Font;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import org.jetbrains.annotations.NotNull;
+import ru.avsh.specialist.mx.cpm.CpmImageReader;
+import ru.avsh.specialist.mx.cpm.CpmImageWriter;
+import ru.avsh.specialist.mx.cpm.DiskProfile;
+import ru.avsh.specialist.mx.cpm.DiskProfileFactory;
 import ru.avsh.specialist.mx.gui.swing.BlockSaveDialog;
 import ru.avsh.specialist.mx.gui.swing.utils.StubMainFrame;
 import ru.avsh.specialist.mx.gui.swing.utils.SwingConfig;
 import ru.avsh.specialist.mx.gui.utils.PixelatedImageView;
-import ru.avsh.specialist.mx.helpers.Constants;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.Screen;
+import ru.avsh.specialist.mx.utils.Constants;
+import ru.avsh.specialist.mx.utils.FileUtils;
 
 import javax.swing.*;
 import java.io.File;
@@ -29,6 +36,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,14 +47,19 @@ import static javafx.scene.control.Alert.AlertType.*;
 import static javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.Option.YES_NO_OPTION;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.*;
-import static ru.avsh.specialist.mx.helpers.Constants.*;
+import static ru.avsh.specialist.mx.utils.Constants.*;
 
 /**
- * Класс для формирования главного окна приложения (меню, кнопоки обработчики событий).
+ * Класс для формирования главного окна приложения (меню, кнопок обработчики событий).
  *
  * @author -=AVSh=-
  */
 public class SpMxApplication extends Application {
+    // Инстанс иконки эмулятора "Специалист MX"
+    public static final Image ICON           = getResourceAsStream(SPMX_ICON_FILE).map(Image::new).orElse(null);
+    // Инстанс шрифта семейства "Monospaced"
+    public static final Font FONT_MONOSPACED = Font.font("Monospaced");
+
     private static final double IMAGE_WIDTH         = Screen.SCREEN_WIDTH ;
     private static final double IMAGE_HEIGHT        = Screen.SCREEN_HEIGHT;
     private static final double IMAGE_DOUBLE_WIDTH  = Screen.SCREEN_WIDTH  << 1;
@@ -58,7 +72,28 @@ public class SpMxApplication extends Application {
     private static final String NO_DISK  = "нет диска";
     private static final String ROM_PREF =  "[ROM] - ";
 
+    private static final String ODI_DEFAULT_NAME = "specialist_mx.odi";
+
+    private static final String FILES_ODI_TEXT = "Файлы: *.odi";
+    private static final String FILES_ODI_MASK =        "*.odi";
+
+    // Маски образов CP/M для выбора файлов. Расширения подсказывают, где искать образ,
+    // но формат по ним не определяется: .img/.dsk/.odi — сырые посекторные дампы, и то же
+    // расширение носят образы чужих ОС. Отбор всё равно делает DiskProfileFactory.
+    private static final String FILES_CPM_TEXT =
+            "Образы CP/M: *.odi, *.kdi, *.img, *.dsk";
+    private static final String[] FILES_CPM_MASK = {
+            "*.odi", "*.kdi", "*.img", "*.dsk"
+    };
+    private static final String FILES_ANY_TEXT = "Все файлы";
+    private static final String FILES_ANY_MASK =       "*.*";
+
     private final SpecialistMX fSpMX;
+
+    // Файлы образов, вставленных в дисководы "A" и "B": нужны, чтобы не писать в образ
+    // из-под открытого FloppyDiskController (он держит свой RandomAccessFile).
+    private File fDiskAFile;
+    private File fDiskBFile;
 
     /**
      * Конструктор.
@@ -81,10 +116,15 @@ public class SpMxApplication extends Application {
         final      MenuItem  saveItem = new      MenuItem("Сохранить блок...");
         final      MenuItem resetItem = new      MenuItem("Сбросить");
         final      MenuItem  exitItem = new      MenuItem("Выход");
+        final      MenuItem  convItem = new      MenuItem("Конвертировать образ CP/M…");
+        final      MenuItem blankItem = new      MenuItem("Создать загрузочный образ CP/M…");
+        final      MenuItem  addItem  = new      MenuItem("Добавить файлы в образ CP/M…");
+        final      Menu       cpmMenu = new      Menu    ("Образы CP/M", null, convItem, blankItem, addItem);
         final      Menu      fileMenu = new      Menu    ("Файл", null,
                                           openItem,
                 new SeparatorMenuItem(),   romItem,
                 new SeparatorMenuItem(), diskAItem, diskBItem,
+                new SeparatorMenuItem(),   cpmMenu,
                 new SeparatorMenuItem(),  saveItem,
                 new SeparatorMenuItem(), resetItem,
                 new SeparatorMenuItem(),  exitItem);
@@ -198,7 +238,7 @@ public class SpMxApplication extends Application {
             chooser.setTitle(STR_OPEN_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
                     "Файлы: *.rom, *.mon, *.cpu, *.rks, *.odi",
-                    "*.rom", "*.mon", "*.cpu", "*.rks", "*.odi"));
+                    "*.rom", "*.mon", "*.cpu", "*.rks", FILES_ODI_MASK));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             final File file = chooser.showOpenDialog(primaryStage);
@@ -237,6 +277,7 @@ public class SpMxApplication extends Application {
         openItem.setOnAction(openEventHandler);
 
         // -= Управление ROM-файлами =-
+        romItem.setMnemonicParsing(false);
         romItem.setOnAction(event -> {
             final File curRomFile = fSpMX.getCurRomFile();
             if ((curRomFile != null) && !showConfirmDialog(ICON, "Что делать?", null,
@@ -261,10 +302,97 @@ public class SpMxApplication extends Application {
         });
 
         // -= Вставка или извлечение диска "A" =-
+        diskAItem.setMnemonicParsing(false);
         diskAItem.setOnAction(event -> diskInsertEject(false, null, (CheckMenuItem) event.getSource(), primaryStage));
 
         // -= Вставка или извлечение диска "B" =-
+        diskBItem.setMnemonicParsing(false);
         diskBItem.setOnAction(event -> diskInsertEject(true , null, (CheckMenuItem) event.getSource(), primaryStage));
+
+        // -= Конвертация образа CP/M диска в формат "Специалиста MX" =-
+        convItem.setOnAction(event -> {
+            final FileChooser chooser = new FileChooser();
+            chooser.setTitle(STR_OPEN_FILE);
+            // Расширения в маске — подсказка, где искать образ, а не признак формата: один и
+            // тот же линейный образ встречается под именами .img, .dsk и .odi, формат
+            // определяется содержимым. Поэтому «Все файлы» остаётся: под ним лежит и образ,
+            // переименованный вручную, и файл без расширения.
+            chooser.getExtensionFilters().addAll(
+                    new FileChooser.ExtensionFilter(FILES_CPM_TEXT, FILES_CPM_MASK),
+                    new FileChooser.ExtensionFilter(FILES_ANY_TEXT, FILES_ANY_MASK));
+            chooser.setSelectedExtensionFilter(chooser.getExtensionFilters().get(0));
+            chooser.setInitialDirectory(new File(getCurPath()));
+
+            final File source = chooser.showOpenDialog(primaryStage);
+            if (source == null) {
+                return;
+            }
+            setCurPath(source.getParent());
+
+            if (!isCpmImage(source)) {
+                return;
+            }
+
+            final FileChooser saveChooser = new FileChooser();
+            saveChooser.setTitle(STR_SAVE_FILE);
+            saveChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            saveChooser.setInitialDirectory(source.getParentFile());
+            saveChooser.setInitialFileName (FileUtils.getFileNameWithoutExt(source).concat(".odi"));
+
+            final File target = saveChooser.showSaveDialog(primaryStage);
+            if (target != null) {
+                convertCpmImage(source, target);
+            }
+        });
+
+        // -= Создание пустого загрузочного образа CP/M =-
+        blankItem.setOnAction(event -> {
+            final FileChooser chooser = new FileChooser();
+            chooser.setTitle(STR_SAVE_FILE);
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            chooser.setInitialDirectory(new File(getCurPath()));
+            chooser.setInitialFileName(ODI_DEFAULT_NAME);
+
+            final File target = chooser.showSaveDialog(primaryStage);
+            if (target != null) {
+                setCurPath(target.getParent());
+                createBlankCpmImage(target);
+            }
+        });
+
+        // -= Добавление файлов с ПК в существующий образ CP/M =-
+        addItem.setOnAction(event -> {
+            final FileChooser imageChooser = new FileChooser();
+            imageChooser.setTitle(STR_OPEN_FILE);
+            imageChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            imageChooser.setInitialDirectory(new File(getCurPath()));
+
+            final File image = imageChooser.showOpenDialog(primaryStage);
+            if (image == null) {
+                return;
+            }
+            setCurPath(image.getParent());
+
+            if (!checkCpmImageForAppend(image)) {
+                return;
+            }
+
+            final FileChooser hostChooser = new FileChooser();
+            hostChooser.setTitle("Файлы для добавления в образ");
+            hostChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Все файлы", "*.*"));
+            hostChooser.setInitialDirectory(image.getParentFile());
+
+            final List<File> hostFiles = hostChooser.showOpenMultipleDialog(primaryStage);
+            if (hostFiles == null) {
+                return;
+            }
+            if (hostFiles.isEmpty()) {
+                return;
+            }
+            setCurPath(hostFiles.get(0).getParent());
+
+            appendFilesToCpmImage(image, hostFiles);
+        });
 
         // -= Сохранение файла =-
         final EventHandler<ActionEvent> saveEventHandler = event -> {
@@ -324,7 +452,7 @@ public class SpMxApplication extends Application {
             // Выполняем мгновенный останов всех устройств
             fSpMX.pause(true , true);
             // Выводим информацию
-            showMessageDialog(ICON, "Информация", FONT_MONOSPACED, String.format("%s%n%s%n%n%s",
+            showMessageDialog(ICON, TITLE_INFO, FONT_MONOSPACED, String.format("%s%n%s%n%n%s",
                     fSpMX.getGen().toString(), fSpMX.getCPU().toString(), fSpMX.getRAM().toString()), INFORMATION);
             // Запускаем все устройства
             fSpMX.pause(false, true);
@@ -385,7 +513,7 @@ public class SpMxApplication extends Application {
                     //
                 }
             }
-            showMessageDialog(ICON, "Информация", null,
+            showMessageDialog(ICON, TITLE_INFO, null,
                     String.format("%s v%s%n%n%s", name, version, copyright), INFORMATION);
         });
 
@@ -490,7 +618,7 @@ public class SpMxApplication extends Application {
         if (file == null) {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Файлы: *.odi", "*.odi"));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             insert = (file = chooser.showOpenDialog(stage)) != null;
@@ -506,18 +634,80 @@ public class SpMxApplication extends Application {
                 fSpMX.insertDisk(fdd, file);
                 targetMenuItem.setSelected(true );
                 targetMenuItem.setText(diskName.concat(fileName));
+                setDiskFile(fdd, file);
             } catch (Exception e) {
                 fSpMX.ejectDisk(fdd);
                 targetMenuItem.setSelected(false);
                 targetMenuItem.setText(diskName.concat(NO_DISK));
+                setDiskFile(fdd, null);
 
-                showMessageDialog(ICON, "Ошибка", null,
-                        String.format("Ошибка вставки образа диска: %s%n%s", fileName, e.toString()), ERROR);
+                showMessageDialog(ICON, TITLE_ERROR, null,
+                        String.format("Ошибка вставки образа диска: %s%n%s", fileName, e), ERROR);
             }
         } else {
             fSpMX.ejectDisk(fdd);
             targetMenuItem.setSelected(false);
             targetMenuItem.setText(diskName.concat(NO_DISK));
+            setDiskFile(fdd, null);
+        }
+    }
+
+    /**
+     * Запоминает файл образа, вставленного в дисковод.
+     *
+     * @param fdd  false = "A" / true = "B"
+     * @param file файл образа или null, если дисковод пуст
+     */
+    private void setDiskFile(final boolean fdd, final File file) {
+        if (fdd) {
+            fDiskBFile = file;
+        } else {
+            fDiskAFile = file;
+        }
+    }
+
+    /**
+     * Проверяет, что образ не вставлен в дисководы "A" или "B".
+     *
+     * <p>Сравниваются реальные пути: одно и то же имя в разных папках — разные образы,
+     * а {@code ..} и относительные звенья пути не должны прятать занятый файл.
+     * Если пути привести не удалось (файла ещё нет), сравниваются абсолютные пути.
+     *
+     * @param image файл образа
+     * @return имя дисковода ({@code "[A:]"} или {@code "[B:]"}), если образ занят, иначе null
+     */
+    private String getBusyDisk(final @NotNull File image) {
+        for (int drive = 0; drive < 2; drive++) {
+            final File inserted = (drive == 0) ? fDiskAFile : fDiskBFile;
+            if ((inserted != null) && isSameFile(inserted, image)) {
+                return (drive == 0) ? "[A:]" : "[B:]";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Сравнивает два файла по реальному (или, если его нет, абсолютному нормализованному) пути.
+     *
+     * @param first  первый файл
+     * @param second второй файл
+     * @return true — это один и тот же файл
+     */
+    private static boolean isSameFile(final @NotNull File first, final @NotNull File second) {
+        return toRealPath(first).equals(toRealPath(second));
+    }
+
+    /**
+     * Возвращает путь файла, приведённый к каноническому виду.
+     *
+     * @param file файл
+     * @return реальный путь или абсолютный нормализованный, если файла нет
+     */
+    private static String toRealPath(final @NotNull File file) {
+        try {
+            return file.toPath().toRealPath().toString();
+        } catch (IOException e) {
+            return file.toPath().toAbsolutePath().normalize().toString();
         }
     }
 
@@ -538,10 +728,224 @@ public class SpMxApplication extends Application {
             // Переключение процессора при открытом отладчике запрещено
             i8080Item.setSelected(!fSpMX.isZ80());
             z80Item.setSelected  ( fSpMX.isZ80());
-            showMessageDialog(ICON, "Информация", null,
+            showMessageDialog(ICON, TITLE_INFO, null,
                     "Переключение процессора недоступно при открытом отладчике.",
                     WARNING);
         }
+    }
+
+    /**
+     * Проверяет, что выбранный файл — образ, который конвертер умеет разбирать, и спрашивает
+     * подтверждение, если образ уже от «Специалиста MX».
+     *
+     * <p>Проверка та же, что у открытия образа: файл размером {@code 819200} байт бывает и
+     * диском другой ОС, а диск Ориона и Корвета ПЗУ «Специалиста MX» не запустит — пара байтов
+     * загрузчика у них своя. Поэтому совпадения размера мало, и сообщение об отказе называет
+     * настоящую причину, а не предлагает список размеров, среди которых размер отвергнутого
+     * файла уже есть.
+     *
+     * <p>Образ с валидной парой конвертировать не запрещено: пересборка полезна, когда в
+     * образе битый каталог или его надо сжать. Но чаще такой файл уже готов, и пересборка
+     * для него бессмысленна, поэтому спрашиваем явно.
+     *
+     * <p>Вопрос задаётся только после {@link DiskProfileFactory#detect(File)}: пара байтов
+     * сходится и у диска другой ОС в том же формате на 800 КБ, а такой диск — не CP/M, и
+     * предлагать его пересборку было бы обманом. Диск без каталога CP/M отсекается раньше,
+     * сообщением об отказе, поэтому до вопроса доходят только разобранные образы.
+     *
+     * @param file выбранный файл
+     * @return true — файл можно конвертировать
+     */
+    private boolean isCpmImage(@NotNull final File file) {
+        try {
+            DiskProfileFactory.detect(file);
+
+        } catch (final IOException e) {
+            showMessageDialog(ICON, TITLE_ERROR, null, String.format(
+                    "Не удалось прочитать образ: %s%n%s", file.getName(), e.getLocalizedMessage()), ERROR);
+            return false;
+        }
+
+        if (isSpecialistImage(file)) {
+            return ButtonBar.ButtonData.YES == showConfirmDialog(ICON, TITLE_INFO, null, String.format(
+                    "Образ %s уже от «Специалиста MX» и запустится на эмуляторе.%n%n"
+                            + "Пересобрать его всё равно?", file.getName()), YES_NO_OPTION);
+        }
+        return true;
+    }
+
+    /**
+     * Проверяет, что образ уже в формате «Специалиста MX»: ПЗУ запустит его без пересборки.
+     *
+     * @param file проверяемый образ
+     * @return true — пара байтов загрузчика сходится
+     */
+    private static boolean isSpecialistImage(@NotNull final File file) {
+        try {
+            return DiskProfileFactory.hasLoaderPair(Files.readAllBytes(file.toPath()));
+        } catch (final IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Конвертирует образ CP/M с другого компьютера в образ «Специалиста MX» с загрузчиком и CP/M
+     * из ресурсов: файлы переносятся как есть, системная область берётся из ресурса.
+     *
+     * @param source исходный образ
+     * @param target файл, куда пишется результат
+     */
+    private void convertCpmImage(final @NotNull File source, final @NotNull File target) {
+        try {
+            final DiskProfile sourceProfile = DiskProfileFactory.detect(source);
+            final List<CpmImageReader.CpmFile> files = DiskProfileFactory.readAllFiles(source);
+
+            final CpmImageWriter writer = new CpmImageWriter(DiskProfile.SPECIALIST_MX, true);
+            writer.writeFiles(files, true);
+            writer.saveTo    (target);
+
+            showMessageDialog(ICON, TITLE_INFO, null, String.format(
+                    "Образ сконвертирован: %s%n%nФормат источника: %s%nПеренесено файлов: %d%n%nФайл: %s",
+                    source.getName(), sourceProfile.getName(), files.size(), target.getPath()), INFORMATION);
+
+        } catch (IOException | RuntimeException e) {
+            showMessageDialog(ICON, TITLE_ERROR, null,
+                    String.format("Ошибка конвертации образа: %s%n%s", source.getName(), e), ERROR);
+        }
+    }
+
+    /**
+     * Создаёт пустой загрузочный образ «Специалиста MX»: загрузчик, BDOS и BIOS берутся из
+     * ресурсов проекта, остальное место на диске свободно.
+     *
+     * @param target файл, куда пишется образ
+     */
+    private void createBlankCpmImage(final @NotNull File target) {
+        try {
+            new CpmImageWriter(DiskProfile.SPECIALIST_MX, true).saveTo(target);
+
+            showMessageDialog(ICON, TITLE_INFO, null, String.format(
+                    "Создан пустой загрузочный образ CP/M для \"%s\"%n%n%s",
+                    SPMX_NAME, target.getPath()), INFORMATION);
+
+        } catch (IOException | RuntimeException e) {
+            showMessageDialog(ICON, TITLE_ERROR, null,
+                    String.format("Ошибка создания образа: %n%s", e), ERROR);
+        }
+    }
+
+    /**
+     * Проверяет образ перед добавлением в него файлов с ПК.
+     *
+     * <p>Занятый образ проверяется до выбора файлов — иначе ошибка прилетит уже после всех
+     * диалогов. Всё остальное (существование, защита от записи, раскладка) — в
+     * {@link CpmImageWriter#checkAppendable(File, DiskProfile)}.
+     *
+     * @param image выбранный файл образа
+     * @return true — в образ можно писать
+     */
+    private boolean checkCpmImageForAppend(final @NotNull File image) {
+        final String busyDisk = getBusyDisk(image);
+        if (busyDisk != null) {
+            showMessageDialog(ICON, TITLE_ERROR, null, String.format(
+                    "Образ \"%s\" вставлен в дисковод %s.%n%nВыньте диск из дисковода и повторите попытку.",
+                    image.getName(), busyDisk), WARNING);
+            return false;
+        }
+
+        final String problem = CpmImageWriter.checkAppendable(image, DiskProfile.SPECIALIST_MX);
+        if (problem != null) {
+            showMessageDialog(ICON, TITLE_ERROR, null, problem, ERROR);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Дописывает файлы с ПК в существующий образ «Специалиста MX» и перезаписывает образ на диске.
+     *
+     * <p>Совпадающие имена — решение пользователя: заменить файл в образе или дописать копию
+     * под именем {@code NAME~1.EXT}. Сначала пишется, затем перечитывается каталог из собранного
+     * образа — если разбор не сходится, файл на диске не трогается вовсе. Ошибка сохранения
+     * откатывает образ к исходным байтам: половина нового пакета в образе хуже, чем ничего.
+     *
+     * @param image     образ, куда пишем
+     * @param hostFiles файлы с ПК
+     */
+    private void appendFilesToCpmImage(final @NotNull File image, final @NotNull List<File> hostFiles) {
+        final DiskProfile profile = DiskProfile.SPECIALIST_MX;
+        try {
+            final CpmImageWriter writer = new CpmImageWriter(image, profile);
+            final List<String> conflicts = writer.findNameConflicts(hostFiles, 0);
+
+            // Внутри пакета режим один на весь список: спросим один раз до записи.
+            boolean overwrite = false;
+            if (!conflicts.isEmpty()) {
+                final ButtonType btnReplace = new ButtonType("Заменить");
+                final ButtonType btnKeep    = new ButtonType("Дописать копию");
+                final ButtonType selected = showOptionDialog(ICON, "Файлы уже есть в образе", null,
+                        String.format(
+                                "В образе уже есть файлы с такими именами (%d):%n%s%n%n"
+                                        + "Заменить — старые файлы будут удалены из образа и записаны заново.%n"
+                                        + "Дописать копию — останутся оба, новые получат имена NAME~1.EXT.",
+                                conflicts.size(), formatNameList(conflicts)),
+                        CONFIRMATION, btnKeep, btnReplace, btnKeep);
+                if (selected.getButtonData().isCancelButton()) {
+                    return;
+                }
+                overwrite = btnReplace.equals(selected);
+            }
+
+            writer.writeHostFiles(hostFiles, 0, overwrite);
+
+            // Каталог перечитывается из побайтово собранного образа: так видно, какие имена
+            // действительно получились после 8.3, суффикса ~N и отбрасывания папок.
+            final List<CpmImageReader.CpmFile> filesAfter =
+                    CpmImageReader.readAllFiles(writer.getImageData(), profile);
+            if (!CpmImageWriter.containsHostFiles(hostFiles, filesAfter, overwrite)) {
+                showMessageDialog(ICON, TITLE_ERROR, null, String.format(
+                        "Запись отменена: прочитанный каталог не содержит всех добавленных файлов.%n%n"
+                                + "Образ \"%s\" не изменён.", image.getName()), ERROR);
+                return;
+            }
+
+            final byte[] original = Files.readAllBytes(image.toPath());
+            try {
+                writer.saveTo(image);
+            } catch (IOException | RuntimeException e) {
+                Files.write(image.toPath(), original);
+                throw e;
+            }
+
+            showMessageDialog(ICON, TITLE_INFO, null, String.format(
+                    "Файлы добавлены в образ: %s%n%nДобавлено файлов: %d%nРежим совпадающих имён: %s%n"
+                            + "Записей каталога занято: %d из %d%n%nФайл: %s",
+                    image.getName(), hostFiles.size(),
+                    conflicts.isEmpty() ? "совпадений не было" : (overwrite ? "замена" : "копия с суффиксом ~N"),
+                    writer.getUsedDirEntries(), writer.getDirEntries(), image.getPath()), INFORMATION);
+
+        } catch (IOException | RuntimeException e) {
+            showMessageDialog(ICON, TITLE_ERROR, null,
+                    String.format("Ошибка добавления файлов в образ: %s%n%s", image.getName(), e), ERROR);
+        }
+    }
+
+    /**
+     * Формирует список имён для диалога — по одному в строке, не длиннее десяти строк.
+     *
+     * @param names имена файлов
+     * @return текст списка
+     */
+    private static String formatNameList(final @NotNull List<String> names) {
+        final StringBuilder sb = new StringBuilder();
+        final int lines = Math.min(names.size(), 10);
+        for (int i = 0; i < lines; i++) {
+            sb.append("  ").append(names.get(i)).append('\n');
+        }
+        if (names.size() > lines) {
+            sb.append(String.format("  …и ещё %d%n", names.size() - lines));
+        }
+        return sb.toString();
     }
 
     /**
@@ -554,7 +958,7 @@ public class SpMxApplication extends Application {
             //romItem.setToolTipText("") - нет этого в FX
             romItem.setText(ROM_PREF.concat("встроенный"));
         } else {
-            romItem.setSelected(true);
+            romItem.setSelected(true );
             //romItem.setToolTipText(romFile.getPath()) - нет этого в FX
             romItem.setText(ROM_PREF.concat("\"").concat(romFile.getName()).concat("\""));
         }

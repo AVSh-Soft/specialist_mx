@@ -6,10 +6,9 @@ import javafx.scene.input.KeyCode;
 import javafx.stage.Stage;
 import org.ini4j.Wini;
 import org.jetbrains.annotations.Nullable;
+import ru.avsh.specialist.mx.gui.SpMxApplication;
 import ru.avsh.specialist.mx.gui.swing.debugger.DebuggerCPU;
 import ru.avsh.specialist.mx.gui.swing.utils.StubMainFrame;
-import ru.avsh.specialist.mx.helpers.Constants;
-import ru.avsh.specialist.mx.helpers.FileFinder;
 import ru.avsh.specialist.mx.units.ClockSpeedGenerator;
 import ru.avsh.specialist.mx.units.CpuI8080;
 import ru.avsh.specialist.mx.units.CpuZ80;
@@ -18,6 +17,8 @@ import ru.avsh.specialist.mx.units.memory.MemoryManager;
 import ru.avsh.specialist.mx.units.memory.units.*;
 import ru.avsh.specialist.mx.units.types.CpuCore;
 import ru.avsh.specialist.mx.units.types.CpuDebugCore;
+import ru.avsh.specialist.mx.utils.Constants;
+import ru.avsh.specialist.mx.utils.FileFinder;
 
 import javax.sound.sampled.LineUnavailableException;
 import javax.swing.*;
@@ -35,7 +36,7 @@ import static javafx.scene.control.Alert.AlertType.CONFIRMATION;
 import static javafx.scene.control.Alert.AlertType.WARNING;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.Option.YES_NO_OPTION;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.*;
-import static ru.avsh.specialist.mx.helpers.Constants.*;
+import static ru.avsh.specialist.mx.utils.Constants.*;
 
 /**
  * Класс "Компьютер 'Специалист MX'".
@@ -144,7 +145,7 @@ public final class SpecialistMX {
     }
 
     @Nullable
-    private Wini getWini() {
+    private static Wini getWini() {
         Wini ini =  new Wini();
         ini.setFile(new File(INI_FILE));
         try {
@@ -481,7 +482,7 @@ public final class SpecialistMX {
         try {
             fIni.store();
         } catch (IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null, e.toString(), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
         }
     }
 
@@ -617,8 +618,8 @@ public final class SpecialistMX {
                     // Проверим контрольную сумму данных
                     if (checksum >= 0) {
                         final int curChecksum = getChecksum(buf, 0, length);
-                        if ((curChecksum != checksum) && showConfirmDialog(ICON, "Загружать?" ,
-                                FONT_MONOSPACED,
+                        if ((curChecksum != checksum) && showConfirmDialog(SpMxApplication.ICON, "Загружать?" ,
+                                SpMxApplication.FONT_MONOSPACED,
                                 String.format("В файле: %s%n" +
                                               "Рассчитанная контрольная сумма  данных: [%04X]%n"   +
                                               "не равна проверочной контрольной сумме: [%04X]%n%n" +
@@ -677,7 +678,7 @@ public final class SpecialistMX {
     private void loadROM() throws IOException {
         // Если ROM-файл прописан в ini-файле и он имеется на диске, то загружаем внешний ROM-файл
         final String romPath = getIni(INI_SECTION_CONFIG, INI_OPTION_ROM_FILE, String.class);
-        if ((romPath != null) && (romPath.length() > 0)) {
+        if ((romPath != null) && !romPath.isEmpty()) {
             final File romFile = new File(romPath);
             if (romFile.exists() && romFile.isFile()) {
                 try {
@@ -730,7 +731,7 @@ public final class SpecialistMX {
             if (clearDialog) {
                 final ButtonType btnYes = new ButtonType("Да" );
                 final ButtonType btnNo  = new ButtonType("Нет");
-                final ButtonType result = showOptionDialog(ICON, "Очистить?", null,
+                final ButtonType result = showOptionDialog(SpMxApplication.ICON, "Очистить?", null,
                         "При выполнении сброса очистить память?", CONFIRMATION, btnNo, btnYes, btnNo);
                 // Если диалог закрыт крестом - отменяем сброс
                 if (result.getButtonData().isCancelButton()) {
@@ -756,7 +757,7 @@ public final class SpecialistMX {
             reset(0x0000, false);
             return true;
         } catch (IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null, e.toString(), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
         }
         return false;
     }
@@ -785,8 +786,8 @@ public final class SpecialistMX {
             reset(0x0000, false);
             return true;
         } catch (NumberFormatException | IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null,
-                    String.format("Ошибка загрузки ROM-файла: \"%s\"%n%s", fileName, e.toString()), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                    String.format("Ошибка загрузки ROM-файла: \"%s\"%n%s", fileName, e), AlertType.ERROR);
             return false;
         }
     }
@@ -824,8 +825,8 @@ public final class SpecialistMX {
                 reset(address, true);
                 return true;
             } catch (NumberFormatException | IOException e) {
-                showMessageDialog(ICON, STR_ERROR, null,
-                        String.format("Ошибка загрузки MON-файла: \"%s\"%n%s", fileName, e.toString()), AlertType.ERROR);
+                showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                        String.format("Ошибка загрузки MON-файла: \"%s\"%n%s", fileName, e), AlertType.ERROR);
             }
         }
         return false;
@@ -854,7 +855,7 @@ public final class SpecialistMX {
         pause(true, true);
         // Запоминаем текущую страницу памяти
         final int curPage = getPage();
-        // Устанавливам основную страницу памяти
+        // Устанавливаем основную страницу памяти
         setPage(0);
         // Загружаем файл в основную страницу памяти
         loadFile(file, loadAdr, offset, length, checksum, e -> {
@@ -921,7 +922,7 @@ public final class SpecialistMX {
                         case 1: // Читаем стартовый адрес
                             startAdr = Integer.parseInt(line, 16);
                             // Выводим диалог загрузки
-                            selected = showOptionDialog(ICON, "Что делать?", FONT_MONOSPACED,
+                            selected = showOptionDialog(SpMxApplication.ICON, "Что делать?", SpMxApplication.FONT_MONOSPACED,
                                     String.format("Файл: \"%s\"%n" +
                                                   "Адрес  начала: [%04X]%n" +
                                                   "Адрес запуска: [%04X]%n" , file.getName(), loadAdr, startAdr),
@@ -932,7 +933,7 @@ public final class SpecialistMX {
                             }
                             break;
                         case 2: // Проверяем соответствие монитора
-                            if (btnRun.equals(selected) && (line.length() > 0) && !fCurMonName.equals(line)) {
+                            if (btnRun.equals(selected) && !line.isEmpty() && !fCurMonName.equals(line)) {
                                 final boolean result;
                                 if (SPMX_ROM_FILE.toLowerCase().endsWith(line)) {
                                     // Запускаем стандартный BIOS
@@ -978,8 +979,8 @@ public final class SpecialistMX {
             loadHelper(new File(file.getPath().substring(0, file.getPath().length() - 3).concat("i80")), loadAdr, startAdr, 0, 0, -1, btnRun.equals(selected));
             return true;
         } catch (NumberFormatException | IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null,
-                    String.format("Ошибка загрузки файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                    String.format("Ошибка загрузки файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }
@@ -1026,7 +1027,7 @@ public final class SpecialistMX {
             // Выводим диалог загрузки
             final ButtonType btnRun   = new ButtonType("Загрузить и запустить");
             final ButtonType btnLoad  = new ButtonType("Только загрузить"     );
-            final ButtonType selected = showOptionDialog(ICON, "Что делать?", FONT_MONOSPACED,
+            final ButtonType selected = showOptionDialog(SpMxApplication.ICON, "Что делать?", SpMxApplication.FONT_MONOSPACED,
                     String.format("Файл: %s%nАдреса загрузки: [%04X..%04X]%n", fileName, begAdr, endAdr),
                     CONFIRMATION, btnRun, btnRun, btnLoad);
             // Если диалог закрыт крестом - отменяем загрузку
@@ -1037,8 +1038,8 @@ public final class SpecialistMX {
             loadHelper(file, begAdr, begAdr, 4, length, checksum, btnRun.equals(selected));
             return true;
         } catch (IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null,
-                    String.format("Ошибка загрузки файла: %s%n%s", fileName, e.toString()), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                    String.format("Ошибка загрузки файла: %s%n%s", fileName, e), AlertType.ERROR);
         }
         return false;
     }
@@ -1058,12 +1059,12 @@ public final class SpecialistMX {
             (beginAddress < 0) || (beginAddress > 0xFFFF) ||
             (endAddress   < 0) || (endAddress   > 0xFFFF) ||
             (startAddress < 0) || (startAddress > 0xFFFF)   ) {
-            showMessageDialog(ICON, STR_ERROR, null,
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
                     "Некоторые параметры переданы неверно - сохранение невозможно!", AlertType.ERROR);
             return false;
         }
         try {
-            // Сохранеяем текстовый CPU-файл
+            // Сохраняем текстовый CPU-файл
             try (BufferedWriter cpuFile = new BufferedWriter(new FileWriter(file))) {
                 cpuFile.write(Integer.toHexString(beginAddress));
                 cpuFile.newLine();
@@ -1090,8 +1091,8 @@ public final class SpecialistMX {
             }
             return true;
         } catch (IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null,
-                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }
@@ -1109,7 +1110,7 @@ public final class SpecialistMX {
         if ((file   ==   null) ||
             (beginAddress < 0) || (beginAddress > 0xFFFF) ||
             (endAddress   < 0) || (endAddress   > 0xFFFF)   ) {
-            showMessageDialog(ICON, STR_ERROR, null,
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
                     "Некоторые параметры переданы неверно - сохранение невозможно!", AlertType.ERROR);
             return false;
         }
@@ -1140,8 +1141,8 @@ public final class SpecialistMX {
             }
             return true;
         } catch (IOException e) {
-            showMessageDialog(ICON, STR_ERROR, null,
-                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e.toString()), AlertType.ERROR);
+            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null,
+                    String.format("Ошибка сохранения файла: \"%s\"%n%s", file.getName(), e), AlertType.ERROR);
         }
         return false;
     }

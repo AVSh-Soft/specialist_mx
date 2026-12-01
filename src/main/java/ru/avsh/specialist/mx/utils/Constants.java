@@ -1,7 +1,4 @@
-package ru.avsh.specialist.mx.helpers;
-
-import javafx.scene.image.Image;
-import javafx.scene.text.Font;
+package ru.avsh.specialist.mx.utils;
 
 import java.io.File;
 import java.io.InputStream;
@@ -51,18 +48,15 @@ public final class Constants {
     public static final String SPMX_ICON_FILE  = "specialist_mx.png";
 
     // Строковые константы
-    public static final String STR_ERROR     = "Ошибка";
-    public static final String STR_OPEN_FILE = "Открыть файл";
+    public static final String TITLE_ERROR = "Ошибка"    ;
+    public static final String TITLE_INFO  = "Информация";
+
+    public static final String STR_OPEN_FILE  = "Открыть файл"  ;
+    public static final String STR_SAVE_FILE  = "Сохранить файл";
 
     // Количество страниц RAM-диска у ПК "Специалист MX" (от 1 до 8)
     // (здесь только количество страницы RAM-диска - без основной памяти и ROM-диска)
     public static final int NUMBER_PAGES_RAMDISK = 8;
-
-    // Инстанс иконки эмулятора "Специалист MX"
-    public static final Image ICON = getResourceAsStream(SPMX_ICON_FILE).map(Image::new).orElse(null);
-
-    // Инстанс шрифта семейства "Monospaced"
-    public static final Font FONT_MONOSPACED = Font.font("Monospaced");
 
     // Текущий путь к файлам эмулятора "Специалист MX"
     private static String fCurPath = APP_DIR;
@@ -88,7 +82,7 @@ public final class Constants {
      *
      * @param fCurPath - текущий путь
      */
-    public static void setCurPath(String fCurPath) {
+    public static void setCurPath(final String fCurPath) {
         Constants.fCurPath = fCurPath;
     }
 
