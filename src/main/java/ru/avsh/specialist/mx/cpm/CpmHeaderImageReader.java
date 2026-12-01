@@ -42,7 +42,7 @@ import java.util.List;
  * <p>Полей «стороны» в заголовке нет: слово 12 — это секторы на дорожке <em>одной</em> стороны,
  * слово 14 — цилиндры, а байт 6 — код заполнения. Сторонность поэтому определяется по тому,
  * где на самом деле лежит каталог: у образов 8020 {@code OFS = 2} и каталог стоит по смещению
- * 10 240 = 2 x 5 x 1024 (одна сторона) — то есть 819 200 байт образа это 160 дорожек
+ * 10 240 = 2 × 5 × 1024 (одна сторона) — то есть 819 200 байт образа это 160 дорожек
  * одностороннего диска, а не 80 цилиндров двустороннего. У {@code microdos.kdi} {@code OFS = 3}
  * и каталог на 15 360, где лежит первая запись {@code BASHE.BAS}.
  *
@@ -64,14 +64,6 @@ final class CpmHeaderImageReader {
     private static final int SECTORS_OFFSET = 12;
     /** Смещение слова с числом цилиндров. */
     private static final int CYLINDERS_OFFSET = 14;
-    /** Размер логической записи CP/M. */
-    private static final int RECORD_SIZE = 128;
-    /** Размер записи каталога CP/M. */
-    private static final int DIR_ENTRY_SIZE = 32;
-    /** Байт «свободно» в каталоге: с него начинается пустой диск. */
-    private static final int FREE_BYTE = 0xE5;
-    /** Код пользователя CP/M: от 0 до 15, больше — уже не каталог. */
-    private static final int MAX_USER_NUMBER = 15;
     /** Предел записей каталога: номер записи в CP/M 8-битный. */
     private static final int MAX_DIR_ENTRIES = 256;
     /** Предел номера блока: 16-битное поле в записи каталога. */
@@ -138,7 +130,8 @@ final class CpmHeaderImageReader {
     static List<CpmImageReader.CpmFile> readAllFiles(final byte[] image, final String name)
             throws IOException {
         final DiskProfile profile = readProfile(image, name);
-        final int declared = (word(image, DPB_OFFSET + 5) + 1) * (RECORD_SIZE << byteAt(image, DPB_OFFSET + 2));
+        final int declared = (CpmFormat.word(image, DPB_OFFSET + 5) + 1)
+                * (CpmFormat.RECORD_SIZE << byteAt(image, DPB_OFFSET + 2));
         if ((declared > 0) && (declared < image.length)) {
             // Объявленный диск короче файла: за его концом мусор, и читать оттуда нечего.
             return CpmImageReader.readAllFiles(Arrays.copyOf(image, declared), profile);
@@ -155,23 +148,23 @@ final class CpmHeaderImageReader {
      * @throws IOException если поля заголовка противоречат друг другу
      */
     private static DiskProfile buildProfile(final byte[] image, final String name) throws IOException {
-        final int spt = word  (image, DPB_OFFSET);
+        final int spt = CpmFormat.word  (image, DPB_OFFSET);
         final int bsh = byteAt(image, DPB_OFFSET + 2);
         final int blm = byteAt(image, DPB_OFFSET + 3);
-        final int dsm = word  (image, DPB_OFFSET + 5);
-        final int drm = word  (image, DPB_OFFSET + 7);
-        final int ofs = word  (image, OFS_OFFSET);
+        final int dsm = CpmFormat.word  (image, DPB_OFFSET + 5);
+        final int drm = CpmFormat.word  (image, DPB_OFFSET + 7);
+        final int ofs = CpmFormat.word  (image, OFS_OFFSET);
 
-        final int sectorsPerSide = word(image, SECTORS_OFFSET);
-        final int cylinders      = word(image, CYLINDERS_OFFSET);
+        final int sectorsPerSide = CpmFormat.word(image, SECTORS_OFFSET);
+        final int cylinders      = CpmFormat.word(image, CYLINDERS_OFFSET);
 
         if ((bsh < 3) || (bsh > 7)) {
             throw new IOException(String.format(
                     "«CP/M-образ с раскладкой в первом секторе»: BSH=%d вне диапазона 3..7 (%s)", bsh, name));
         }
-        final int blockSize = RECORD_SIZE << bsh;
+        final int blockSize = CpmFormat.RECORD_SIZE << bsh;
         // BLM — маска младших разрядов номера записи в блоке: число записей всегда степень двойки.
-        if (blm != ((blockSize / RECORD_SIZE) - 1)) {
+        if (blm != ((blockSize / CpmFormat.RECORD_SIZE) - 1)) {
             throw new IOException(String.format(
                     "«CP/M-образ с раскладкой в первом секторе»: BLM=%02X не согласован с BSH=%d (блок %d байт) (%s)",
                     blm, bsh, blockSize, name));
@@ -192,7 +185,7 @@ final class CpmHeaderImageReader {
 
         // SPT в CP/M — число 128-байтных записей на дорожке: у 5 секторов по 1024 байта это 40.
         // Отсюда размер сектора, а не наоборот: 1024 у корветовских образов не записан нигде.
-        final int sectorSize = (spt / sectorsPerSide) * RECORD_SIZE;
+        final int sectorSize = (spt / sectorsPerSide) * CpmFormat.RECORD_SIZE;
         final int sideSize   = sectorSize * sectorsPerSide;
         final int length     = image.length;
 
@@ -242,7 +235,7 @@ final class CpmHeaderImageReader {
                 blockSize, drm + 1, ofs, name);
 
         return new DiskProfile(profileName, tracks, sides, sectorsPerSide, sectorSize, ofs,
-                blockSize, drm + 1, null, 0);
+                blockSize, drm + 1, null);
     }
 
     /**
@@ -261,34 +254,27 @@ final class CpmHeaderImageReader {
                                           final int    dsm   ,
                                           final int    blockSize) {
 
-        if ((offset <= 0) || ((offset + DIR_ENTRY_SIZE) > image.length)) {
+        if ((offset <= 0) || ((offset + CpmFormat.DIR_ENTRY_SIZE) > image.length)) {
             return false;
         }
         final boolean is16Bit = ((dsm + 1) > 255);
-        final int slots = is16Bit ? 8 : 16;
 
         for (int i = 0; i < MAX_DIR_ENTRIES; i++) {
-            final int entry = offset + (i * DIR_ENTRY_SIZE);
-            if ((entry + DIR_ENTRY_SIZE) > image.length) {
+            final int entry = offset + (i * CpmFormat.DIR_ENTRY_SIZE);
+            if ((entry + CpmFormat.DIR_ENTRY_SIZE) > image.length) {
                 return false;
             }
             final int status = image[entry] & 0xFF;
-            if (status == FREE_BYTE) {
+            if (status == CpmFormat.FREE_BYTE) {
                 return i > 0;
             }
-            if (status > MAX_USER_NUMBER) {
+            if (status > CpmFormat.MAX_USER_NUMBER) {
                 return false;
             }
-            for (int c = 1; c <= 11; c++) {
-                final int ch = image[entry + c] & 0x7F;
-                if ((ch < 0x20) || (ch > 0x7E)) {
-                    return false;
-                }
+            if (!CpmFormat.isPrintableName(image, entry + 1, 11)) {
+                return false;
             }
-            for (int b = 0; b < slots; b++) {
-                final int blk = is16Bit
-                        ? word(image, entry + 16 + (b * 2))
-                        : (image[entry + 16 + b] & 0xFF);
+            for (final int blk : CpmFormat.readBlockPointers(image, entry, is16Bit)) {
                 if ((blk != 0) && (blk > dsm)) {
                     return false;
                 }
@@ -297,11 +283,14 @@ final class CpmHeaderImageReader {
         return true;
     }
 
+    /**
+     * Читает байт без знака.
+     *
+     * @param image  байты файла образа
+     * @param offset смещение байта
+     * @return значение от 0 до 255
+     */
     private static int byteAt(final byte[] image, final int offset) {
         return image[offset] & 0xFF;
-    }
-
-    private static int word(final byte[] image, final int offset) {
-        return (image[offset] & 0xFF) | ((image[offset + 1] & 0xFF) << 8);
     }
 }

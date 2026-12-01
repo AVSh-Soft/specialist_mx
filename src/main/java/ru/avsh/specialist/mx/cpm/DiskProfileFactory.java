@@ -3,15 +3,15 @@ package ru.avsh.specialist.mx.cpm;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.TreeSet;
 
 /**
  * Распознаёт формат образа CP/M по содержимому файла.
  *
- * <p>Три категории образов обрабатываются по-разному. Образ с загрузчиком в начале файла
- * (см. {@link #hasLoader(byte[])}) — это образ «Специалиста MX», у которого первые 32 байта
- * заняты загрузчиком, наложенным поверх начала файла: раскладка у него та же, что у
- * {@code *.odi}, сдвинуто только начало области данных ({@link #loaderProfile}). Сырой образ
+ * <p>Две категории образов обрабатываются по-разному. Сырой образ
  * с блоком параметров
  * диска (см. {@link CpmHeaderImageReader})
  * сообщает раскладку сам: DPB CP/M 2.2 лежит в первом секторе, поэтому профиль строится
@@ -41,7 +41,8 @@ import java.util.*;
  * мусор вместо имён файлов, и держать её хуже, чем не открывать образ вовсе.
  *
  * Расширение файла не учитывается: линейный образ встречается под именами {@code .img},
- * {@code .dsk} и {@code .odi}, а под {@code .kdi} лежат и сырой образ, и образ с загрузчиком. Определять
+ * {@code .dsk} и {@code .odi}, а под {@code .kdi} — сырой образ «Корвета» с раскладкой
+ * в первом секторе. Определять
  * формат по расширению значит повторять ту же ошибку в другом месте. Эмуляторные контейнеры,
  * которых здесь нет (.td0, .imd, DSK Amstrad), нужно предварительно разложить в линейный образ.
  *
@@ -56,36 +57,6 @@ import java.util.*;
  * @author -=AVSh=-
  */
 public final class DiskProfileFactory {
-    /** Код пользователя CP/M — от 0 до 15; всё выше — уже не каталог, а данные. */
-    private static final int MAX_USER_NUMBER = 15;
-    /** Байт «свободно» в каталоге CP/M. */
-    private static final int FREE_BYTE = 0xE5;
-    /** Размер записи каталога в байтах. */
-    private static final int DIR_ENTRY_SIZE = 32;
-    /** Размер логической записи CP/M — по ней считается счётчик записей в экстенте. */
-    private static final int RECORD_SIZE = 128;
-    /**
-     * Системных дорожек в образе с загрузчиком. Каталог CP/M начинается по смещению 20 480
-     * файла, то есть через 20 448 байт после 32-байтного загрузчика; три дорожки по 5120 дали бы
-     * 15 360 байт, а каталог по 20 448 попадает на четвёртую — так же, как у
-     * {@code SPECIALIST_MX}, но с поправкой на то, что системная область профиля
-     * отсчитывается от начала образа, а не файла.
-     */
-    private static final int LOADER_SYSTEM_TRACKS = 4;
-    /**
-     * Поправка к началу области данных образа с загрузчиком: каталог CP/M стоит по смещению
-     * 20 480 файла, то есть 20 448 от начала образа, — на 32 байта раньше конца четырёх
-     * системных дорожек. Эти 32 байта и есть загрузчик, который лежит в начале файла.
-     */
-    private static final int LOADER_DIR_OFFSET = -32;
-    /** Длина загрузчика в начале файла: код запуска образа и адреса загрузчика. */
-    private static final int LOADER_SIZE = 32;
-    /** Первое слово загрузчика — начало строки BIOS «(C) cerikopik». */
-    private static final int LOADER_SIGNATURE = 0x4328;
-    /** Второе слово загрузчика — хвост той же строки BIOS. */
-    private static final int LOADER_MARKER = 0x2029;
-    /** Слагаемое контрольной суммы загрузчика. */
-    private static final int LOADER_CHECKSUM_BIAS = 0x66;
     /**
      * Смещение пары байтов, которую сверяет ПЗУ-загрузчик «Специалиста MX» перед передачей
      * управления на диск. ПЗУ читает {@code 0x13FF} байт образа в буфер {@code 0xE400}, поэтому
@@ -127,9 +98,9 @@ public final class DiskProfileFactory {
     /**
      * Подбирает наиболее подходящий профиль диска по содержимому файла.
      *
-     * <p>Файл читается один раз и проходит три проверки подряд: загрузчик в начале файла (см.
-     * {@link #hasLoader(byte[])}), объявленная в первом секторе раскладка CP/M
-     * (см. {@link CpmHeaderImageReader}), затем размер линейного образа с голосованием каталога.
+     * <p>Файл читается один раз и проходит две проверки подряд: объявленная в первом секторе
+     * раскладка CP/M (см. {@link CpmHeaderImageReader}), затем размер линейного образа
+     * с голосованием каталога.
      *
      * <p>Пара байтов загрузчика ({@link #hasLoaderPair(byte[])}) здесь <b>не</b> проверяется:
      * конвертер обязан принимать и чужие образы — Osborne 1, IBM 8" SSSD, «Корвет». Она нужна
@@ -142,10 +113,6 @@ public final class DiskProfileFactory {
     public static DiskProfile detect(final File file) throws IOException {
         final byte[] image = Files.readAllBytes(file.toPath());
         final String name  = file.getName();
-
-        if (hasLoader(image)) {
-            return loaderProfile(name);
-        }
 
         if (CpmHeaderImageReader.isCpmHeaderImage(image, name)) {
             return CpmHeaderImageReader.readProfile(image, name);
@@ -176,29 +143,23 @@ public final class DiskProfileFactory {
      * @return true — по смещению каталога лежат записи каталога CP/M
      */
     private static boolean hasCpmDirectory(final byte[] image, final DiskProfile profile) {
-        final int offset = profile.getSystemAreaSize() + profile.getDirOffset();
-        if ((offset < 0) || ((offset + DIR_ENTRY_SIZE) > image.length)) {
+        final int offset = profile.getSystemAreaSize();
+        if ((offset < 0) || ((offset + CpmFormat.DIR_ENTRY_SIZE) > image.length)) {
             return false;
         }
         final int status = image[offset] & 0xFF;
-        if (status == FREE_BYTE) {
+        if (status == CpmFormat.FREE_BYTE) {
             return true;
         }
-        if (status > MAX_USER_NUMBER) {
+        if (status > CpmFormat.MAX_USER_NUMBER) {
             return false;
         }
-        for (int c = 1; c <= 8; c++) {
-            final int ch = image[offset + c] & 0x7F;
-            if ((ch < 0x20) || (ch > 0x7E)) {
-                return false;
-            }
-        }
-        return true;
+        return CpmFormat.isPrintableName(image, offset + 1, 8);
     }
 
     /**
-     * Подбирает раскладку для линейного образа, у которого нет ни загрузчика в начале файла,
-     * ни блока параметров диска в первом секторе.
+     * Подбирает раскладку для линейного образа, у которого нет блока параметров диска
+     * в первом секторе.
      *
      * @param image байты линейного образа
      * @return профиль с наибольшей оценкой каталога
@@ -217,7 +178,7 @@ public final class DiskProfileFactory {
                     "Образ не содержит каталога CP/M: размер подходит под %s, "
                             + "но по смещению %d лежат не записи каталога. "
                             + "Это дискета другой ОС.",
-                    profile.getName(), profile.getSystemAreaSize() + profile.getDirOffset()));
+                    profile.getName(), profile.getSystemAreaSize()));
         }
         return profile;
     }
@@ -226,8 +187,7 @@ public final class DiskProfileFactory {
      * Читает файлы с образа любого поддерживаемого формата.
      *
      * <p>Формат определяется по содержимому, тем же порядком, что и в {@link #detect(File)}:
-     * образ с загрузчиком разбирается по профилю «Специалиста» после отрезания 32 байт, образ с
-     * раскладкой в первом секторе — по ней же, линейный образ — по найденной раскладке.
+     * образ с раскладкой в первом секторе — по ней же, линейный образ — по найденной раскладке.
      *
      * @param file файл образа диска
      * @return файлы в порядке появления их первых записей в каталоге
@@ -237,101 +197,11 @@ public final class DiskProfileFactory {
         final byte[] image = Files.readAllBytes(file.toPath());
         final String name  = file.getName();
 
-        if (hasLoader(image)) {
-            return CpmImageReader.readAllFiles(loaderToLinear(image), loaderProfile(name));
-        }
-
         if (CpmHeaderImageReader.isCpmHeaderImage(image, name)) {
             return CpmHeaderImageReader.readAllFiles(image, name);
         }
 
         return CpmImageReader.readAllFiles(image, linearProfile(image));
-    }
-
-    /**
-     * Проверяет, что первые байты файла — загрузчик, наложенный поверх образа.
-     *
-     * <p>Узнать его можно по началу файла: он открывается строкой BIOS «{@code (C) cerikopik}»,
-     * то есть словами {@code 0x4328 0x2029}. Контрольной суммы в таком заголовке нет: байт на
-     * смещении 32 несёт тело образа, и сумма байтов 1..31 с ним не сходится. Расширение
-     * файла не учитывается: образ с загрузчиком встречается под {@code .kdi}, а под тем же
-     * {@code .kdi} лежит и обычный сырой образ.
-     *
-     * @param image байты файла образа
-     * @return true — в начале файла лежит загрузчик
-     */
-    private static boolean hasLoader(final byte[] image) {
-        if ((image.length <= LOADER_SIZE)
-                || (word(image, 0) != LOADER_SIGNATURE)
-                || (word(image, 2) != LOADER_MARKER)) {
-            return false;
-        }
-        int sum = LOADER_CHECKSUM_BIAS;
-        for (int i = 1; i < LOADER_SIZE; i++) {
-            sum += image[i] & 0xFF;
-        }
-        return (sum & 0xFF) != (image[LOADER_SIZE] & 0xFF);
-    }
-
-    /**
-     * Строит профиль для образа с загрузчиком в начале файла.
-     *
-     * <p>Это образ «Специалиста MX» с 32 байтами загрузчика в начале файла. Загрузчик наложен
-     * поверх начала образа, а не добавлен перед ним: каталог CP/M стоит в файле по смещению
-     * 20 480, то есть через четыре системные дорожки по 5120 байт и на 32 байта раньше, чем
-     * кончается четырёхдорожечная системная область. Те самые 32 байта и есть загрузчик —
-     * их и сдвигает {@link #loaderToLinear(byte[])}.
-     *
-     * <p>Раскладка — как у {@link DiskProfile#SPECIALIST_MX} (80 цилиндров, две
-     * стороны, пять секторов по 1024, блок 2048, 128 записей каталога, 16-битные указатели
-     * блоков), только начало области данных сдвинуто на {@value #LOADER_DIR_OFFSET} байт.
-     * Готовый профиль не переиспользуется: имя должно сказать в диалоге конвертера, что
-     * образ пришёл с загрузчиком в начале файла, а не из {@code *.odi}.
-     *
-     * <p>Голосовать каталогом здесь нельзя: такие образы не описывают себя вообще, а каталог
-     * другого формата того же размера читается по сдвинутой раскладке и даёт мусор вместо
-     * имён файлов. Поэтому образ узнаётся по подписи и признаку в {@link #hasLoader(byte[])}.
-     *
-     * @param fileName имя файла образа
-     * @return профиль раскладки образа «Специалиста MX» на 800 КБ
-     */
-    private static DiskProfile loaderProfile(final String fileName) {
-        return new DiskProfile("Specialist MX (loader) — " + fileName,
-                80, 2, 5, 1024, LOADER_SYSTEM_TRACKS, 2048, 128, null, LOADER_DIR_OFFSET);
-    }
-
-    /**
-     * Собирает линейный образ из образа с загрузчиком в начале файла.
-     *
-     * <p>В таком файле первые 32 байта — загрузчик, наложенный поверх начала
-     * образа. Данные диска начинаются с байта 32 файла, поэтому образ сдвигается на 32 байта
-     * назад: байты {@code [32..819199]} становятся байтами {@code [0..819167]}, длина образа
-     * остаётся {@code 819168} байт.
-     *
-     * <p>После сдвига каталог CP/M оказывается на 20 448 — ровно там, куда его ставит
-     * {@link DiskProfile#getDirOffset()} профиля, а номера блоков в каталоге
-     * отсчитываются уже от начала сдвинутого образа. Сами байты загрузчика копируются обратно
-     * на места {@code 0..31}: они лежат внутри последней системной дорожки, на чтение каталога
-     * и файлов не влияют, но с ними картинка диска в отладчике остаётся узнаваемой.
-     *
-     * @param image байты файла образа с загрузчиком
-     * @return линейный образ «Специалиста MX» со сдвигом на 32 байта
-     */
-    private static byte[] loaderToLinear(final byte[] image) {
-        final byte[] linear = Arrays.copyOfRange(image, LOADER_SIZE, image.length);
-        System.arraycopy(image, 0, linear, 0, LOADER_SIZE);
-        return linear;
-    }
-
-    /**
-     * Читает слово Z80 (младший байт первым).
-     *
-     * @param data байты
-     * @param off  смещение
-     * @return значение от 0 до 65535
-     */
-    private static int word(final byte[] data, final int off) {
-        return (data[off] & 0xFF) | ((data[off + 1] & 0xFF) << 8);
     }
 
     /**
@@ -431,14 +301,14 @@ public final class DiskProfileFactory {
      * лежит байт {@code 0xE5}. Поэтому несогласованная запись заканчивает подсчёт и понижает
      * оценку, а свободные записи ({@code 0xE5}) после согласованных — нормальный конец каталога.
      *
-     * @param image байты образа диска
-     * @param p     проверяемый профиль
+     * @param image   байты образа диска
+     * @param profile проверяемый профиль
      * @return чем больше оценка, тем правдоподобнее каталог для этого профиля
      */
-    private static int scoreDirectory(final byte[] image, final DiskProfile p) {
-        final int     maxBlocks       = p.totalBlocks();
-        final boolean is16Bit         = p.is16BitBlockPointers();
-        final int     recordsPerBlock = p.getBlockSize() / RECORD_SIZE;
+    private static int scoreDirectory(final byte[] image, final DiskProfile profile) {
+        final int     maxBlocks       = profile.totalBlocks();
+        final boolean is16Bit         = profile.is16BitBlockPointers();
+        final int     recordsPerBlock = profile.getBlockSize() / CpmFormat.RECORD_SIZE;
 
         int goodEntries = 0;
         int badEntries  = 0;
@@ -446,10 +316,10 @@ public final class DiskProfileFactory {
 
         // Записи каталога лежат подряд с шагом 32 байта, начиная с блока каталога: у профиля
         // с 4 системными дорожками это два блока после их конца, у профиля с 2 — сразу за ними.
-        final byte[] dirArea = readDirArea(image, p);
-        for (int i = 0; i < p.getDirEntries(); i++) {
-            final int offset = i * DIR_ENTRY_SIZE;
-            if ((offset < 0) || ((offset + DIR_ENTRY_SIZE) > dirArea.length)) {
+        final byte[] dirArea = CpmFormat.readDirectory(image, profile);
+        for (int i = 0; i < profile.getDirEntries(); i++) {
+            final int offset = i * CpmFormat.DIR_ENTRY_SIZE;
+            if ((offset < 0) || ((offset + CpmFormat.DIR_ENTRY_SIZE) > dirArea.length)) {
                 return -1000;
             }
 
@@ -460,7 +330,7 @@ public final class DiskProfileFactory {
 
             // 0xE5 — свободная запись. В начале области это пустой (или «стёртый») диск,
             // после заполненных — обычный конец каталога. В обоих случаях подсчёт прекращается.
-            if (status == FREE_BYTE) {
+            if (status == CpmFormat.FREE_BYTE) {
                 break;
             }
 
@@ -468,7 +338,7 @@ public final class DiskProfileFactory {
             // каталога нет: там чужие байты — у Osborne 1 за живыми записями идёт код
             // программы. Настоящий каталог свободные записи заполняет байтом 0xE5, а не
             // кодом, поэтому такая запись — признак чужой раскладки.
-            if (status > MAX_USER_NUMBER) {
+            if (status > CpmFormat.MAX_USER_NUMBER) {
                 badEntries++;
                 break;
             }
@@ -490,12 +360,12 @@ public final class DiskProfileFactory {
             // с живых записей, либо с пометки 0xE5. Первая запись с ненулевым кодом
             // пользователя и при этом несогласованная означает, что по этому смещению каталога
             // нет вовсе, — так выглядит раскладка, у которой «каталог» попал на данные.
-            return ((firstStatus == FREE_BYTE) ? 0 : -50) + freeAreaScore(dirArea);
+            return ((firstStatus == CpmFormat.FREE_BYTE) ? 0 : -50) + freeAreaScore(dirArea);
         }
         // Каталог согласован, но это может быть и каталог «Специалиста MX» с другим числом
         // системных дорожек: тот же блок 1024, те же указатели. Различают их только начало
         // диска (там загрузчик, а не данные) и наличие самих записей каталога по смещению.
-        final int start = (isSystemArea(image, p) ? 20 : 0) + (hasDirectoryBytes(dirArea) ? 20 : 0);
+        final int start = (isSystemArea(image, profile) ? 20 : 0) + (hasDirectoryBytes(dirArea) ? 20 : 0);
         return filled + start;
     }
 
@@ -514,21 +384,16 @@ public final class DiskProfileFactory {
                                        final boolean is16Bit,
                                        final int    recordsPerBlock,
                                        final int    maxBlocks) {
-        // Имя файла — печатные ASCII-символы, дополненные пробелами.
-        for (int c = 1; c <= 11; c++) {
-            final int ch = image[offset + c] & 0x7F;
-            if ((ch < 0x20) || (ch > 0x7E)) {
-                return false;
-            }
+        // Имя файла — печатные ASCII-символы, дополненные пробелами (8 байт имени
+        // плюс 3 байта расширения).
+        if (!CpmFormat.isPrintableName(image, offset + 1, 11)) {
+            return false;
         }
 
-        // Под указатели отведено 16 байт: либо восемь пар (16-битные номера, младший
-        // байт первым), либо шестнадцать одиночных байт.
-        final int pointerSlots = is16Bit ? 8 : 16;
-        int       usedPointers = 0;
-        for (int b = 0; b < pointerSlots; b++) {
-            final int blk = blockPointer(image, offset, b, is16Bit);
-            if ((blk == 0) || (blk == FREE_BYTE)) {
+        final int[] pointers = CpmFormat.readBlockPointers(image, offset, is16Bit);
+        int         usedPointers = 0;
+        for (final int blk : pointers) {
+            if ((blk == 0) || (blk == CpmFormat.FREE_BYTE)) {
                 continue;
             }
             usedPointers++;
@@ -544,7 +409,7 @@ public final class DiskProfileFactory {
         // Поэтому сверх числа мест под указатели проверяется только очевидная нехватка:
         // номеров заведомо больше, чем может быть у записи.
         final int recordsNeeded = ((image[offset + 15] & 0xFF) + recordsPerBlock - 1) / recordsPerBlock;
-        return (usedPointers > 0) && (recordsNeeded <= pointerSlots * recordsPerBlock);
+        return (usedPointers > 0) && (recordsNeeded <= pointers.length * recordsPerBlock);
     }
 
     /**
@@ -558,14 +423,14 @@ public final class DiskProfileFactory {
      * @return 1 — область начинается пометкой «свободно», 0 — нулём, -1 — ничего из этого
      */
     private static int freeAreaScore(final byte[] dirArea) {
-        if (dirArea.length < DIR_ENTRY_SIZE) {
+        if (dirArea.length < CpmFormat.DIR_ENTRY_SIZE) {
             return -1;
         }
         int free = 0;
         int erased = 0;
-        for (int i = 0; (i < DIR_ENTRY_SIZE) && (free == 0); i++) {
+        for (int i = 0; (i < CpmFormat.DIR_ENTRY_SIZE) && (free == 0); i++) {
             final int b = dirArea[i] & 0xFF;
-            if (b == FREE_BYTE) {
+            if (b == CpmFormat.FREE_BYTE) {
                 erased++;
             } else if (b == 0) {
                 free++;
@@ -584,17 +449,11 @@ public final class DiskProfileFactory {
      * @return true — в первой записи лежат печатные символы имени
      */
     private static boolean hasDirectoryBytes(final byte[] dirArea) {
-        if ((dirArea.length < DIR_ENTRY_SIZE) || (dirArea[0] == 0) || (dirArea[0] == FREE_BYTE)) {
+        if ((dirArea.length < CpmFormat.DIR_ENTRY_SIZE)
+                || (dirArea[0] == 0) || (dirArea[0] == CpmFormat.FREE_BYTE)) {
             return false;
         }
-
-        for (int c = 1; c <= 8; c++) {
-            final int ch = dirArea[c] & 0x7F;
-            if ((ch < 0x20) || (ch > 0x7E)) {
-                return false;
-            }
-        }
-        return true;
+        return CpmFormat.isPrintableName(dirArea, 1, 8);
     }
 
     /**
@@ -609,13 +468,13 @@ public final class DiskProfileFactory {
      * профиль думает, что дорожек две, то «началом системной области» окажется код BDOS или
      * каталог, и признак это покажет.
      *
-     * @param image байты образа диска
-     * @param p     проверяемый профиль
+     * @param image   байты образа диска
+     * @param profile проверяемый профиль
      * @return true — по смещению каталога действительно лежит системная область
      */
-    private static boolean isSystemArea(final byte[] image, final DiskProfile p) {
-        final int sysSize = p.getSystemAreaSize();
-        if ((sysSize <= 0) || (sysSize > image.length) || (p.getReservedTracks() == 0)) {
+    private static boolean isSystemArea(final byte[] image, final DiskProfile profile) {
+        final int sysSize = profile.getSystemAreaSize();
+        if ((sysSize <= 0) || (sysSize > image.length) || (profile.getReservedTracks() == 0)) {
             return false;
         }
         // Загрузчик начинается с перехода на свой код в самом начале диска (смещение 0).
@@ -623,61 +482,13 @@ public final class DiskProfileFactory {
             return true;
         }
         // Внутри системных дорожек (0 .. sysSize) ищем DPB с SPT и BLM.
-        final int sectorsPerTrack = p.getSectorsPerTrack() * (p.getSectorSize() / RECORD_SIZE);
-        final int blockMask = p.getBlockSize() / RECORD_SIZE - 1;
+        final int sectorsPerTrack = profile.getSectorsPerTrack() * (profile.getSectorSize() / CpmFormat.RECORD_SIZE);
+        final int blockMask = profile.getBlockSize() / CpmFormat.RECORD_SIZE - 1;
         for (int i = 0; i < sysSize - 16; i++) {
             if (((image[i] & 0xFF) == sectorsPerTrack) && ((image[i + 1] & 0xFF) == blockMask)) {
                 return true;
             }
         }
         return false;
-    }
-
-    /**
-     * Читает номер блока из записи каталога по индексу указателя.
-     *
-     * При 16-битных указателях номер занимает пару байт, при 8-битных — один байт: в поле
-     * записи 16 байт, и это 16 однобайтных номеров подряд.
-     *
-     * @param image        байты образа диска
-     * @param entryOffset  смещение записи каталога
-     * @param pointerIndex индекс указателя в записи
-     * @param is16Bit      true — 16-битные номера блоков
-     * @return номер блока
-     */
-    private static int blockPointer(final byte[] image,
-                                    final int entryOffset,
-                                    final int pointerIndex,
-                                    final boolean is16Bit) {
-        if (is16Bit) {
-            final int lo = image[entryOffset + 16 + pointerIndex * 2] & 0xFF;
-            final int hi = image[entryOffset + 16 + pointerIndex * 2 + 1] & 0xFF;
-            return (hi << 8) | lo;
-        }
-        return image[entryOffset + 16 + pointerIndex] & 0xFF;
-    }
-
-    /**
-     * Собирает область каталога кандидата в логическом порядке записей (с учётом таблицы
-     * перемежения).
-     *
-     * @param image байты образа диска
-     * @param p     проверяемый профиль
-     * @return записи каталога подряд; если образ кончается раньше, хвост остаётся {@code 0xE5}
-     */
-    private static byte[] readDirArea(final byte[] image, final DiskProfile p) {
-        final int dirEntries = p.getDirEntries();
-        final byte[] dirArea = new byte[dirEntries * DIR_ENTRY_SIZE];
-        Arrays.fill(dirArea, (byte) 0xE5);
-
-        final BlockLayout layout = new BlockLayout(p);
-        for (int i = 0; i < dirEntries; i++) {
-            final int off = layout.dirEntryOffset(i, DIR_ENTRY_SIZE);
-            if ((off < 0) || ((off + DIR_ENTRY_SIZE) > image.length)) {
-                break;
-            }
-            System.arraycopy(image, off, dirArea, i * DIR_ENTRY_SIZE, DIR_ENTRY_SIZE);
-        }
-        return dirArea;
     }
 }

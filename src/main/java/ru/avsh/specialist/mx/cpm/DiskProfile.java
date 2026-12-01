@@ -18,13 +18,12 @@ package ru.avsh.specialist.mx.cpm;
 public final class DiskProfile {
     /**
      * Раскладка диска «Специалиста MX» на 800 КБ ({@code bst_cpm_v1.3.odi},
-     * {@code CPM_TurboPascalZ80.odi}, образ с загрузчиком в начале файла): 80 цилиндров, две стороны, пять
+     * {@code CPM_TurboPascalZ80.odi}): 80 цилиндров, две стороны, пять
      * секторов по 1024 байта, четыре системные дорожки ({@code bst_cpm_v1.3.odi} — 20 480 байт),
      * блок 2048 (304 блока, 16-битные указатели), каталог 128 записей (четыре блока).
      *
-     * <p>Это базовый профиль конвертера: в него пишет GUI и по нему же читается тело
-     * образа с загрузчиком в начале файла (со сдвигом {@code dirOffset = -32},
-     * см. {@code DiskProfileFactory}). Другой раскладки «Специалиста» в конвертере нет.
+     * <p>Это базовый профиль конвертера: в него пишет GUI. Другой раскладки «Специалиста»
+     * в конвертере нет.
      *
      * <p>Известное ограничение: диски с блоком 4096 на этом коде не читаются корректно —
      * см. {@link CpmImageReader} и {@link CpmImageWriter}. Раскладки с блоком 4096
@@ -55,7 +54,6 @@ public final class DiskProfile {
     private final int     fBlockSize ;
     private final int     fDirEntries;
     private final int[]   fSkewTable ;
-    private final int     fDirOffset ;
 
     /**
      * Конструктор.
@@ -79,41 +77,6 @@ public final class DiskProfile {
                        final int    blockSize ,
                        final int    dirEntries,
                        final int[]  skewTable) {
-
-        this(name, tracks, sides, sectorsPerTrack, sectorSize, reservedTracks, blockSize,
-                dirEntries, skewTable, 0);
-    }
-
-    /**
-     * Конструктор профиля, у которого каталог стоит не сразу за системными дорожками.
-     *
-     * <p>Обычному CP/M-образу смещение не нужно: каталог занимает первые блоки области данных,
-     * и это записано в {@code reservedTracks}. Но образ с загрузчиком в начале файла держит
-     * каталог на 32 байта раньше конца системной области — там, где у обычного образа лежит
-     * хвост последней системной дорожки, — и сдвиг дорожками не выражается.
-     *
-     * @param name            имя профиля для сообщений и диалогов
-     * @param tracks          число цилиндров
-     * @param sides           число сторон (1 или 2)
-     * @param sectorsPerTrack секторов на дорожке
-     * @param sectorSize      размер сектора в байтах
-     * @param reservedTracks  число системных дорожек в начале диска
-     * @param blockSize       размер блока в байтах
-     * @param dirEntries      число записей каталога
-     * @param skewTable       таблица перемежения секторов или null, если перемежения нет
-     * @param dirOffset       поправка к началу области данных: каталог начинается здесь
-     */
-    public DiskProfile(final String name  ,
-                       final int    tracks,
-                       final int    sides ,
-                       final int    sectorsPerTrack,
-                       final int    sectorSize,
-                       final int    reservedTracks ,
-                       final int    blockSize ,
-                       final int    dirEntries,
-                       final int[]  skewTable ,
-                       final int    dirOffset) {
-
         this.fName            = name  ;
         this.fTracks          = tracks;
         this.fSides           = sides ;
@@ -123,7 +86,6 @@ public final class DiskProfile {
         this.fBlockSize       = blockSize ;
         this.fDirEntries      = dirEntries;
         this.fSkewTable       = skewTable ;
-        this.fDirOffset       = dirOffset ;
     }
 
     /**
@@ -215,19 +177,6 @@ public final class DiskProfile {
      */
     public int getSystemAreaSize() {
         return fReservedTracks * fSectorsPerTrack * fSectorSize;
-    }
-
-    /**
-     * Возвращает поправку к началу области данных.
-     *
-     * Обычно она нулевая: каталог занимает первые блоки сразу за системными дорожками.
-     * Ненулевой она бывает только у профилей, где каталог стоит со сдвигом внутри образа, —
-     * у образа с загрузчиком в начале файла (см. {@link DiskProfileFactory}).
-     *
-     * @return сдвиг начала области данных относительно конца системных дорожек
-     */
-    public int getDirOffset() {
-        return fDirOffset;
     }
 
     /**

@@ -42,18 +42,19 @@ public final class CpmImageReader {
     private static final int MAX_RECORDS_IN_ENTRY = 128;
     /** Символы, недопустимые в имени файла на ПК: в имени CP/M они законны. */
     static final String INVALID_HOST_CHARS = "[\\\\/:*?\"<>|]";
-    /** Байт «свободно» в каталоге CP/M. */
-    private static final int FREE_BYTE = 0xE5;
-    /** Код пользователя CP/M — от 0 до 15; всё выше — уже не каталог, а данные. */
-    private static final int MAX_USER_NUMBER = 15;
-    /** Размер записи каталога в байтах. */
-    private static final int DIR_ENTRY_SIZE = 32;
-    /** Размер логической записи CP/M. */
-    private static final int RECORD_SIZE = 128;
     /** Бит «только чтение» в записи каталога — младший бит поля типа {@code T1}. */
     private static final int ATTR_READ_ONLY = 0x80;
     /** Бит «системный» в записи каталога — младший бит поля типа {@code T2}. */
     private static final int ATTR_SYSTEM = 0x80;
+    /**
+     * Строка копирайта BDOS CP/M 2.2. Ищется по всей системной области, а не по
+     * фиксированному смещению: у дисков «Специалиста MX» она стоит на {@code 0x108},
+     * а у CP/M 3 и дисков других машин — в другом месте и в другой формулировке.
+     */
+    private static final String[] CP_M_COPYRIGHTS = {
+            "COPYRIGHT (C) 1979, DIGITAL RESEARCH",
+            "DIGITAL RESEARCH",
+    };
 
     /**
      * Файл, извлечённый из образа CP/M.
@@ -66,9 +67,12 @@ public final class CpmImageReader {
         private final boolean fReadOnly  ;
         private final boolean fSystem    ;
         private final byte[]  fData      ;
+        /** true — имя взято из каталога образа и должно писаться обратно как есть. */
+        private final boolean fFromDir   ;
 
         /**
-         * Конструктор.
+         * Конструктор для файла, подготовленного вызывающей стороной (с ПК): имя ещё
+         * не в форме CP/M, писатель его приведёт к 8.3.
          *
          * @param name       имя файла в форме 8.3
          * @param userNumber код пользователя CP/M
@@ -82,11 +86,32 @@ public final class CpmImageReader {
                        final boolean system    ,
                        final byte[]  data) {
 
+            this(name, userNumber, readOnly, system, data, false);
+        }
+
+        /**
+         * Конструктор с признаком происхождения имени.
+         *
+         * @param name       имя файла в форме 8.3
+         * @param userNumber код пользователя CP/M
+         * @param readOnly   true — файл помечен «только чтение»
+         * @param system     true — файл помечен «системный»
+         * @param data       содержимое файла
+         * @param fromDir    true — имя взято из каталога образа
+         */
+        CpmFile(final String  name      ,
+                final int     userNumber,
+                final boolean readOnly  ,
+                final boolean system    ,
+                final byte[]  data      ,
+                final boolean fromDir   ) {
+
             this.fName       = name      ;
             this.fUserNumber = userNumber;
             this.fReadOnly   = readOnly  ;
             this.fSystem     = system    ;
             this.fData       = data      ;
+            this.fFromDir    = fromDir   ;
         }
 
         /**
@@ -122,6 +147,13 @@ public final class CpmImageReader {
          */
         public byte[] getData() {
             return fData;
+        }
+
+        /**
+         * @return true — имя взято из каталога образа и должно писаться обратно как есть
+         */
+        boolean isFromDirectory() {
+            return fFromDir;
         }
     }
 
@@ -198,9 +230,9 @@ public final class CpmImageReader {
     /**
      * Читает файлы из образа, который уже лежит в памяти.
      *
-     * <p>Нужен, когда образ лежит в памяти не целиком: тело образа с загрузчиком в начале
-     * файла после снятия 32 байт загрузчика (см. {@link DiskProfileFactory}) либо отрезанный
-     * хвост образа с раскладкой в первом секторе — писать его на диск, чтобы прочитать, незачем.
+     * <p>Нужен, когда образ уже прочитан с диска и второй раз читать его незачем:
+     * обрезанный по объявленному размеру хвост образа с раскладкой в первом секторе
+     * ({@link CpmHeaderImageReader}) или байты, проверенные вызывающим кодом.
      *
      * @param image   байты линейного образа диска
      * @param profile раскладка образа
@@ -211,16 +243,62 @@ public final class CpmImageReader {
     }
 
     /**
+     * Проверяет, что в системной области образа лежит BDOS CP/M — по строке копирайта.
+     *
+     * <p>Нужен там, где каталог признаком быть не может: только что созданный (пустой)
+     * образ ещё ни одного файла не содержит, а его каталог при этом ничем не отличается
+     * от каталога диска с файлами, если смотреть одной лишь на «есть ли файлы».
+     *
+     * <p>Ищется по всей системной области, а не по одному смещению: у дисков «Специалиста MX»
+     * копирайт стоит на {@code 0x108}, но раскладка профиля может быть и другой. У RAMFOS
+     * копирайта нет вовсе, поэтому эти диски признак не проходят.
+     *
+     * @param image   байты линейного образа диска
+     * @param profile раскладка образа: поиск идёт только до конца системной области
+     * @return true — в системной области лежит копирайт CP/M
+     */
+    public static boolean hasCpmSystem(final byte[] image, final DiskProfile profile) {
+        final int areaEnd = Math.min(profile.getSystemAreaSize(), image.length);
+        for (final String copyright : CP_M_COPYRIGHTS) {
+            final byte[] needle = copyright.getBytes(StandardCharsets.US_ASCII);
+            final int last = areaEnd - needle.length;
+            for (int i = 0; i <= last; i++) {
+                if (matchesAt(image, i, needle)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Сравнивает байты образа со строкой, начиная с указанного смещения.
+     *
+     * @param image  байты образа
+     * @param offset смещение в образе
+     * @param needle байты искомой строки
+     * @return true — байты совпали
+     */
+    private static boolean matchesAt(final byte[] image, final int offset, final byte[] needle) {
+        for (int i = 0; i < needle.length; i++) {
+            if (image[offset + i] != needle[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Читает все файлы из каталога образа.
      *
      * @return список файлов в порядке появления их первых записей в каталоге
      */
     public List<CpmFile> readAllFiles() {
-        final byte[] dirArea = readDirArea();
+        final byte[] dirArea = CpmFormat.readDirectory(fImage, fProfile);
         final Map<String, List<Extent>> groupedExtents = new LinkedHashMap<>();
 
         for (int i = 0; i < fProfile.getDirEntries(); i++) {
-            final int offset = i * DIR_ENTRY_SIZE;
+            final int offset = i * CpmFormat.DIR_ENTRY_SIZE;
             final int status = dirArea[offset] & 0xFF;
 
             // 0xE5 — свободная (или освобождённая) запись каталога, поиск файлов идёт дальше:
@@ -228,7 +306,7 @@ public final class CpmImageReader {
             // каталога, а живые — после них. Конец каталога по 0xE5 не опознать: на дисках
             // «Специалиста MX» (bst_cpm_v1.3.odi, CPM_TurboPascalZ80.odi) весь хвост области
             // до последней записи профиля заполнен 0xE5, и файлы от этого не теряются.
-            if (status == FREE_BYTE) {
+            if (status == CpmFormat.FREE_BYTE) {
                 continue;
             }
 
@@ -237,7 +315,7 @@ public final class CpmImageReader {
             // (os1sysd.img), где после живых записей идёт код — байты со значениями вроде
             // 0xC3, 0x77, 0x21. Разбирать их как записи каталога нельзя: получились бы
             // файлы с именем из мусора. Поэтому разбор останавливается на первой такой записи.
-            if (status > MAX_USER_NUMBER) {
+            if (status > CpmFormat.MAX_USER_NUMBER) {
                 break;
             }
 
@@ -251,18 +329,21 @@ public final class CpmImageReader {
             list.add(ext);
         }
 
+        // Параметры разбивки на экстенты зависят только от профиля, поэтому считаются один раз,
+        // а не для каждого экстента каждого файла.
+        final int ptrsPerEntry       = fProfile.is16BitBlockPointers() ? 8 : 16;
+        final int maxRecordsPerEntry = ptrsPerEntry * (fProfile.getBlockSize() / CpmFormat.RECORD_SIZE);
+        final int exm                = Math.max(0, (maxRecordsPerEntry / MAX_RECORDS_IN_ENTRY) - 1);
+
         final List<CpmFile> result = new ArrayList<>();
         for (final List<Extent> extents : groupedExtents.values()) {
             extents.sort(Comparator.comparingInt(a -> a.fExtentNum));
 
             final ByteArrayOutputStream out = new ByteArrayOutputStream();
             for (final Extent ext : extents) {
-                final int ptrsPerEntry       = fProfile.is16BitBlockPointers() ? 8 : 16;
-                final int maxRecordsPerEntry = ptrsPerEntry * (fProfile.getBlockSize() / RECORD_SIZE);
-                final int exm                = Math.max(0, (maxRecordsPerEntry / MAX_RECORDS_IN_ENTRY) - 1);
-                final int actualRecords      = ((ext.fExtentNum & exm) * MAX_RECORDS_IN_ENTRY) + ext.fRecordCount;
+                final int actualRecords = ((ext.fExtentNum & exm) * MAX_RECORDS_IN_ENTRY) + ext.fRecordCount;
 
-                int bytesRemaining = Math.min(actualRecords, maxRecordsPerEntry) * RECORD_SIZE;
+                int bytesRemaining = Math.min(actualRecords, maxRecordsPerEntry) * CpmFormat.RECORD_SIZE;
                 for (final int blockNum : ext.fBlocks) {
                     if ((blockNum == 0) || (bytesRemaining <= 0)) {
                         continue;
@@ -275,31 +356,10 @@ public final class CpmImageReader {
             }
 
             final Extent first = extents.get(0);
-            result.add(new CpmFile(first.fFullName, first.fUser, first.fReadOnly, first.fSystem, out.toByteArray()));
+            result.add(new CpmFile(first.fFullName, first.fUser, first.fReadOnly, first.fSystem,
+                    out.toByteArray(), true));
         }
         return result;
-    }
-
-    /**
-     * Читает область каталога так, как её читает {@link DiskProfileFactory}: блоки каталога
-     * идут подряд от начала области данных.
-     *
-     * @return записи каталога подряд; если образ кончается раньше, хвост остаётся пометками
-     *         {@code 0xE5}
-     */
-    private byte[] readDirArea() {
-        final byte[] dirArea = new byte[fProfile.getDirEntries() * DIR_ENTRY_SIZE];
-        Arrays.fill( dirArea, (byte) FREE_BYTE);
-
-        final int dirBlocks = (dirArea.length + fProfile.getBlockSize() - 1) / fProfile.getBlockSize();
-        int copied = 0;
-        for (int b = 0; (b < dirBlocks) && (copied < dirArea.length); b++) {
-            final byte[] block = readBlock(b);
-            final int len = Math.min(block.length, dirArea.length - copied);
-            System.arraycopy(block, 0, dirArea, copied, len);
-            copied += len;
-        }
-        return dirArea;
     }
 
     /**
@@ -321,16 +381,8 @@ public final class CpmImageReader {
         final int recordCount = dir[off + 15] & 0xFF;
 
         final List<Integer> blocks = new ArrayList<>();
-        if (fProfile.is16BitBlockPointers()) {
-            for (int p = 0; p < 8; p++) {
-                final int lo = dir[off + 16 + p * 2    ] & 0xFF;
-                final int hi = dir[off + 16 + p * 2 + 1] & 0xFF;
-                blocks.add((hi << 8) | lo);
-            }
-        } else {
-            for (int p = 0; p < 16; p++) {
-                blocks.add(dir[off + 16 + p] & 0xFF);
-            }
+        for (final int blk : CpmFormat.readBlockPointers(dir, off, fProfile.is16BitBlockPointers())) {
+            blocks.add(blk);
         }
         return new Extent(user, fullName, readOnly, system, extentNum, recordCount, blocks);
     }
@@ -377,13 +429,13 @@ public final class CpmImageReader {
      */
     private byte[] readBlock(final int blockIndex) {
         final int    blockSize       = fProfile.getBlockSize();
-        final int    recordsPerBlock = blockSize / RECORD_SIZE;
+        final int    recordsPerBlock = blockSize / CpmFormat.RECORD_SIZE;
         final byte[] result          = new byte[blockSize];
 
         for (int r = 0; r < recordsPerBlock; r++) {
             final int offset = fLayout.dataOffset(blockIndex, r);
-            if ((offset >= 0) && ((offset + RECORD_SIZE) <= fImage.length)) {
-                System.arraycopy(fImage, offset, result, r * RECORD_SIZE, RECORD_SIZE);
+            if ((offset >= 0) && ((offset + CpmFormat.RECORD_SIZE) <= fImage.length)) {
+                System.arraycopy(fImage, offset, result, r * CpmFormat.RECORD_SIZE, CpmFormat.RECORD_SIZE);
             }
         }
         return result;

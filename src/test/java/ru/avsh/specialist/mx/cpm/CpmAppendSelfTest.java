@@ -6,9 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
 
 /**
  * Проверка дозаписи файлов с ПК в существующий образ «Специалиста MX» —
@@ -67,6 +65,10 @@ public final class CpmAppendSelfTest {
             checkCopyOfDeletedFile   (tempDir); passed++;
             checkNonCpmDiskRejected  (tempDir); passed++;
             checkLoaderPair          (tempDir); passed++;
+            checkEmptyImageAccepted  (tempDir); passed++;
+            checkRussianNameTranslit (tempDir); passed++;
+            checkHoleInDirectoryFilled(tempDir); passed++;
+            checkFreedBlocksReused   (tempDir); passed++;
         } finally {
             deleteRecursively(tempDir);
         }
@@ -344,6 +346,232 @@ public final class CpmAppendSelfTest {
     }
 
     /**
+     * Пустой образ «Специалиста MX» годится для дозаписи: каталог в нём есть, файлов ещё нет,
+     * а признак CP/M берётся из системной части — копирайта BDOS.
+     *
+     * <p>Такой образ получается, если создать диск и сразу прийти дописывать файлы: до
+     * первой записи каталог полностью заполнен байтом {@code 0xE5} и читается нулём файлов.
+     * Требовать хотя бы один файл нельзя — иначе в только что созданный диск ничего не попадёт.
+     *
+     * @param tempDir временный каталог
+     * @throws Exception если проверка не прошла
+     */
+    private static void checkEmptyImageAccepted(final Path tempDir) throws Exception {
+        final byte[] image = Files.readAllBytes(new File(RESOURCE_DIR, SAMPLE_IMAGE).toPath());
+
+        // Каталог 128 записей по 32 байта — ровно как у только что созданного образа.
+        final int dirOffset = DiskProfile.SPECIALIST_MX.getSystemAreaSize();
+        final int dirLength = DiskProfile.SPECIALIST_MX.getDirEntries() * 32;
+        final byte[] emptied = image.clone();
+        Arrays.fill(emptied, dirOffset, dirOffset + dirLength, (byte) 0xE5);
+
+        if (!CpmImageReader.readAllFiles(emptied, DiskProfile.SPECIALIST_MX).isEmpty()) {
+            throw new AssertionError("[empty] в стёртом каталоге остались файлы");
+        }
+        if (!CpmImageReader.hasCpmSystem(emptied, DiskProfile.SPECIALIST_MX)) {
+            throw new AssertionError("[empty] копирайт CP/M в системной части не найден");
+        }
+
+        final File empty = tempDir.resolve("empty.odi").toFile();
+        Files.write(empty.toPath(), emptied);
+        final String problem = CpmImageWriter.checkAppendable(empty, DiskProfile.SPECIALIST_MX);
+        if (problem != null) {
+            throw new AssertionError("[empty] пустой образ отвергнут: " + problem);
+        }
+
+        final File host = writeHostFile(tempDir, "first.txt", "first file");
+        final CpmImageWriter writer = new CpmImageWriter(empty, DiskProfile.SPECIALIST_MX);
+        writer.writeHostFiles(Arrays.asList(host), 0, false);
+        writer.saveTo(empty);
+
+        final List<CpmImageReader.CpmFile> after = readFiles(empty);
+        if (after.size() != 1) {
+            throw new AssertionError(String.format(
+                    "[empty] после записи файлов стало %d вместо 1", after.size()));
+        }
+        final CpmImageReader.CpmFile first = findFile(after, "FIRST.TXT");
+        if (!"first file".equals(dataToString(first))) {
+            throw new AssertionError("[empty] тело FIRST.TXT прочитано неверно");
+        }
+
+        // Признак системной части должен отличать CP/M от RAMFOS: у RAMFOS на месте копирайта код.
+        final byte[] noSystem = image.clone();
+        Arrays.fill(noSystem, 0x108, 0x108 + 34, (byte) 0x00);
+        if (CpmImageReader.hasCpmSystem(noSystem, DiskProfile.SPECIALIST_MX)) {
+            throw new AssertionError("[empty] признак системной части не отличает чужой диск");
+        }
+    }
+
+    /**
+     * Русское имя файла с ПК транслитерируется в латиницу, а не заменяется подчёркиванием:
+     * BDOS CP/M «Специалиста MX» имена с «_» воспринимает неоднозначно, и записанный как
+     * {@code _PRIVET.TXT} файл система бы не нашла. Пробел и подчёркивание в имени —
+     * разделители CCP — заменяются дефисом.
+     *
+     * @param tempDir временный каталог
+     * @throws Exception если проверка не прошла
+     */
+    private static void checkRussianNameTranslit(final Path tempDir) throws Exception {
+        final File image = copySample(tempDir, "translit");
+        final File host    = writeHostFile(tempDir, "ПРИВЕТ.TXT"  , "privet mir");
+        final File spaced  = writeHostFile(tempDir, "ФАЙЛ РАЗ.TXT", "one");
+        final File underscore = writeHostFile(tempDir, "ФАЙЛ_РАЗ.BIN", "two");
+
+        final CpmImageWriter writer = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
+        writer.writeHostFiles(Arrays.asList(host, spaced, underscore), 0, false);
+        writer.saveTo(image);
+
+        // findFile падает, если в каталоге нет файла с таким именем.
+        if (!"privet mir".equals(dataToString(findFile(readFiles(image), "PRIVET.TXT")))) {
+            throw new AssertionError("[translit] тело PRIVET.TXT прочитано неверно");
+        }
+        if (findFile(readFiles(image), "FAYL-RAZ.TXT") == null) {
+            throw new AssertionError("[translit] пробел не стал дефисом: ФАЙЛ РАЗ.TXT");
+        }
+        if (findFile(readFiles(image), "FAYL-RAZ.BIN") == null) {
+            throw new AssertionError("[translit] подчёркивание не стало дефисом: ФАЙЛ_РАЗ.BIN");
+        }
+    }
+
+    /**
+     * Дозапись занимает освободившиеся записи каталога: после удаления файла средствами
+     * CP/M ({@code 0xE5} на всех записях-экстентах посреди каталога) новый файл встаёт
+     * на его место, а не в хвост за последней живой записью — так место ищет сам BDOS.
+     *
+     * <p>Регрессия на поиск свободного места от конца каталога: дыры оставались незанятыми,
+     * пока не заполнялся весь хвост, и добавленные файлы вставали всё дальше от начала.
+     *
+     * @param tempDir временный каталог
+     * @throws Exception если проверка не прошла
+     */
+    private static void checkHoleInDirectoryFilled(final Path tempDir) throws Exception {
+        final File image = copySample(tempDir, "hole");
+
+        // Записи-экстенты TURBO.COM собираются до пометок удаления.
+        final byte[] full   = Files.readAllBytes(image.toPath());
+        final int    dirLen = DiskProfile.SPECIALIST_MX.getDirEntries() * DIR_ENTRY_SIZE;
+        final List<Integer> holes = findFileSlots(
+                Arrays.copyOfRange(full, DIR_FILE_OFFSET, DIR_FILE_OFFSET + dirLen), "TURBO.COM");
+        if (holes.isEmpty()) {
+            throw new AssertionError("[hole] TURBO.COM не найден в эталонном образе");
+        }
+        // Удаление средствами CP/M: каждая запись-экстент получает 0xE5 посреди каталога.
+        for (final int slot : holes) {
+            markDeleted(image, slot);
+        }
+
+        final CpmImageWriter writer = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
+        writer.writeHostFiles(Arrays.asList(writeHostFile(tempDir, "NEW.TXT", "new file")), 0, false);
+        writer.saveTo(image);
+
+        final int placed = findSlot(writer.getDirAreaRaw(), "NEW.TXT");
+        if (!holes.contains(placed)) {
+            throw new AssertionError(String.format(
+                    "[hole] NEW.TXT встал в запись %d вместо дыры от TURBO.COM (записи %s)",
+                    placed, holes));
+        }
+    }
+
+    /**
+     * Блоки удалённого файла возвращаются дозаписи: после пометки {@code 0xE5} его записи
+     * (в том числе временный {@code $$$.SUB}, стёртый после отработки SUBMIT.COM) место
+     * считается свободным, и файл, не помещавшийся на диск раньше, теперь записывается.
+     *
+     * <p>Регрессия на резервирование блоков за удалёнными записями: диск был «полон»,
+     * хотя живых данных на нём меньше, чем вмещается.
+     *
+     * @param tempDir временный каталог
+     * @throws Exception если проверка не прошла
+     */
+    private static void checkFreedBlocksReused(final Path tempDir) throws Exception {
+        final DiskProfile profile = DiskProfile.SPECIALIST_MX;
+        final File image = copySample(tempDir, "freed");
+
+        final byte[] full   = Files.readAllBytes(image.toPath());
+        final int    dirLen = profile.getDirEntries() * DIR_ENTRY_SIZE;
+        final byte[] dirBefore = Arrays.copyOfRange(full, DIR_FILE_OFFSET, DIR_FILE_OFFSET + dirLen);
+
+        final List<Integer> turboSlots = findFileSlots(dirBefore, "TURBO.COM");
+        if (turboSlots.isEmpty()) {
+            throw new AssertionError("[freed] TURBO.COM не найден в эталонном образе");
+        }
+        final Set<Integer> turboBlocks = collectSlotBlocks(dirBefore, turboSlots, profile);
+        final Set<Integer> liveBlocks  = collectLiveBlocks(dirBefore, profile);
+
+        final int dirBlocks  = (profile.getDirEntries() * DIR_ENTRY_SIZE + profile.getBlockSize() - 1)
+                / profile.getBlockSize();
+        final int dataBlocks = profile.totalBlocks() - dirBlocks;
+
+        // Файл занимает всё свободное вне TURBO.COM плюс часть его же блоков: без
+        // переиспользования блоков 0xE5-записей такой размер на диске не помещается.
+        final int extra        = Math.min(turboBlocks.size(), 4);
+        final int blocksNeeded = dataBlocks - liveBlocks.size() + extra;
+
+        // Удаление средствами CP/M: каждая запись-экстент получает 0xE5.
+        for (final int slot : turboSlots) {
+            markDeleted(image, slot);
+        }
+
+        final byte[] body = new byte[blocksNeeded * profile.getBlockSize()];
+        Arrays.fill(body, (byte) 'F');
+        final Path big = tempDir.resolve("NEWFILL.BIN");
+        Files.write(big, body);
+
+        final CpmImageWriter writer = new CpmImageWriter(image, profile);
+        writer.writeHostFiles(Collections.singletonList(big.toFile()), 0, false);
+        writer.saveTo(image);
+
+        if (findFile(readFiles(image), "NEWFILL.BIN").getData().length != body.length) {
+            throw new AssertionError("[freed] NEWFILL.BIN прочитался не целиком");
+        }
+    }
+
+    /**
+     * Собирает номера блоков, на которые ссылаются указанные записи каталога.
+     *
+     * @param dirArea байты области каталога
+     * @param slots   номера записей
+     * @param profile раскладка образа
+     * @return номера блоков
+     */
+    private static Set<Integer> collectSlotBlocks(final byte[]         dirArea,
+                                                  final List<Integer>  slots,
+                                                  final DiskProfile    profile) {
+        final Set<Integer> blocks   = new HashSet<>();
+        final boolean      is16Bit  = profile.is16BitBlockPointers();
+        final int          pointers = is16Bit ? 8 : 16;
+        for (final int slot : slots) {
+            final int off = slot * DIR_ENTRY_SIZE;
+            for (int p = 0; p < pointers; p++) {
+                final int blk = is16Bit
+                        ? (dirArea[off + 16 + p * 2] & 0xFF) | ((dirArea[off + 17 + p * 2] & 0xFF) << 8)
+                        :  (dirArea[off + 16 + p] & 0xFF);
+                if (blk > 0) {
+                    blocks.add(blk);
+                }
+            }
+        }
+        return blocks;
+    }
+
+    /**
+     * Собирает блоки всех живых записей каталога (код пользователя 0–15).
+     *
+     * @param dirArea байты области каталога
+     * @param profile раскладка образа
+     * @return номера блоков
+     */
+    private static Set<Integer> collectLiveBlocks(final byte[] dirArea, final DiskProfile profile) {
+        final Set<Integer> blocks = new HashSet<>();
+        for (int i = 0; i < profile.getDirEntries(); i++) {
+            if ((dirArea[i * DIR_ENTRY_SIZE] & 0xFF) <= 15) {
+                blocks.addAll(collectSlotBlocks(dirArea, Collections.singletonList(i), profile));
+            }
+        }
+        return blocks;
+    }
+
+    /**
      * Возвращает причину, по которой GUI конвертации не отдаст файл конвертеру, — тем же
      * вызовом, которым пользуется обработчик меню.
      *
@@ -526,10 +754,24 @@ public final class CpmAppendSelfTest {
      * @throws Exception если строку имени не удалось собрать
      */
     private static int findSlot(final byte[] dirArea, final String name) throws Exception {
-        final int dot    = name.lastIndexOf('.');
+        final List<Integer> slots = findFileSlots(dirArea, name);
+        return slots.isEmpty() ? -1 : slots.get(0);
+    }
+
+    /**
+     * Ищет все записи-экстенты файла с заданным именем.
+     *
+     * @param dirArea байты области каталога
+     * @param name    имя файла
+     * @return номера записей (пустой список, если файл не найден)
+     * @throws Exception если строку имени не удалось собрать
+     */
+    private static List<Integer> findFileSlots(final byte[] dirArea, final String name) throws Exception {
+        final int dot  = name.lastIndexOf('.');
         final String base = cpmField(name.substring(0, dot), 8);
         final String ext  = cpmField(name.substring(dot + 1), 3);
         final String key  = base + ext;
+        final List<Integer> slots = new ArrayList<>();
         for (int i = 0; (i + 1) * DIR_ENTRY_SIZE <= dirArea.length; i++) {
             final int off = i * DIR_ENTRY_SIZE;
             final StringBuilder sb = new StringBuilder(11);
@@ -537,10 +779,10 @@ public final class CpmAppendSelfTest {
                 sb.append((char) (dirArea[off + 1 + j] & 0x7F));
             }
             if (key.equalsIgnoreCase(sb.toString())) {
-                return i;
+                slots.add(i);
             }
         }
-        return -1;
+        return slots;
     }
 
     /**

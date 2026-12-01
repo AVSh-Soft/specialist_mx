@@ -25,8 +25,6 @@ import java.util.Arrays;
 public final class CpmSystemTracks {
     /** Файл с системными дорожками в ресурсах проекта. */
     public static final String RESOURCE = "spmx_cpm_sys.bin";
-    /** Байт «свободно» на месте каталога и файлов CP/M. */
-    private static final byte FREE_BYTE = (byte) 0xE5;
 
     /**
      * Конструктор.
@@ -38,7 +36,7 @@ public final class CpmSystemTracks {
     /**
      * Читает системные дорожки из ресурсов.
      *
-     * @return байты системной области (4 дорожки по 5x1024 байта)
+     * @return байты системной области (4 дорожки по 5 секторов по 1024 байта)
      * @throws IOException если ресурс отсутствует или короче системной области диска
      */
     public static byte[] load() throws IOException {
@@ -79,7 +77,7 @@ public final class CpmSystemTracks {
         }
         final byte[] image = new byte[profile.getImageSize()];
         System.arraycopy(systemTracks, 0, image, 0, systemTracks.length);
-        Arrays.fill(image, systemTracks.length, image.length, FREE_BYTE);
+        Arrays.fill(image, systemTracks.length, image.length, (byte) CpmFormat.FREE_BYTE);
         return image;
     }
 }
