@@ -335,7 +335,7 @@ public final class FloppyDiskController implements MemoryUnit {
                       // Проверка сектора
                    || (fRegSector.get() == 0)
                    || (fRegSector.get() > ODI_SECTORS)
-                      // Проверка строны (если это предусмотрено в команде)
+                      // Проверка стороны (если это предусмотрено в команде)
                    || (   ( (fRegCommand.get() & 0b10  ) != 0)
                        && (((fRegCommand.get() & 0b1000) == 0) == fCurSide));
         }
@@ -804,7 +804,7 @@ public final class FloppyDiskController implements MemoryUnit {
                         fInterrupt.getAndSet(false);
                         // Сбрасываем флаг "Занято"
                         setStatusFlag(F_BUSY, false);
-                        // Возобнавляем работу CPU для исключения зависания
+                        // Возобновляем работу CPU для исключения зависания
                         continueCPU();
                         // Ожидаем новую команду
                         while (!getStatusFlag(F_BUSY)) {
@@ -906,7 +906,7 @@ public final class FloppyDiskController implements MemoryUnit {
             switch (address) {
                 case 0: // -> Статус
                     setStatusFlag(F_NOT_READY, !fCurDrive.isReady());
-                    // Если были команды "TYPE I" или команда "TYPE IV" "Принудительное прерывание", поданная без устаноленного флага F_BUSY
+                    // Если были команды "TYPE I" или команда "TYPE IV" "Принудительное прерывание", поданная без установленного флага F_BUSY
                     if (((fRegCommand.get() & 0b1000_0000) == 0) || ((fRegCommand.get() & 0b1111_0000) == 0b1101_0000)) {
                         // Формируем индексный импульс
                         if (!fCurDrive.isReady()) {
