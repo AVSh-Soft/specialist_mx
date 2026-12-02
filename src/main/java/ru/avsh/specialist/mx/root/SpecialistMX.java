@@ -404,8 +404,9 @@ public final class SpecialistMX {
      * Извлекает диск из заданного дисковода.
      *
      * @param fdd false = "A" / true = "B"
+     * @throws IOException ошибка сохранения изменённого FDI-образа
      */
-    public void ejectDisk(final boolean fdd) {
+    public void ejectDisk(final boolean fdd) throws IOException {
         fFDC.ejectDisk(fdd);
     }
 

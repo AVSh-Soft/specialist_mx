@@ -29,6 +29,7 @@ import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.Screen;
 import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.FileUtils;
+import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
 import javax.swing.*;
 import java.io.File;
@@ -37,6 +38,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
@@ -73,20 +75,28 @@ public class SpMxApplication extends Application {
     private static final String ROM_PREF =  "[ROM] - ";
 
     private static final String ODI_DEFAULT_NAME = "specialist_mx.odi";
+    private static final String FDI_DEFAULT_NAME = "specialist_mx.fdi";
+
+    // Размер пустого ODI-образа ("Специалист MX": 80 дорожек x 2 стороны x 5 секторов по 1024)
+    private static final int ODI_IMAGE_SIZE = 819_200;
 
     private static final String FILES_ODI_TEXT = "Файлы: *.odi";
     private static final String FILES_ODI_MASK =        "*.odi";
+    private static final String FILES_FDI_TEXT = "Файлы: *.fdi";
+    private static final String FILES_FDI_MASK =        "*.fdi";
+    private static final String FILES_ANY_TEXT =    "Все файлы";
+    private static final String FILES_ANY_MASK =          "*.*";
+
+    // Маски образов дискет для меню дисководов: формат определяется содержимым файла,
+    // а не расширением (контроллер различает ODI и FDI по размеру/сигнатуре)
+    private static final String   FILES_FDD_TEXT = "Образы дискет: *.odi, *.fdi"   ;
+    private static final String[] FILES_FDD_MASK = {FILES_ODI_MASK, FILES_FDI_MASK};
 
     // Маски образов CP/M для выбора файлов. Расширения подсказывают, где искать образ,
     // но формат по ним не определяется: .img/.dsk/.odi — сырые посекторные дампы, и то же
     // расширение носят образы чужих ОС. Отбор всё равно делает DiskProfileFactory.
-    private static final String FILES_CPM_TEXT =
-            "Образы CP/M: *.odi, *.kdi, *.img, *.dsk";
-    private static final String[] FILES_CPM_MASK = {
-            "*.odi", "*.kdi", "*.img", "*.dsk"
-    };
-    private static final String FILES_ANY_TEXT = "Все файлы";
-    private static final String FILES_ANY_MASK =       "*.*";
+    private static final String   FILES_CPM_TEXT = "Образы CP/M: *.odi, *.kdi, *.img, *.dsk"  ;
+    private static final String[] FILES_CPM_MASK = {FILES_ODI_MASK, "*.kdi", "*.img", "*.dsk"};
 
     private final SpecialistMX fSpMX;
 
@@ -109,34 +119,41 @@ public class SpMxApplication extends Application {
         primaryStage.getIcons().add(ICON);
         setTitle(primaryStage, "");
 
-        final      MenuItem  openItem = new      MenuItem("Открыть…");
-        final CheckMenuItem   romItem = new CheckMenuItem(ROM_PREF);
-        final CheckMenuItem diskAItem = new CheckMenuItem(DISK_A.concat(NO_DISK));
-        final CheckMenuItem diskBItem = new CheckMenuItem(DISK_B.concat(NO_DISK));
-        final      MenuItem  saveItem = new      MenuItem("Сохранить блок...");
-        final      MenuItem resetItem = new      MenuItem("Сбросить");
-        final      MenuItem  exitItem = new      MenuItem("Выход");
-        final      MenuItem  convItem = new      MenuItem("Конвертировать образ CP/M…");
-        final      MenuItem blankItem = new      MenuItem("Создать загрузочный образ CP/M…");
-        final      MenuItem  addItem  = new      MenuItem("Добавить файлы в образ CP/M…");
-        final      Menu       cpmMenu = new      Menu    ("Образы CP/M", null, convItem, blankItem, addItem);
-        final      Menu      fileMenu = new      Menu    ("Файл", null,
-                                          openItem,
-                new SeparatorMenuItem(),   romItem,
-                new SeparatorMenuItem(), diskAItem, diskBItem,
-                new SeparatorMenuItem(),   cpmMenu,
-                new SeparatorMenuItem(),  saveItem,
-                new SeparatorMenuItem(), resetItem,
-                new SeparatorMenuItem(),  exitItem);
+        final      MenuItem     openItem = new MenuItem("Открыть…");
+
+        final CheckMenuItem      romItem = new CheckMenuItem(ROM_PREF);
+        final CheckMenuItem    diskAItem = new CheckMenuItem(DISK_A.concat(NO_DISK));
+        final CheckMenuItem    diskBItem = new CheckMenuItem(DISK_B.concat(NO_DISK));
+
+        final      MenuItem blankOdiItem = new MenuItem("Создать пустой образ odi…");
+        final      MenuItem blankFdiItem = new MenuItem("Создать пустой образ fdi…");
+        final      MenuItem     saveItem = new MenuItem("Сохранить блок…");
+        final      MenuItem    resetItem = new MenuItem("Сбросить");
+        final      MenuItem     exitItem = new MenuItem("Выход"   );
+        final      MenuItem     convItem = new MenuItem("Конвертировать образ CP/M…"     );
+        final      MenuItem    blankItem = new MenuItem("Создать загрузочный образ CP/M…");
+        final      MenuItem     addItem  = new MenuItem("Добавить файлы в образ CP/M…"   );
+
+        final      Menu          cpmMenu = new Menu("Образы CP/M"  , null,     convItem,    blankItem, addItem);
+        final      Menu  blankImagesMenu = new Menu("Пустые образы", null, blankOdiItem, blankFdiItem);
+        final      Menu         fileMenu = new Menu("Файл", null,
+                                                  openItem,
+                new SeparatorMenuItem(),           romItem,
+                new SeparatorMenuItem(),         diskAItem, diskBItem,
+                new SeparatorMenuItem(),   blankImagesMenu,   cpmMenu,
+                new SeparatorMenuItem(),          saveItem,
+                new SeparatorMenuItem(),         resetItem,
+                new SeparatorMenuItem(),          exitItem);
 
         final      MenuItem          infoItem = new      MenuItem("Состояние CPU/RAM");
         final      MenuItem         debugItem = new      MenuItem("Запуск отладчика" );
+
         final CheckMenuItem        size11Item = new CheckMenuItem("Размер 1:1");
         final CheckMenuItem        size21Item = new CheckMenuItem("Размер 2:1");
         final RadioMenuItem        modeMXItem = new RadioMenuItem("Клавиатура \"".concat(SPMX_NAME).concat("\""));
         final RadioMenuItem        modeSTItem = new RadioMenuItem("Клавиатура \"Специалист\"");
         final RadioMenuItem      cpuI8080Item = new RadioMenuItem("Intel 8080A (КР580ВМ80А)");
-        final RadioMenuItem        cpuZ80Item = new RadioMenuItem("Zilog Z80"  );
+        final RadioMenuItem        cpuZ80Item = new RadioMenuItem("Zilog Z80" );
         final          Menu           cpuMenu = new          Menu("Процессор (CPU)", null, cpuI8080Item, cpuZ80Item);
         final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частота CPU");
         final          Menu          viewMenu = new          Menu("Просмотр" , null,
@@ -182,7 +199,7 @@ public class SpMxApplication extends Application {
         resetBtn.setFocusTraversable(false);
         debugBtn.setFocusTraversable(false);
 
-         openBtn.setTooltip(new Tooltip("Открывает (загружает и запускает) файлы *.rom, *.mon, *.cpu(i80), *.rks, *.odi"));
+         openBtn.setTooltip(new Tooltip("Открывает (загружает и запускает) файлы *.rom, *.mon, *.cpu(i80), *.rks, *.odi, *.fdi"));
          saveBtn.setTooltip(new Tooltip("Сохраняет блок данных в файлы *.cpu(i80) и *.rks"));
         resetBtn.setTooltip(new Tooltip("Сбрасывает эмулятор в исходное состояние"));
         debugBtn.setTooltip(new Tooltip("Запускает отладчик"));
@@ -237,8 +254,8 @@ public class SpMxApplication extends Application {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-                    "Файлы: *.rom, *.mon, *.cpu, *.rks, *.odi",
-                    "*.rom", "*.mon", "*.cpu", "*.rks", FILES_ODI_MASK));
+                    "Файлы: *.rom, *.mon, *.cpu, *.rks, *.odi, *.fdi",
+                    "*.rom", "*.mon", "*.cpu", "*.rks", FILES_ODI_MASK, FILES_FDI_MASK));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             final File file = chooser.showOpenDialog(primaryStage);
@@ -260,7 +277,7 @@ public class SpMxApplication extends Application {
                     result = fSpMX.loadFileCPU(file);
                 } else if (fileName.endsWith("rks")) {
                     result = fSpMX.loadFileRKS(file);
-                } else if (fileName.endsWith("odi")) {
+                } else if (fileName.endsWith("odi") || fileName.endsWith("fdi")) {
                     final ButtonType     btnA = new ButtonType("[A:]");
                     final ButtonType     btnB = new ButtonType("[B:]");
                     final ButtonType selected = showOptionDialog(ICON, "Выбор дисковода", null,
@@ -308,6 +325,50 @@ public class SpMxApplication extends Application {
         // -= Вставка или извлечение диска "B" =-
         diskBItem.setMnemonicParsing(false);
         diskBItem.setOnAction(event -> diskInsertEject(true , null, (CheckMenuItem) event.getSource(), primaryStage));
+
+        // -= Создание пустого образа диска ODI =-
+        blankOdiItem.setOnAction(event -> {
+            final FileChooser chooser = new FileChooser();
+            chooser.setTitle(STR_SAVE_FILE);
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            chooser.setInitialDirectory(new File(getCurPath()));
+            chooser.setInitialFileName(ODI_DEFAULT_NAME);
+
+            final File target = chooser.showSaveDialog(primaryStage);
+            if (target != null) {
+                setCurPath(target.getParent());
+                try {
+                    // Чистая отформатированная дискета: записи каталога свободны (0xE5),
+                    // как после FORMAT на реальной машине; система в неё записывается средствами CP/M
+                    final byte[] blank = new byte[ODI_IMAGE_SIZE];
+                    Arrays.fill(blank, (byte) 0xE5);
+                    Files.write(target.toPath(), blank);
+                } catch (Exception e) {
+                    showMessageDialog(ICON, TITLE_ERROR, null,
+                            String.format("Ошибка создания образа диска: \"%s\"%n%s", target.getName(), e), ERROR);
+                }
+            }
+        });
+
+        // -= Создание пустого образа диска FDI =-
+        blankFdiItem.setOnAction(event -> {
+            final FileChooser chooser = new FileChooser();
+            chooser.setTitle(STR_SAVE_FILE);
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDI_TEXT, FILES_FDI_MASK));
+            chooser.setInitialDirectory(new File(getCurPath()));
+            chooser.setInitialFileName(FDI_DEFAULT_NAME);
+
+            final File target = chooser.showSaveDialog(primaryStage);
+            if (target != null) {
+                setCurPath(target.getParent());
+                try {
+                    FloppyDiskImage.createBlankFdi(target);
+                } catch (Exception e) {
+                    showMessageDialog(ICON, TITLE_ERROR, null,
+                            String.format("Ошибка создания образа диска: \"%s\"%n%s", target.getName(), e), ERROR);
+                }
+            }
+        });
 
         // -= Конвертация образа CP/M диска в формат "Специалиста MX" =-
         convItem.setOnAction(event -> {
@@ -618,7 +679,7 @@ public class SpMxApplication extends Application {
         if (file == null) {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDD_TEXT, FILES_FDD_MASK));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             insert = (file = chooser.showOpenDialog(stage)) != null;
@@ -636,7 +697,12 @@ public class SpMxApplication extends Application {
                 targetMenuItem.setText(diskName.concat(fileName));
                 setDiskFile(fdd, file);
             } catch (Exception e) {
-                fSpMX.ejectDisk(fdd);
+                try {
+                    fSpMX.ejectDisk(fdd);
+                } catch (Exception e1) {
+                    // Вторичная ошибка при очистке после неудачной вставки - не затирает главную причину
+                    e1.printStackTrace();
+                }
                 targetMenuItem.setSelected(false);
                 targetMenuItem.setText(diskName.concat(NO_DISK));
                 setDiskFile(fdd, null);
@@ -645,7 +711,13 @@ public class SpMxApplication extends Application {
                         String.format("Ошибка вставки образа диска: %s%n%s", fileName, e), ERROR);
             }
         } else {
-            fSpMX.ejectDisk(fdd);
+            try {
+                fSpMX.ejectDisk(fdd);
+            } catch (Exception e) {
+                // Изменённый FDI-образ не сохранился - диск всё равно извлекается
+                showMessageDialog(ICON, TITLE_ERROR, null,
+                        String.format("Ошибка сохранения образа диска:%n%s", e), ERROR);
+            }
             targetMenuItem.setSelected(false);
             targetMenuItem.setText(diskName.concat(NO_DISK));
             setDiskFile(fdd, null);

@@ -1,6 +1,5 @@
 package ru.avsh.specialist.mx.units;
 
-import org.jetbrains.annotations.Nullable;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.DebugRegPair;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.MemoryManager;
@@ -151,7 +150,7 @@ public final class CpuZ80 extends CpuDebugCore {
      * @param memManager ссылка на объект класса MemoryManager - "Быстрый диспетчер запоминающих устройств" (запоминающие устройства)
      * @param ioManager  ссылка на объект класса MemoryManager - "Быстрый диспетчер запоминающих устройств" (устройства ввода/вывода) или null
      */
-    public CpuZ80(@Nullable final SpecialistMX spMX, final MemoryManager memManager, final MemoryManager ioManager) {
+    public CpuZ80(final SpecialistMX spMX, final MemoryManager memManager, final MemoryManager ioManager) {
         super(spMX);
 
         fMemManager = memManager;

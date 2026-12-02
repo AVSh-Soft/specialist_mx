@@ -1,5 +1,6 @@
 # all files in .idea directory
 .idea/
+.gigacode/
 
 # target directories
 **/target/
