@@ -36,13 +36,14 @@ public final class FloppyDiskControllerPort implements MemoryUnit {
                 case 0: // Порт синхронизации CPU с контроллером НГМД
                     fFDC.waitDataRequest();
                     break;
-                case 1: // Порт переключения плотности дискет (игнорируем)
+                case 1: // Порт переключения плотности дискет
+                    fFDC.setSingleDensity((value & 1) != 0);
                     break;
                 case 2: // Порт переключения стороны диска
                     fFDC.setSide((value & 1) != 0);
                     break;
-                case 3: // Порт переключения дисководов
-                    fFDC.switchFDD((value & 1) != 0);
+                case 3: // Порт переключения дисководов (биты 1-2 - триггеры D2.1/D2.2 доработки)
+                    fFDC.driveLatch(value);
                     break;
                 default:
                     break;

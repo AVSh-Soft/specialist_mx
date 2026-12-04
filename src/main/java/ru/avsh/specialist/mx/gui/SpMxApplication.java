@@ -49,6 +49,7 @@ import static javafx.scene.control.Alert.AlertType.*;
 import static javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.Option.YES_NO_OPTION;
 import static ru.avsh.specialist.mx.gui.utils.AlertUtil.*;
+import static ru.avsh.specialist.mx.gui.utils.FileChooserUtil.allCaseVariants;
 import static ru.avsh.specialist.mx.utils.Constants.*;
 
 /**
@@ -255,7 +256,7 @@ public class SpMxApplication extends Application {
             chooser.setTitle(STR_OPEN_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
                     "Файлы: *.rom, *.mon, *.cpu, *.rks, *.odi, *.fdi",
-                    "*.rom", "*.mon", "*.cpu", "*.rks", FILES_ODI_MASK, FILES_FDI_MASK));
+                    allCaseVariants("*.rom", "*.mon", "*.cpu", "*.rks", FILES_ODI_MASK, FILES_FDI_MASK)));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             final File file = chooser.showOpenDialog(primaryStage);
@@ -304,7 +305,7 @@ public class SpMxApplication extends Application {
             } else {
                 final FileChooser chooser = new FileChooser();
                 chooser.setTitle(STR_OPEN_FILE);
-                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Файлы: *.rom", "*.rom"));
+                chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Файлы: *.rom", allCaseVariants("*.rom")));
                 chooser.setInitialDirectory(new File((curRomFile != null) ? curRomFile.getParent() : getCurPath()));
 
                 final File file = chooser.showOpenDialog(primaryStage);
@@ -330,7 +331,7 @@ public class SpMxApplication extends Application {
         blankOdiItem.setOnAction(event -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
             chooser.setInitialDirectory(new File(getCurPath()));
             chooser.setInitialFileName(ODI_DEFAULT_NAME);
 
@@ -354,7 +355,7 @@ public class SpMxApplication extends Application {
         blankFdiItem.setOnAction(event -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDI_TEXT, FILES_FDI_MASK));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDI_TEXT, allCaseVariants(FILES_FDI_MASK)));
             chooser.setInitialDirectory(new File(getCurPath()));
             chooser.setInitialFileName(FDI_DEFAULT_NAME);
 
@@ -379,8 +380,8 @@ public class SpMxApplication extends Application {
             // определяется содержимым. Поэтому «Все файлы» остаётся: под ним лежит и образ,
             // переименованный вручную, и файл без расширения.
             chooser.getExtensionFilters().addAll(
-                    new FileChooser.ExtensionFilter(FILES_CPM_TEXT, FILES_CPM_MASK),
-                    new FileChooser.ExtensionFilter(FILES_ANY_TEXT, FILES_ANY_MASK));
+                    new FileChooser.ExtensionFilter(FILES_CPM_TEXT, allCaseVariants(FILES_CPM_MASK)),
+                    new FileChooser.ExtensionFilter(FILES_ANY_TEXT, allCaseVariants(FILES_ANY_MASK)));
             chooser.setSelectedExtensionFilter(chooser.getExtensionFilters().get(0));
             chooser.setInitialDirectory(new File(getCurPath()));
 
@@ -396,7 +397,7 @@ public class SpMxApplication extends Application {
 
             final FileChooser saveChooser = new FileChooser();
             saveChooser.setTitle(STR_SAVE_FILE);
-            saveChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            saveChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
             saveChooser.setInitialDirectory(source.getParentFile());
             saveChooser.setInitialFileName (FileUtils.getFileNameWithoutExt(source).concat(".odi"));
 
@@ -410,7 +411,7 @@ public class SpMxApplication extends Application {
         blankItem.setOnAction(event -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
             chooser.setInitialDirectory(new File(getCurPath()));
             chooser.setInitialFileName(ODI_DEFAULT_NAME);
 
@@ -425,7 +426,7 @@ public class SpMxApplication extends Application {
         addItem.setOnAction(event -> {
             final FileChooser imageChooser = new FileChooser();
             imageChooser.setTitle(STR_OPEN_FILE);
-            imageChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, FILES_ODI_MASK));
+            imageChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
             imageChooser.setInitialDirectory(new File(getCurPath()));
 
             final File image = imageChooser.showOpenDialog(primaryStage);
@@ -679,7 +680,7 @@ public class SpMxApplication extends Application {
         if (file == null) {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDD_TEXT, FILES_FDD_MASK));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDD_TEXT, allCaseVariants(FILES_FDD_MASK)));
             chooser.setInitialDirectory(new File(getCurPath()));
 
             insert = (file = chooser.showOpenDialog(stage)) != null;

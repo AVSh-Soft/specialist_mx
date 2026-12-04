@@ -68,6 +68,14 @@ public final class FloppyDiskController implements MemoryUnit {
 
     private volatile boolean         fCurSide ;
     private volatile FloppyDiskDrive fCurDrive;
+    // Триггер D3.2 схемы контроллера: вход R посажен на RESET, порт FFF1 бит 0 - выбор одинарной плотности
+    private volatile boolean         fSingleDensity;
+    // Триггеры D2.1/D2.2 доработки контроллера: строб записи порта FFF3 (D - шина, биты 1 и 2),
+    // входы R посажены на RESET, поэтому до записи битов схема ведёт себя как базовая.
+    // В модели без мотора оба бита дают один наблюдаемый эффект: снимается связка
+    // "выбор стороны 2 => мотор", индексный импульс виден только при опущенной головке
+    private volatile boolean fUpgSelectByHead; // D2.1 - активен только привод с загруженной головкой
+    private volatile boolean fUpgMotorByHead ; // D2.2 - мотор строго по HLD, без форсирования стороной
 
     //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
     /**
@@ -360,6 +368,11 @@ public final class FloppyDiskController implements MemoryUnit {
             if (!fCurDrive.isReady()) {
                 return;
             }
+            // При одинарной плотности заголовки секторов MFM контроллер не разбирает - секторов на диске нет
+            if (fSingleDensity) {
+                setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                return;
+            }
             // Эмулируем задержку загрузки головки
             if ((fRegCommand.get() & 0b100) != 0) {
                 sleep(30L);
@@ -478,6 +491,19 @@ public final class FloppyDiskController implements MemoryUnit {
             setStatusFlag(F_INDEX_OR_DATA_REQUEST | F_TRACK_00_OR_LOST_DATA | F_CRC_ERROR | F_SEEK_ERROR_OR_RECORD_NOT_FOUND | F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT | F_WRITE_PROTECT, false);
             // Если дисковод не готов - выходим
             if (!fCurDrive.isReady()) {
+                return;
+            }
+            // При одинарной плотности заголовки секторов MFM контроллер не разбирает:
+            // "Чтение адреса" завершается "Массив не найден", "Запись дорожки" - "Потеря данных"
+            // без изменения содержимого дорожки (разметить MFM-дорожку в одинарной плотности
+            // моделью образа невозможно)
+            if (fSingleDensity) {
+                final int cmdType3 = fRegCommand.get() & 0b1111_0000;
+                if (cmdType3 == 0b1100_0000) {
+                    setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                } else if (cmdType3 == 0b1111_0000) {
+                    setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                }
                 return;
             }
             // Эмулируем задержку загрузки головки
@@ -908,10 +934,16 @@ public final class FloppyDiskController implements MemoryUnit {
                     setStatusFlag(F_NOT_READY, !fCurDrive.isReady());
                     // Если были команды "TYPE I" или команда "TYPE IV" "Принудительное прерывание", поданная без установленного флага F_BUSY
                     if (((fRegCommand.get() & 0b1000_0000) == 0) || ((fRegCommand.get() & 0b1111_0000) == 0b1101_0000)) {
-                        // Формируем индексный импульс
+                        // Индексный импульс может формироваться только если вращается диск дискеты, т.е.
+                        // зависит от работы двигателя дисковода. Бит 3 (0b1000) команды Type I - это флаг
+                        // h "загрузка головки", установка которого в схеме контроллера дисковода запускает
+                        // двигатель дисковода. Также, двигатель дисковода запускается и при выборе второй
+                        // стороны диска. Доработка контроллера дисковода от 96 года (управляется через порт
+                        // FFF3 битами 1 и 2), может отключать связь "вторая сторона - мотор", эта доработка
+                        // всегда полностью отключается по сбросу.
                         if (!fCurDrive.isReady()) {
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                        } else if (fCurSide || (((fRegCommand.get() & 0b1000) != 0) && getStatusFlag(F_BUSY))) {
+                        } else if (((fRegCommand.get() & 0b1000) != 0) || (!fUpgSelectByHead && !fUpgMotorByHead && fCurSide)) {
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, (fGen.getCyclesCounter() % REVOLUTION_TIME) > TIME_WITHOUT_INDEX);
                         }
                         setStatusFlag(F_TRACK_00_OR_LOST_DATA, fCurDrive.getCurTrack() == 0);
@@ -1021,9 +1053,15 @@ public final class FloppyDiskController implements MemoryUnit {
         // Прерываем текущую команду
         interrupt(true);
         // Устанавливаем строну 0 диска
-        setSide(false);
+        fCurSide = false;
         // Выбираем дисковод "A"
         switchFDD(false);
+        // Возвращаем двойную плотность записи (вход R триггера D3.2 подключён к сигналу сброса)
+        fSingleDensity   = false;
+        // Сбрасываем триггеры доработки: входы R D2.1/D2.2 также подключены к сигналу сброса,
+        // после него схема работает как базовая
+        fUpgSelectByHead = false;
+        fUpgMotorByHead  = false;
         // Подаем команду "Восстановление"
         writeByte(0, 0);
     }
@@ -1097,9 +1135,15 @@ public final class FloppyDiskController implements MemoryUnit {
     /**
      * Прерывает выполнение команды контроллера НГМД.
      *
-     * @param wait true = ожидать завершения прерывания в течении 1 секунды
+     * @param wait true = ожидать завершения прерывания в течение 1 секунды
      */
     private void interrupt(boolean wait) {
+        // Прерванная команда не оставляет в статусе висящий запрос данных: на реальном ВГ93
+        // после принудительного прерывания программа получает чистый статус, а новый байт
+        // прерванная передача уже не запросит. Если бит не сбрасывать, любая проверка
+        // "контроллер свободен" (BUSY | DRQ == 0) перед следующей командой видит его
+        // установленным и уходит в ошибку, не подав команду (так "терялась дискета" у RamSin3)
+        setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
         if (getStatusFlag(F_BUSY)) {
             // Сбрасываем флаг режима "Пауза", т.к. режим "Пауза" не совместим с выполнением прерывания команды контроллера НГМД
             fPause = false;
@@ -1183,12 +1227,40 @@ public final class FloppyDiskController implements MemoryUnit {
     }
 
     /**
-     * Устанавливает строну диска.
+     * Обрабатывает запись в порт FFF3: бит 0 выбирает дисковод, биты 1 и 2 защёлкиваются
+     * в триггеры D2.1/D2.2 доработки. Все три триггера перезаписываются на каждом стробе,
+     * поэтому запись нулей возвращает схему к базовому поведению.
+     *
+     * @param value байт, записанный в порт FFF3
+     */
+    void driveLatch(int value) {
+                 switchFDD((value & 0b001) != 0);
+        fUpgSelectByHead = (value & 0b010) != 0 ;
+        fUpgMotorByHead  = (value & 0b100) != 0 ;
+    }
+
+    /**
+     * Устанавливает сторону диска.
      *
      * @param side false = сторона 0 / true = сторона 1
      */
     void setSide(boolean side) {
         fCurSide = side;
+    }
+
+    /**
+     * Устанавливает плотность записи (триггер D3.2, порт FFF1).
+     *
+     * <p>Вход R триггера подключён к сигналу сброса компьютера, поэтому по умолчанию
+     * установлена двойная плотность; запись единицы в младшем бите порта включает
+     * одинарную. Образы эмулятора хранятся только в MFM, поэтому при одинарной плотности
+     * команды чтения/записи секторов и "Чтение адреса" завершаются "Массив не найден",
+     * а "Запись дорожки" - "Потеря данных" без изменения содержимого дорожки.</p>
+     *
+     * @param single false = двойная плотность / true = одинарная плотность
+     */
+    void setSingleDensity(boolean single) {
+        fSingleDensity = single;
     }
 
     /**
