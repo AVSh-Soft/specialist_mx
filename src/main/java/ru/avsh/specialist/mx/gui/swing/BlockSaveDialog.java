@@ -1,5 +1,6 @@
 package ru.avsh.specialist.mx.gui.swing;
 
+import ru.avsh.specialist.mx.gui.swing.utils.JFileChooserWithApproveSelection;
 import ru.avsh.specialist.mx.gui.swing.utils.JFormattedTextFieldExt;
 
 import javax.swing.*;
@@ -208,7 +209,8 @@ public final class BlockSaveDialog extends JDialog {
             String fileName = fileNameTextField.getText().trim();
             String fileType = String.valueOf(fileTypeComboBox.getSelectedItem()).substring(0, 3);
 
-            final JFileChooser chooser = new JFileChooser();
+            final JFileChooser chooser = new JFileChooserWithApproveSelection();
+            chooser.setDialogType (JFileChooser.SAVE_DIALOG);
             chooser.setDialogTitle("Сохранить файл");
             if (fileName.isEmpty()) {
                 chooser.setCurrentDirectory(new File(getCurPath()));

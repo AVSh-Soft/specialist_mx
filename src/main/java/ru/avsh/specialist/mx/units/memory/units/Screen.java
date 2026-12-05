@@ -8,7 +8,6 @@ import ru.avsh.specialist.mx.units.types.MemoryUnit;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -35,18 +34,21 @@ public class Screen extends WritableImage implements MemoryUnit {
 
     private final AtomicBoolean fEnable ;
     private final AtomicBoolean fChanges;
+    private final AtomicBoolean fColorChangeEnable;
 
     private final AtomicInteger fFgColor;
     private final AtomicInteger fBgColor;
 
     private final byte[]         fImageBuffer;
+    private final byte[]         fColorBuffer;
     private final AnimationTimer fAnimationTimer;
 
     public Screen() {
         super(SCREEN_WIDTH, SCREEN_HEIGHT);
 
-        fEnable  = new AtomicBoolean(true );
-        fChanges = new AtomicBoolean(false);
+        fEnable            = new AtomicBoolean(true );
+        fChanges           = new AtomicBoolean(false);
+        fColorChangeEnable = new AtomicBoolean(true );
 
         fFgColor = new AtomicInteger();
         fBgColor = new AtomicInteger();
@@ -55,7 +57,8 @@ public class Screen extends WritableImage implements MemoryUnit {
         final PixelWriter             pixelWriter = this.getPixelWriter();
         final PixelFormat<ByteBuffer> pixelFormat = PixelFormat.createByteIndexedInstance(COLORS);
 
-        fImageBuffer    = new byte[BUFFER_SIZE];
+        fImageBuffer    = new byte[ BUFFER_SIZE];
+        fColorBuffer    = new byte[STORAGE_SIZE];
         fAnimationTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
@@ -80,7 +83,20 @@ public class Screen extends WritableImage implements MemoryUnit {
             for (int idx  = (SCREEN_WIDTH * (address & 0xFF)) + ((address >> 5) & 0xFFFFFFF8),
                      end  = idx + 8,
                      mask = 0x80; idx < end; idx++, mask >>= 1) {
-                fImageBuffer[idx] = (byte) (((value & mask) != 0) ? fFgColor.get() : fBgColor.get());
+
+                final int fgColor;
+                final int bgColor;
+                if (fColorChangeEnable.get()) {
+                    fgColor = fFgColor.get();
+                    bgColor = fBgColor.get();
+                    fColorBuffer[address] = (byte) ((fgColor << 4) | bgColor);
+                } else {
+                    final byte color = fColorBuffer[address];
+                    fgColor = (color & 0xF0) >> 4;
+                    bgColor =  color & 0x0F;
+                }
+
+                fImageBuffer[idx] = (byte) (((value & mask) == 0) ? bgColor : fgColor);
             }
         }
     }
@@ -89,34 +105,19 @@ public class Screen extends WritableImage implements MemoryUnit {
     public void reset(boolean clear) {
         setColor(DEFAULT_COLOR);
 
-         fEnable.getAndSet(true );
-        fChanges.getAndSet(false);
+                   fEnable.getAndSet(true );
+                  fChanges.getAndSet(false);
+        fColorChangeEnable.getAndSet(true );
 
         if (clear) {
             Arrays.fill(fImageBuffer, (byte) 0);
+            Arrays.fill(fColorBuffer, (byte) DEFAULT_COLOR);
         }
     }
 
     @Override
     public void close() {
         fAnimationTimer.stop();
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) {
-            return true;
-        }
-        if ((o == null) || (getClass() != o.getClass())) {
-            return false;
-        }
-        Screen screen = (Screen) o;
-        return Objects.equals(fFgColor, screen.fFgColor) && Objects.equals(fBgColor, screen.fBgColor);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(fFgColor, fBgColor);
     }
 
     /**
@@ -130,11 +131,20 @@ public class Screen extends WritableImage implements MemoryUnit {
     }
 
     /**
-     * Отключает/включает вывод на экран.
+     * Включает/отключает вывод на экран.
      *
-     * @param enable true - включает, false - отключает
+     * @param value true - включает, false - отключает
      */
-    void setEnable(boolean enable) {
-        fEnable.getAndSet( enable);
+    void setEnable(boolean value) {
+        fEnable.getAndSet( value);
+    }
+
+    /**
+     * Включает/отключает изменение цвета на экране.
+     *
+     * @param value  true - включает, false - отключает
+     */
+    public void setColorChangeEnable(boolean value) {
+        fColorChangeEnable.getAndSet(        value);
     }
 }

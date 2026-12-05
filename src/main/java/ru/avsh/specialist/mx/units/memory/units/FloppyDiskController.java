@@ -4,10 +4,12 @@ import org.jetbrains.annotations.NotNull;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.ClockSpeedGenerator;
 import ru.avsh.specialist.mx.units.types.MemoryUnit;
+import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,6 +32,9 @@ public final class FloppyDiskController implements MemoryUnit {
     private static final int ODI_SECTORS       =    5;
     private static final int ODI_SIDES         =    2;
     private static final int ODI_SECTOR_LENGTH = 1024;
+
+    // Длина потока команды "Запись дорожки" в режиме MFM: 250 Кбит/с при 300 об/мин (200 мс на оборот)
+    private static final int WRITE_TRACK_LENGTH = 6250;
 
     // Флаги регистра статуса fRegStatus
     private static final int F_NOT_READY                               = 0b1000_0000;
@@ -63,29 +68,47 @@ public final class FloppyDiskController implements MemoryUnit {
 
     private volatile boolean         fCurSide ;
     private volatile FloppyDiskDrive fCurDrive;
+    // Триггер D3.2 схемы контроллера: вход R посажен на RESET, порт FFF1 бит 0 - выбор одинарной плотности
+    private volatile boolean         fSingleDensity;
+    // Триггеры D2.1/D2.2 доработки контроллера: строб записи порта FFF3 (D - шина, биты 1 и 2),
+    // входы R посажены на RESET, поэтому до записи битов схема ведёт себя как базовая.
+    // В модели без мотора оба бита дают один наблюдаемый эффект: снимается связка
+    // "выбор стороны 2 => мотор", индексный импульс виден только при опущенной головке
+    private volatile boolean fUpgSelectByHead; // D2.1 - активен только привод с загруженной головкой
+    private volatile boolean fUpgMotorByHead ; // D2.2 - мотор строго по HLD, без форсирования стороной
 
     //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
     /**
      * Внутренний класс "Накопитель на гибком магнитном диске".
      */
     private static class FloppyDiskDrive {
-        private volatile RandomAccessFile fDisk;
+        private volatile RandomAccessFile fDisk ; // ODI: прямой доступ к файлу образа
+        private volatile FloppyDiskImage  fImage; // FDI: образ целиком в памяти, сохраняется при извлечении
         private volatile boolean          fReadOnly;
         private final    AtomicInteger    fCurTrack = new AtomicInteger();
 
         /**
          * Извлекает диск из дисковода (закрывает файл с образом диска).
+         *
+         * @throws IOException ошибка сохранения изменённого FDI-образа
          */
-        void ejectDisk() {
-            if (isReady()) {
+        void ejectDisk() throws IOException {
+            // ODI: файл закрывается тихо - данные пишутся в него по ходу команд
+            if (fDisk != null) {
                 try {
                     fDisk.close();
                 } catch (IOException e) {
                     //
-                } finally {
-                    fDisk     = null ;
-                    fReadOnly = false;
                 }
+                fDisk     = null ;
+                fReadOnly = false;
+            }
+            // FDI: изменённый образ сериализуется только здесь и при закрытии эмулятора
+            if (fImage != null) {
+                final FloppyDiskImage image = fImage;
+                fImage    = null ;
+                fReadOnly = false;
+                image.saveIfDirty();
             }
         }
 
@@ -106,8 +129,12 @@ public final class FloppyDiskController implements MemoryUnit {
                     fReadOnly = true;
                     fDisk     = new RandomAccessFile(file, "r");
                 }
+            } else if (FloppyDiskImage.isFdi(file)) {
+                // Формат определяется содержимым файла, а не расширением
+                fImage    = new FloppyDiskImage(file);
+                fReadOnly =   fImage.isReadOnly(    );
             } else {
-                throw new IOException(String.format("Образ диска: \"%s\" имеет некорректный размер (не равен 800Кб)!", file.getName()));
+                throw new IOException(String.format("Образ диска: \"%s\" не является ODI (800Кб) или FDI!", file.getName()));
             }
         }
 
@@ -117,7 +144,7 @@ public final class FloppyDiskController implements MemoryUnit {
          * @return true - дисковод готов.
          */
         boolean isReady() {
-            return fDisk != null;
+            return (fDisk != null) || (fImage != null);
         }
 
         /**
@@ -139,6 +166,15 @@ public final class FloppyDiskController implements MemoryUnit {
         }
 
         /**
+         * Возвращает ссылку на образ FDI.
+         *
+         * @return ссылка на образ FDI или null, если вставлен ODI.
+         */
+        FloppyDiskImage getImage() {
+            return fImage;
+        }
+
+        /**
          * Возвращает номер текщей дорожки.
          *
          * @return номер текущей дорожки.
@@ -151,7 +187,9 @@ public final class FloppyDiskController implements MemoryUnit {
          * Увеличивает номер дорожки на 1.
          */
         void incCurTrack() {
-            if (fCurTrack.get() < ODI_TRACKS - 1) {
+            // У FDI механический предел шага больше: программа форматирования может
+            // разметить до 84 дорожек, и геометрия образа растёт под неё
+            if (fCurTrack.get() < ((fImage != null) ? FloppyDiskImage.MAX_TRACKS - 1 : ODI_TRACKS - 1)) {
                 fCurTrack.getAndIncrement();
             }
         }
@@ -178,7 +216,7 @@ public final class FloppyDiskController implements MemoryUnit {
          * Возобновляет работу CPU (только если HOLD для CPU был инициирован в методе waitDataRequest()).
          */
         private void continueCPU() {
-            if (fWasDataRequest.getAndSet(false)) {
+            if (fWasDataRequest.getAndSet(false) && (fSpMX != null)) {
                 fSpMX.getCPU().hold(false);
             }
         }
@@ -305,7 +343,7 @@ public final class FloppyDiskController implements MemoryUnit {
                       // Проверка сектора
                    || (fRegSector.get() == 0)
                    || (fRegSector.get() > ODI_SECTORS)
-                      // Проверка строны (если это предусмотрено в команде)
+                      // Проверка стороны (если это предусмотрено в команде)
                    || (   ( (fRegCommand.get() & 0b10  ) != 0)
                        && (((fRegCommand.get() & 0b1000) == 0) == fCurSide));
         }
@@ -330,9 +368,19 @@ public final class FloppyDiskController implements MemoryUnit {
             if (!fCurDrive.isReady()) {
                 return;
             }
+            // При одинарной плотности заголовки секторов MFM контроллер не разбирает - секторов на диске нет
+            if (fSingleDensity) {
+                setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                return;
+            }
             // Эмулируем задержку загрузки головки
             if ((fRegCommand.get() & 0b100) != 0) {
                 sleep(30L);
+            }
+            // FDI обрабатывается собственной веткой: геометрия произвольная, секторы ищутся по заголовкам
+            if (fCurDrive.getImage() != null) {
+                emuCmdType2Fdi();
+                return;
             }
             // Блок "Запись сектор(а/ов)"
             if ((fRegCommand.get() & 0b1110_0000) == 0b1010_0000) {
@@ -445,9 +493,27 @@ public final class FloppyDiskController implements MemoryUnit {
             if (!fCurDrive.isReady()) {
                 return;
             }
+            // При одинарной плотности заголовки секторов MFM контроллер не разбирает:
+            // "Чтение адреса" завершается "Массив не найден", "Запись дорожки" - "Потеря данных"
+            // без изменения содержимого дорожки (разметить MFM-дорожку в одинарной плотности
+            // моделью образа невозможно)
+            if (fSingleDensity) {
+                final int cmdType3 = fRegCommand.get() & 0b1111_0000;
+                if (cmdType3 == 0b1100_0000) {
+                    setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                } else if (cmdType3 == 0b1111_0000) {
+                    setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                }
+                return;
+            }
             // Эмулируем задержку загрузки головки
             if ((fRegCommand.get() & 0b100) != 0) {
                 sleep(30L);
+            }
+            // FDI обрабатывается собственной веткой: настоящие "Чтение адреса" и "Запись дорожки"
+            if (fCurDrive.getImage() != null) {
+                emuCmdType3Fdi();
+                return;
             }
             // Блок "Чтение адреса"
             if ((fRegCommand.get() & 0b1111_0000) == 0b1100_0000) {
@@ -475,6 +541,283 @@ public final class FloppyDiskController implements MemoryUnit {
             }
         }
 
+        /**
+         * Ищет сектор на текущей дорожке FDI по регистрам дорожки и сектора.
+         *
+         * <p>Сектор ищется по байтам C и R из его заголовка, поэтому номера секторов не
+         * привязаны к диапазону 1..5, а заголовок C может отличаться от физической дорожки -
+         * так работают защиты от копирования. При включённом сравнении сторон дополнительно
+         * проверяется байт H заголовка.</p>
+         *
+         * @param image      образ FDI
+         * @param cmpSide    признак сравнения стороны из команды
+         * @param sideExpect ожидаемый номер стороны (бит H команды)
+         * @return найденный сектор или null.
+         */
+        private FloppyDiskImage.Sector findSectorFdi(final @NotNull FloppyDiskImage image,
+                                                     final boolean cmpSide,
+                                                     final int     sideExpect) {
+
+            final FloppyDiskImage.Track track = image.getTrack(fCurDrive.getCurTrack(), fCurSide ? 1 : 0);
+            if (track != null) {
+                final int regTrack  =  fRegTrack.get() & 0xFF;
+                final int regSector = fRegSector.get() & 0xFF;
+                for (final FloppyDiskImage.Sector sector : track.sectors) {
+                    if (   (sector.cylinder == regTrack )
+                        && (sector.number   == regSector)
+                        && (!cmpSide || (sector.head == sideExpect))) {
+                        return sector;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Ищет очередной сектор многосекторной цепочки с учётом признака "без данных"
+         * и типа записи (обычные/удалённые данные).
+         *
+         * @param image      образ FDI
+         * @param cmpSide    признак сравнения стороны из команды
+         * @param sideExpect ожидаемый номер стороны (бит H команды)
+         * @param delType    тип записи из команды: true - удалённые данные
+         * @return найденный сектор или null, если цепочка закончилась.
+         */
+        private FloppyDiskImage.Sector findNextChainSectorFdi(final @NotNull FloppyDiskImage image,
+                                                              final boolean cmpSide   ,
+                                                              final int     sideExpect,
+                                                              final boolean delType) {
+
+            final FloppyDiskImage.Sector sector = findSectorFdi(image, cmpSide, sideExpect);
+            return ((sector != null) && !sector.noData && (delType == sector.deleted)) ? sector : null;
+        }
+
+        /**
+         * Завершает многосекторную команду на конце цепочки: реальный ВГ93 ищет очередной
+         * сектор до ближайшего индексного импульса, и программа за это время успевает прервать
+         * команду Force Interrupt без ошибки. Мгновенный RNF давал бы ложный сбой проверки
+         * сразу после последнего сектора цепочки.
+         */
+        private void finishChainFdi() {
+            // Оборот диска - механика (300 об/мин = 200 мс), от частоты процессора не зависит
+            for (int millis = 200; !fInterrupt.get() && (millis > 0); millis--) {
+                sleep(1L);
+            }
+            if (!fInterrupt.get()) {
+                setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+            }
+        }
+
+        /**
+         * Выполняет команды "TYPE II" для образа FDI: чтение и запись секторов через модель дорожки.
+         */
+        private void emuCmdType2Fdi() {
+            final FloppyDiskImage image = fCurDrive.getImage();
+            final int cmd               =    fRegCommand.get();
+            final boolean write         = ( cmd & 0b0010_0000) != 0;
+            final boolean multi         = ( cmd & 0b0001_0000) != 0;
+            final boolean cmpSide       = ( cmd & 0b0000_0010) != 0;
+            final boolean delType       = ( cmd & 0b0000_0001) != 0;
+            final int     sideExpect    = ((cmd & 0b0000_1000) == 0) ? 0 : 1;
+            final long    cpuWaitTime   = Math.round(fGen.getCyclesTime() / 1_000_000.0);
+
+            // При включённом сравнении сторон физическая сторона должна совпадать с командованной
+            if (cmpSide && (((cmd & 0b0000_1000) == 0) == fCurSide)) {
+                setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                return;
+            }
+
+            // Блок "Запись сектора(ов)"
+            if (write) {
+                if (image.isReadOnly()) {
+                    setStatusFlag(F_WRITE_PROTECT, true);
+                    return;
+                }
+                FloppyDiskImage.Sector sector = findSectorFdi(image, cmpSide, sideExpect);
+                while (true) {
+                    // Сектор без области данных и несовпадение типа записи (обычные/удалённые данные) дают "Массив не найден"
+                    if ((sector == null) || sector.noData || (delType != sector.deleted)) {
+                        setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                        return;
+                    }
+                    // Принимаем данные сектора от CPU порциями по байту
+                    final byte[] buf = new byte[sector.getSize()];
+                    for (int i = 0; i < buf.length; i++) {
+                        setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
+                        waitData(cpuWaitTime);
+                        if (fInterrupt.get()) {
+                            return; // Прервано принудительно - недописанный сектор не сохраняем
+                        }
+                        if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
+                            setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                            return;
+                        }
+                        buf[i] = (byte) fRegData.get();
+                    }
+                    sector.data  = buf ;
+                    sector.crcOk = true; // Записали сами - контрольная сумма корректна
+                    image.markDirty();
+                    if (!multi) {
+                        return;
+                    }
+                    fRegSector.getAndSet((fRegSector.get() + 1) & 0xFF);
+                    sector = findNextChainSectorFdi(image, cmpSide, sideExpect, delType);
+                    if (sector != null) {
+                        continue;
+                    }
+                    finishChainFdi();
+                    return;
+                }
+            }
+            // Блок "Чтение сектора(ов)"
+            else {
+                FloppyDiskImage.Sector sector = findSectorFdi(image, cmpSide, sideExpect);
+                while (true) {
+                    if ((sector == null) || sector.noData || (delType != sector.deleted)) {
+                        setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                        return;
+                    }
+                    // Флаг типа записи отражает метку фактически читаемого сектора
+                    setStatusFlag(F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT, sector.deleted);
+                    final byte[] data = sector.data;
+                    for (final byte item : data) {
+                        fRegData.getAndSet(item & 0xFF);
+                        setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
+                        waitData(cpuWaitTime);
+                        if (fInterrupt.get()) {
+                            return;
+                        }
+                        if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
+                            setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                            return;
+                        }
+                    }
+                    if (!sector.crcOk) {
+                        setStatusFlag(F_CRC_ERROR, true);
+                        return;
+                    }
+                    if (!multi) {
+                        return;
+                    }
+                    fRegSector.getAndSet((fRegSector.get() + 1) & 0xFF);
+                    sector = findNextChainSectorFdi(image, cmpSide, sideExpect, delType);
+                    if (sector != null) {
+                        continue;
+                    }
+                    finishChainFdi();
+                    return;
+                }
+            }
+        }
+
+        /**
+         * Выполняет команды "TYPE III" для образа FDI.
+         * Чтение дорожки сырым потоком недоступно: в FDI магнитного потока нет - остаётся заглушкой.
+         */
+        private void emuCmdType3Fdi() {
+            switch (fRegCommand.get() & 0b1111_0000) {
+                case 0b1100_0000: // "Чтение адреса"
+                    emuReadAddressFdi();
+                    break;
+                case 0b1110_0000: // "Чтение дорожки" - эмулируем сбой, как и для ODI
+                    setStatusFlag(F_INDEX_OR_DATA_REQUEST | F_TRACK_00_OR_LOST_DATA, true);
+                    break;
+                case 0b1111_0000: // "Запись дорожки"
+                    emuWriteTrackFdi();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        /**
+         * Эмулирует команду "Чтение адреса" для FDI: выдаёт шестибайтовые заголовки секторов
+         * текущей дорожки по кругу.
+         */
+        private void emuReadAddressFdi() {
+            final FloppyDiskImage       image = fCurDrive.getImage();
+            final FloppyDiskImage.Track track = image.getTrack(fCurDrive.getCurTrack(), fCurSide ? 1 : 0);
+            if ((track == null) || track.sectors.isEmpty()) {
+                // Неформатированная дорожка ведёт себя как на реальной дискете
+                setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
+                return;
+            }
+            final int index = track.readAddrIdx % track.sectors.size();
+            track.readAddrIdx = index + 1;
+            final FloppyDiskImage.Sector sector = track.sectors.get(index);
+
+            // По наброску ВГ93 байт C из заголовка попадает в регистр сектора
+            fRegSector.getAndSet(sector.cylinder);
+
+            // CRC считается от A1 A1 A1 FE C H R N; сектор с испорченной CRC выдаёт нули
+            final int crc;
+            if (sector.crcOk) {
+                final byte[] head8 = {(byte) 0xA1, (byte) 0xA1, (byte) 0xA1, (byte) 0xFE,
+                                      (byte) sector.cylinder, (byte) sector.head,
+                                      (byte) sector.number  , (byte) sector.sizeCode};
+                crc = FloppyDiskImage.crc16(head8, 0, head8.length);
+            } else {
+                crc = 0;
+            }
+            final byte[] head6 = {(byte) sector.cylinder,
+                                  (byte) sector.head    ,
+                                  (byte) sector.number  ,
+                                  (byte) sector.sizeCode,
+                                  (byte) (crc >> 8), (byte) crc};
+            final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
+            for (final byte item : head6) {
+                fRegData.getAndSet(item & 0xFF);
+                setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
+                waitData(cpuWaitTime);
+                if (fInterrupt.get()) {
+                    return;
+                }
+                if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
+                    setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                    return;
+                }
+            }
+        }
+
+        /**
+         * Эмулирует команду "Запись дорожки" для FDI: принимает поток форматирования от процессора
+         * до конца оборота диска и разбирает его в новые секторы дорожки - так геометрия образа
+         * меняется на лету любой утилитой форматирования.
+         */
+        private void emuWriteTrackFdi() {
+            final FloppyDiskImage image = fCurDrive.getImage();
+            if (image.isReadOnly()) {
+                setStatusFlag(F_WRITE_PROTECT, true);
+                return;
+            }
+            final byte[] raw = new byte[WRITE_TRACK_LENGTH];
+            int received = 0;
+            boolean forceInterrupt = false;
+            final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
+            while (received < WRITE_TRACK_LENGTH) {
+                setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
+                waitData(cpuWaitTime);
+                if (fInterrupt.get()) {
+                    // Реальный ВГ93 при Force Interrupt оставляет на диске всё уже записанное:
+                    // штатные утилиты завершают форматирование именно так, а не по индексному импульсу
+                    forceInterrupt = true;
+                    break;
+                }
+                if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
+                    // Процессор не успел выдать байт: остаток дорожки заполняется нулями, как на реальном ВГ93
+                    setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                    Arrays.fill(raw, received, WRITE_TRACK_LENGTH, (byte) 0);
+                    break;
+                }
+                raw[received++] = (byte) fRegData.get();
+            }
+            // Прерывание до первого байта: на диск ничего не легло - прежнее содержимое дорожки остаётся
+            if (!forceInterrupt || (received > 0)) {
+                // Пустой результат разбора (без единого заголовка) делает дорожку неформатированной
+                image.replaceTrack(fCurDrive.getCurTrack(), fCurSide ? 1 : 0, FloppyDiskImage.parseMfmTrack(raw, received));
+            }
+        }
+
         @Override
         public void run() {
             // Присваиваем имя потоку
@@ -487,7 +830,7 @@ public final class FloppyDiskController implements MemoryUnit {
                         fInterrupt.getAndSet(false);
                         // Сбрасываем флаг "Занято"
                         setStatusFlag(F_BUSY, false);
-                        // Возобнавляем работу CPU для исключения зависания
+                        // Возобновляем работу CPU для исключения зависания
                         continueCPU();
                         // Ожидаем новую команду
                         while (!getStatusFlag(F_BUSY)) {
@@ -552,7 +895,7 @@ public final class FloppyDiskController implements MemoryUnit {
      * @param spMX ссылка на главный класс эмулятора
      * @param gen  ссылка на объект класса ClockSpeedGenerator - "Тактовый генератор"
      */
-    public FloppyDiskController(@NotNull SpecialistMX spMX, @NotNull ClockSpeedGenerator gen) {
+    public FloppyDiskController(SpecialistMX spMX, @NotNull ClockSpeedGenerator gen) {
         // Запоминаем ссылку на главный класс эмулятора
         fSpMX = spMX;
         // Устанавливаем ссылку на тактовый генератор
@@ -589,12 +932,18 @@ public final class FloppyDiskController implements MemoryUnit {
             switch (address) {
                 case 0: // -> Статус
                     setStatusFlag(F_NOT_READY, !fCurDrive.isReady());
-                    // Если были команды "TYPE I" или команда "TYPE IV" "Принудительное прерывание", поданная без устаноленного флага F_BUSY
+                    // Если были команды "TYPE I" или команда "TYPE IV" "Принудительное прерывание", поданная без установленного флага F_BUSY
                     if (((fRegCommand.get() & 0b1000_0000) == 0) || ((fRegCommand.get() & 0b1111_0000) == 0b1101_0000)) {
-                        // Формируем индексный импульс
+                        // Индексный импульс может формироваться только если вращается диск дискеты, т.е.
+                        // зависит от работы двигателя дисковода. Бит 3 (0b1000) команды Type I - это флаг
+                        // h "загрузка головки", установка которого в схеме контроллера дисковода запускает
+                        // двигатель дисковода. Также, двигатель дисковода запускается и при выборе второй
+                        // стороны диска. Доработка контроллера дисковода от 96 года (управляется через порт
+                        // FFF3 битами 1 и 2), может отключать связь "вторая сторона - мотор", эта доработка
+                        // всегда полностью отключается по сбросу.
                         if (!fCurDrive.isReady()) {
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                        } else if (fCurSide || (((fRegCommand.get() & 0b1000) != 0) && getStatusFlag(F_BUSY))) {
+                        } else if (((fRegCommand.get() & 0b1000) != 0) || (!fUpgSelectByHead && !fUpgMotorByHead && fCurSide)) {
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, (fGen.getCyclesCounter() % REVOLUTION_TIME) > TIME_WITHOUT_INDEX);
                         }
                         setStatusFlag(F_TRACK_00_OR_LOST_DATA, fCurDrive.getCurTrack() == 0);
@@ -607,8 +956,9 @@ public final class FloppyDiskController implements MemoryUnit {
                     return fRegSector.get();
                 case 3: // -> Данные
                     int data = fRegData.get();
-                    // Если выполняется команда "Чтение сектора"
-                    if (((fRegCommand.get() & 0b1110_0000) == 0b1000_0000) && getStatusFlag(F_BUSY | F_INDEX_OR_DATA_REQUEST)) {
+                    // Если выполняется команда "Чтение сектора" или "Чтение адреса"
+                    if ((((fRegCommand.get() & 0b1110_0000) == 0b1000_0000) || ((fRegCommand.get() & 0b1111_0000) == 0b1100_0000))
+                            && getStatusFlag(F_BUSY | F_INDEX_OR_DATA_REQUEST)) {
                         // Сбрасываем флаг "Запрос данных"
                         setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
                         // Заставляем конроллер НГМД выдать новую порцию данных
@@ -679,11 +1029,12 @@ public final class FloppyDiskController implements MemoryUnit {
                     break;
                 case 3: // <- Данные
                     fRegData.getAndSet(value);
-                    // Если выполняется команда "Запись сектора"
-                    if (((fRegCommand.get() & 0b1110_0000) == 0b1010_0000) && getStatusFlag(F_BUSY | F_INDEX_OR_DATA_REQUEST)) {
+                    // Если выполняется команда "Запись сектора" или "Запись дорожки"
+                    if ((((fRegCommand.get() & 0b1110_0000) == 0b1010_0000) || ((fRegCommand.get() & 0b1111_0000) == 0b1111_0000))
+                            && getStatusFlag(F_BUSY | F_INDEX_OR_DATA_REQUEST)) {
                         // Сбрасываем флаг "Запрос данных"
                         setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
-                        // Заставляем конроллер НГМД принять данные
+                        // Заставляем контроллер НГМД принять данные
                         synchronized (fMutex) {
                             if (!fPause) {
                                 fMutex.notifyAll();
@@ -702,9 +1053,15 @@ public final class FloppyDiskController implements MemoryUnit {
         // Прерываем текущую команду
         interrupt(true);
         // Устанавливаем строну 0 диска
-        setSide(false);
+        fCurSide = false;
         // Выбираем дисковод "A"
         switchFDD(false);
+        // Возвращаем двойную плотность записи (вход R триггера D3.2 подключён к сигналу сброса)
+        fSingleDensity   = false;
+        // Сбрасываем триггеры доработки: входы R D2.1/D2.2 также подключены к сигналу сброса,
+        // после него схема работает как базовая
+        fUpgSelectByHead = false;
+        fUpgMotorByHead  = false;
         // Подаем команду "Восстановление"
         writeByte(0, 0);
     }
@@ -723,8 +1080,17 @@ public final class FloppyDiskController implements MemoryUnit {
 
     @Override
     public void close() {
-        ejectDisk(false);
-        ejectDisk(true );
+        // При закрытии эмулятора диалог показать некому - ошибка сохранения уходит в журнал
+        try {
+            ejectDisk(false);
+        } catch (IOException e) {
+            System.err.println(e.getMessage());
+        }
+        try {
+            ejectDisk(true );
+        } catch (IOException e) {
+            System.err.println(e.getMessage());
+        }
     }
 
     @Override
@@ -769,9 +1135,15 @@ public final class FloppyDiskController implements MemoryUnit {
     /**
      * Прерывает выполнение команды контроллера НГМД.
      *
-     * @param wait true = ожидать завершения прерывания в течении 1 секунды
+     * @param wait true = ожидать завершения прерывания в течение 1 секунды
      */
     private void interrupt(boolean wait) {
+        // Прерванная команда не оставляет в статусе висящий запрос данных: на реальном ВГ93
+        // после принудительного прерывания программа получает чистый статус, а новый байт
+        // прерванная передача уже не запросит. Если бит не сбрасывать, любая проверка
+        // "контроллер свободен" (BUSY | DRQ == 0) перед следующей командой видит его
+        // установленным и уходит в ошибку, не подав команду (так "терялась дискета" у RamSin3)
+        setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
         if (getStatusFlag(F_BUSY)) {
             // Сбрасываем флаг режима "Пауза", т.к. режим "Пауза" не совместим с выполнением прерывания команды контроллера НГМД
             fPause = false;
@@ -807,8 +1179,9 @@ public final class FloppyDiskController implements MemoryUnit {
      * Извлекает диск из заданного дисковода.
      *
      * @param fdd false = "A" / true = "B"
+     * @throws IOException ошибка сохранения изменённого FDI-образа
      */
-    public void ejectDisk(boolean fdd) {
+    public void ejectDisk(boolean fdd) throws IOException {
         if (fdd == isCurFDD()) {
             interrupt(true);
         }
@@ -854,7 +1227,20 @@ public final class FloppyDiskController implements MemoryUnit {
     }
 
     /**
-     * Устанавливает строну диска.
+     * Обрабатывает запись в порт FFF3: бит 0 выбирает дисковод, биты 1 и 2 защёлкиваются
+     * в триггеры D2.1/D2.2 доработки. Все три триггера перезаписываются на каждом стробе,
+     * поэтому запись нулей возвращает схему к базовому поведению.
+     *
+     * @param value байт, записанный в порт FFF3
+     */
+    void driveLatch(int value) {
+                 switchFDD((value & 0b001) != 0);
+        fUpgSelectByHead = (value & 0b010) != 0 ;
+        fUpgMotorByHead  = (value & 0b100) != 0 ;
+    }
+
+    /**
+     * Устанавливает сторону диска.
      *
      * @param side false = сторона 0 / true = сторона 1
      */
@@ -863,12 +1249,35 @@ public final class FloppyDiskController implements MemoryUnit {
     }
 
     /**
+     * Устанавливает плотность записи (триггер D3.2, порт FFF1).
+     *
+     * <p>Вход R триггера подключён к сигналу сброса компьютера, поэтому по умолчанию
+     * установлена двойная плотность; запись единицы в младшем бите порта включает
+     * одинарную. Образы эмулятора хранятся только в MFM, поэтому при одинарной плотности
+     * команды чтения/записи секторов и "Чтение адреса" завершаются "Массив не найден",
+     * а "Запись дорожки" - "Потеря данных" без изменения содержимого дорожки.</p>
+     *
+     * @param single false = двойная плотность / true = одинарная плотность
+     */
+    void setSingleDensity(boolean single) {
+        fSingleDensity = single;
+    }
+
+    /**
      * Заставляет CPU ожидать запрос данных от контроллера НГМД.
      */
     void waitDataRequest() {
-        // CPU переводим в состояние "Пауза" только для команд контроллера НГМД "Чтение сектора" / "Запись сектора"
-        if (((fRegCommand.get() & 0b1100_0000) == 0b1000_0000) && getStatusFlag(F_BUSY) && !getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
-            fSpMX.getCPU().hold(true);
+        // CPU переводим в состояние "Пауза" для команд обмена данными: чтение/запись сектора, чтение адреса, запись дорожки
+        final int cmd = fRegCommand.get() & 0b1111_0000;
+        if (((     (cmd & 0b1100_0000) ==   0b1000_0000)
+                || (cmd                ==   0b1100_0000)
+                || (cmd                ==   0b1111_0000))
+                && getStatusFlag (F_BUSY)
+                && !getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
+
+            if (fSpMX != null) {
+                fSpMX.getCPU().hold(true);
+            }
             fWasDataRequest.getAndSet(true);
         }
     }

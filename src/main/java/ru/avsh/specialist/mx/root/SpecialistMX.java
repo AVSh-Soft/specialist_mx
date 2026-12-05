@@ -99,9 +99,9 @@ public final class SpecialistMX {
         }
         fSpc = speaker;
         // Создаем запоминающие устройства
-        fScr = new Screen();
-        fRAM = new MainMemory(NUMBER_PAGES_RAMDISK + 1, fScr); // RAM + RAM-диск (8 страниц) + ROM-диск
-        fKey = new KeyboardPort(fSpc);
+        fScr = new Screen              ();
+        fRAM = new MainMemory          (NUMBER_PAGES_RAMDISK + 1, fScr); // RAM + RAM-диск (8 страниц) + ROM-диск
+        fKey = new KeyboardPort        (fSpc);
         fFDC = new FloppyDiskController(this, fGen);
 
         final ProgrammableTimer        timer   = new ProgrammableTimer       (fSpc );
@@ -109,7 +109,7 @@ public final class SpecialistMX {
         final ProgrammerPort           prgPort = new ProgrammerPort          (timer);
         final MainMemoryPort           ramPort = new MainMemoryPort          (fRAM );
         final ScreenColorPort          colPort = new ScreenColorPort         (fScr );
-        final FloppyDiskControllerPort fdcPort = new FloppyDiskControllerPort(fFDC );
+        final FloppyDiskControllerPort fdcPort = new FloppyDiskControllerPort(fFDC, fScr);
 
         // Добавляем тактируемые устройства в тактовый генератор
         fGen.addClockedUnit (fCpuI8080);
@@ -404,8 +404,9 @@ public final class SpecialistMX {
      * Извлекает диск из заданного дисковода.
      *
      * @param fdd false = "A" / true = "B"
+     * @throws IOException ошибка сохранения изменённого FDI-образа
      */
-    public void ejectDisk(final boolean fdd) {
+    public void ejectDisk(final boolean fdd) throws IOException {
         fFDC.ejectDisk(fdd);
     }
 
