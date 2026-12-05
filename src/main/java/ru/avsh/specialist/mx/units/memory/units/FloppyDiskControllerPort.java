@@ -14,14 +14,16 @@ public final class FloppyDiskControllerPort implements MemoryUnit {
     private static final int STORAGE_SIZE = 4;
 
     private final FloppyDiskController fFDC;
+    private final Screen               fScr;
 
     /**
      * Конструктор.
      *
      * @param fdc ссылка на объект класса FloppyDiskController - "Контроллер НГМД КР1818ВГ93 (FD1793-02)"
      */
-    public FloppyDiskControllerPort(@NotNull FloppyDiskController fdc) {
+    public FloppyDiskControllerPort(@NotNull FloppyDiskController fdc, Screen scr) {
         fFDC = fdc;
+        fScr = scr;
     }
 
     @Override
@@ -44,6 +46,9 @@ public final class FloppyDiskControllerPort implements MemoryUnit {
                     break;
                 case 3: // Порт переключения дисководов (биты 1-2 - триггеры D2.1/D2.2 доработки)
                     fFDC.driveLatch(value);
+                    if (fScr != null) {
+                        fScr.setColorChangeEnable((value & 0b100) == 0);
+                    }
                     break;
                 default:
                     break;

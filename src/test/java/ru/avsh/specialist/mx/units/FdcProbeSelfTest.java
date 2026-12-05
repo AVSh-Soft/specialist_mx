@@ -771,7 +771,7 @@ public final class FdcProbeSelfTest {
         final ClockSpeedGenerator gen = new ClockSpeedGenerator(ClockSpeedGenerator.CLOCK_SPEED);
         final FloppyDiskController fdc = new FloppyDiskController(null, gen);
         memory.addMemoryUnit(0xFFE8, fdc);
-        memory.addMemoryUnit(0xFFF0, new FloppyDiskControllerPort(fdc));
+        memory.addMemoryUnit(0xFFF0, new FloppyDiskControllerPort(fdc, null));
 
         // Вставляем образ в дисковод A (закрытые поля - через reflection, как в других самопроверках проекта)
         final Field driveField = FloppyDiskController.class.getDeclaredField("fDriveA");

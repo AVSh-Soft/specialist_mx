@@ -11,6 +11,7 @@ import ru.avsh.specialist.mx.gui.swing.debugger.helpers.PrevStaticData;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.DebugRegPair;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.EventType;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.MemoryPageType;
+import ru.avsh.specialist.mx.gui.swing.utils.JFileChooserWithApproveSelection;
 import ru.avsh.specialist.mx.gui.swing.utils.JFormattedTextFieldExt;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.MainMemory;
@@ -3124,8 +3125,9 @@ public final class DebuggerCPU extends JDialog {
             data[i] = (byte) fEmulatorLayer.debugReadByte(page, startAddress + i);
         }
 
-        final JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle     (String.format("Сохранить в файл данные в диапазоне %04X-%04X из страницы \"%s\"",
+        final JFileChooser chooser = new JFileChooserWithApproveSelection();
+        chooser.setDialogType (JFileChooser.SAVE_DIALOG);
+        chooser.setDialogTitle(String.format("Сохранить в файл данные в диапазоне %04X-%04X из страницы \"%s\"",
                 startAddress, endAddress, fEmulatorLayer.getPageName(page, startAddress)));
         chooser.setCurrentDirectory(new File(getCurPath()));
         chooser.setFileFilter      (new FileNameExtensionFilter("Файлы: *.bin", "bin"));
@@ -3166,7 +3168,8 @@ public final class DebuggerCPU extends JDialog {
             return;
         }
 
-        final JFileChooser chooser = new JFileChooser();
+        final JFileChooser chooser = new JFileChooser ();
+        chooser.setDialogType (JFileChooser.OPEN_DIALOG);
         chooser.setDialogTitle(String.format(
                 "Загрузка файла с адреса %04X в страницу \"%s\"", address, fEmulatorLayer.getPageName(page, address)));
         chooser.setCurrentDirectory(new File(getCurPath()));
