@@ -65,15 +65,18 @@ public class SpMxApplication extends Application {
 
     private static final double IMAGE_WIDTH         = Screen.SCREEN_WIDTH ;
     private static final double IMAGE_HEIGHT        = Screen.SCREEN_HEIGHT;
-    private static final double IMAGE_DOUBLE_WIDTH  = Screen.SCREEN_WIDTH  << 1;
-    private static final double IMAGE_DOUBLE_HEIGHT = Screen.SCREEN_HEIGHT << 1;
+    private static final double IMAGE_DOUBLE_WIDTH  = Screen.SCREEN_WIDTH  * 2.0;
+    private static final double IMAGE_DOUBLE_HEIGHT = Screen.SCREEN_HEIGHT * 2.0;
+    private static final double IMAGE_TRIPLE_WIDTH  = Screen.SCREEN_WIDTH  * 3.0;
+    private static final double IMAGE_TRIPLE_HEIGHT = Screen.SCREEN_HEIGHT * 3.0;
 
     private static final String INI_OPTION_FORM_WIDTH  = "MainFormWidth" ;
     private static final String INI_OPTION_FORM_HEIGHT = "MainFormHeight";
+    private static final String EMPTY    =          "";
+    private static final String ROM_PREF =  "[ROM] - ";
     private static final String DISK_A   =   "[A:] - ";
     private static final String DISK_B   =   "[B:] - ";
     private static final String NO_DISK  = "нет диска";
-    private static final String ROM_PREF =  "[ROM] - ";
 
     private static final String ODI_DEFAULT_NAME = "specialist_mx.odi";
     private static final String FDI_DEFAULT_NAME = "specialist_mx.fdi";
@@ -81,12 +84,12 @@ public class SpMxApplication extends Application {
     // Размер пустого ODI-образа ("Специалист MX": 80 дорожек x 2 стороны x 5 секторов по 1024)
     private static final int ODI_IMAGE_SIZE = 819_200;
 
+    private static final String FILES_ANY_TEXT =    "Все файлы";
+    private static final String FILES_ANY_MASK =        "*.*"  ;
     private static final String FILES_ODI_TEXT = "Файлы: *.odi";
     private static final String FILES_ODI_MASK =        "*.odi";
     private static final String FILES_FDI_TEXT = "Файлы: *.fdi";
     private static final String FILES_FDI_MASK =        "*.fdi";
-    private static final String FILES_ANY_TEXT =    "Все файлы";
-    private static final String FILES_ANY_MASK =          "*.*";
 
     // Маски образов дискет для меню дисководов: формат определяется содержимым файла,
     // а не расширением (контроллер различает ODI и FDI по размеру/сигнатуре)
@@ -118,7 +121,7 @@ public class SpMxApplication extends Application {
         fSpMX.setPrimaryStage(primaryStage);
 
         primaryStage.getIcons().add(ICON);
-        setTitle(primaryStage, "");
+        setTitle(  primaryStage,   EMPTY);
 
         final      MenuItem     openItem = new MenuItem("Открыть…");
 
@@ -151,6 +154,7 @@ public class SpMxApplication extends Application {
 
         final CheckMenuItem        size11Item = new CheckMenuItem("Размер 1:1");
         final CheckMenuItem        size21Item = new CheckMenuItem("Размер 2:1");
+        final CheckMenuItem        size31Item = new CheckMenuItem("Размер 3:1");
         final RadioMenuItem        modeMXItem = new RadioMenuItem("Клавиатура \"".concat(SPMX_NAME).concat("\""));
         final RadioMenuItem        modeSTItem = new RadioMenuItem("Клавиатура \"Специалист\"");
         final RadioMenuItem      cpuI8080Item = new RadioMenuItem("Intel 8080A (КР580ВМ80А)");
@@ -159,7 +163,7 @@ public class SpMxApplication extends Application {
         final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частота CPU");
         final          Menu          viewMenu = new          Menu("Просмотр" , null,
                 infoItem,  debugItem,
-                new SeparatorMenuItem(), size11Item, size21Item,
+                new SeparatorMenuItem(), size11Item, size21Item, size31Item,
                 new SeparatorMenuItem(), modeMXItem, modeSTItem,
                 new SeparatorMenuItem(), cpuMenu, cpuFrequencyItem);
 
@@ -230,11 +234,13 @@ public class SpMxApplication extends Application {
 
         size11Item.setSelected(true );
         size21Item.setSelected(false);
+        size31Item.setSelected(false);
 
         // -= Обработчик отображения галки на пунктах меню: "Размер 1:1"/"Размер 2:1" =-
         imageView.fitWidthProperty().addListener((obs, oldValue, newValue) -> {
             size11Item.setSelected(Math.round((double) newValue) == IMAGE_WIDTH       );
             size21Item.setSelected(Math.round((double) newValue) == IMAGE_DOUBLE_WIDTH);
+            size31Item.setSelected(Math.round((double) newValue) == IMAGE_TRIPLE_WIDTH);
         });
 
         // -= Обработчик изменения размеров главного окна =-
@@ -288,7 +294,7 @@ public class SpMxApplication extends Application {
                         diskInsertEject(fdd,  file, fdd ? diskBItem : diskAItem, primaryStage);
                     }
                 }
-                setTitle(primaryStage, result ? "" : "(Ошибка загрузки!)");
+                setTitle(primaryStage, result ? EMPTY : "(Ошибка загрузки!)");
             }
         };
          openBtn.setOnAction(openEventHandler);
@@ -300,7 +306,7 @@ public class SpMxApplication extends Application {
             final File curRomFile = fSpMX.getCurRomFile();
             if ((curRomFile != null) && !showConfirmDialog(ICON, "Что делать?", null,
                     "Заменить текущий ROM-файл на встроенный?", YES_NO_OPTION).isCancelButton()) {
-                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_ROM_FILE, "");
+                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_ROM_FILE, EMPTY);
                 fSpMX.reset (false, false);
             } else {
                 final FileChooser chooser = new FileChooser();
@@ -439,9 +445,9 @@ public class SpMxApplication extends Application {
                 return;
             }
 
-            final FileChooser hostChooser = new FileChooser();
+            final FileChooser hostChooser   =  new FileChooser();
             hostChooser.setTitle("Файлы для добавления в образ");
-            hostChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Все файлы", "*.*"));
+            hostChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ANY_TEXT, FILES_ANY_MASK));
             hostChooser.setInitialDirectory(image.getParentFile());
 
             final List<File> hostFiles = hostChooser.showOpenMultipleDialog(primaryStage);
@@ -500,7 +506,7 @@ public class SpMxApplication extends Application {
         // -= Сброс компьютера =-
         final EventHandler<ActionEvent> resetEventHandler = event -> {
             fSpMX.reset(true, false);
-            setTitle(primaryStage, "");
+            setTitle(primaryStage, EMPTY);
             // Режим клавиатуры будем сбрасывать здесь.
             fSpMX.setKeyboardMode (false);
             modeMXItem.setSelected(true );
@@ -527,17 +533,21 @@ public class SpMxApplication extends Application {
         // -= Изменение размеров окна программы =-
         final EventHandler<ActionEvent> sizeEventHandler = event -> {
             final CheckMenuItem checkMenuItem = (CheckMenuItem) event.getSource();
-            if (size11Item.equals(checkMenuItem)) {
+            if (       size11Item.equals(checkMenuItem)) {
                 primaryStage.setWidth (deltaW + IMAGE_WIDTH );
                 primaryStage.setHeight(deltaH + IMAGE_HEIGHT);
-            } else {
+            } else if (size21Item.equals(checkMenuItem)) {
                 primaryStage.setWidth (deltaW + IMAGE_DOUBLE_WIDTH );
                 primaryStage.setHeight(deltaH + IMAGE_DOUBLE_HEIGHT);
+            } else {
+                primaryStage.setWidth (deltaW + IMAGE_TRIPLE_WIDTH );
+                primaryStage.setHeight(deltaH + IMAGE_TRIPLE_HEIGHT);
             }
             primaryStage.centerOnScreen();
         };
         size11Item.setOnAction(sizeEventHandler);
         size21Item.setOnAction(sizeEventHandler);
+        size31Item.setOnAction(sizeEventHandler);
 
         exitItem.setOnAction(event -> primaryStage.fireEvent(new WindowEvent(primaryStage, WINDOW_CLOSE_REQUEST)));
 
@@ -604,7 +614,7 @@ public class SpMxApplication extends Application {
                 case PAUSE:
                     if (fSpMX.isPaused()) {
                         fSpMX.pause(false, true);
-                        setTitle(primaryStage, "");
+                        setTitle(primaryStage, EMPTY);
                     } else {
                         fSpMX.pause(true , true);
                         setTitle(primaryStage, "(пауза)");
@@ -796,11 +806,11 @@ public class SpMxApplication extends Application {
                            final @NotNull RadioMenuItem z80Item) {
 
         if (fSpMX.switchCpu(isZ80)) {
-            setTitle(fSpMX.getPrimaryStage(), "");
+            setTitle(fSpMX.getPrimaryStage(), EMPTY);
         } else {
             // Переключение процессора при открытом отладчике запрещено
             i8080Item.setSelected(!fSpMX.isZ80());
-            z80Item.setSelected  ( fSpMX.isZ80());
+              z80Item.setSelected( fSpMX.isZ80());
             showMessageDialog(ICON, TITLE_INFO, null,
                     "Переключение процессора недоступно при открытом отладчике.",
                     WARNING);
@@ -948,13 +958,13 @@ public class SpMxApplication extends Application {
     private void appendFilesToCpmImage(final @NotNull File image, final @NotNull List<File> hostFiles) {
         final DiskProfile profile = DiskProfile.SPECIALIST_MX;
         try {
-            final CpmImageWriter writer = new CpmImageWriter(image, profile);
+            final CpmImageWriter  writer = new CpmImageWriter(image, profile);
             final List<String> conflicts = writer.findNameConflicts(hostFiles, 0);
 
             // Внутри пакета режим один на весь список: спросим один раз до записи.
             boolean overwrite = false;
             if (!conflicts.isEmpty()) {
-                final ButtonType btnReplace = new ButtonType("Заменить");
+                final ButtonType btnReplace = new ButtonType("Заменить"      );
                 final ButtonType btnKeep    = new ButtonType("Дописать копию");
                 final ButtonType selected = showOptionDialog(ICON, "Файлы уже есть в образе", null,
                         String.format(
@@ -974,8 +984,8 @@ public class SpMxApplication extends Application {
             // Каталог перечитывается из побайтово собранного образа: так видно, какие имена
             // действительно получились после 8.3, суффикса ~N и отбрасывания папок.
             final List<CpmImageReader.CpmFile> filesAfter =
-                    CpmImageReader.readAllFiles(writer.getImageData(), profile);
-            if (!CpmImageWriter.containsHostFiles(hostFiles, filesAfter, overwrite)) {
+                       CpmImageReader.readAllFiles(writer.getImageData(), profile  );
+            if (!CpmImageWriter.containsHostFiles(hostFiles,  filesAfter, overwrite)) {
                 showMessageDialog(ICON, TITLE_ERROR, null, String.format(
                         "Запись отменена: прочитанный каталог не содержит всех добавленных файлов.%n%n"
                                 + "Образ \"%s\" не изменён.", image.getName()), ERROR);
@@ -986,16 +996,21 @@ public class SpMxApplication extends Application {
             try {
                 writer.saveTo(image);
             } catch (IOException | RuntimeException e) {
-                Files.write(image.toPath(), original);
+                Files.write(image.toPath(), original );
                 throw e;
             }
 
             showMessageDialog(ICON, TITLE_INFO, null, String.format(
                     "Файлы добавлены в образ: %s%n%nДобавлено файлов: %d%nРежим совпадающих имён: %s%n"
-                            + "Записей каталога занято: %d из %d%n%nФайл: %s",
-                    image.getName(), hostFiles.size(),
-                    conflicts.isEmpty() ? "совпадений не было" : (overwrite ? "замена" : "копия с суффиксом ~N"),
-                    writer.getUsedDirEntries(), writer.getDirEntries(), image.getPath()), INFORMATION);
+                        + "Записей каталога занято: %d из %d%n%nФайл: %s",
+                        image.getName(),
+                    hostFiles.size   (),
+                    conflicts.isEmpty()
+                            ? "совпадений не было"
+                            : (overwrite ? "замена" : "копия с суффиксом ~N"),
+                    writer.getUsedDirEntries(),
+                    writer.getDirEntries    (),
+                     image.getPath          ()), INFORMATION);
 
         } catch (IOException | RuntimeException e) {
             showMessageDialog(ICON, TITLE_ERROR, null,
@@ -1028,7 +1043,7 @@ public class SpMxApplication extends Application {
         final File romFile = fSpMX.getCurRomFile();
         if (romFile == null) {
             romItem.setSelected(false);
-            //romItem.setToolTipText("") - нет этого в FX
+            //romItem.setToolTipText(EMPTY) - нет этого в FX
             romItem.setText(ROM_PREF.concat("встроенный"));
         } else {
             romItem.setSelected(true );
