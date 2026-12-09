@@ -45,10 +45,10 @@ public final class CpmImageBuilder {
     private static final Charset ASM_CHARSET = Charset.forName("KOI8-R");
 
     /** Каталог ресурсов с исходниками ступеней загрузчика. */
-    private static final String BUILDER_DIR = "src/test/resources/tools/builder";
-    private static final String BOOT1_SOURCE  = "boot1.ASM";
+    private static final String BUILDER_DIR   = "src/test/resources/tools/builder";
+    private static final String BOOT1_SOURCE  = "boot1.ASM"  ;
     private static final String BOOT21_SOURCE = "boot2.1.ASM";
-    private static final String CURSOR_SOURCE = "Cursor.ASM";
+    private static final String CURSOR_SOURCE = "Cursor.ASM" ;
     private static final String BOOT22_SOURCE = "boot2.2.ASM";
 
     /** Ресурсный биос по умолчанию (SGcpm1.4; баннер внутри - Bios V1.05). */
@@ -63,12 +63,12 @@ public final class CpmImageBuilder {
 
     /** Адрес ступени boot1; информационный заголовок занимает первые 32 байта. */
     private static final int BOOT1_ADDRESS    = 0xE420;
-    private static final int HEADER_SIZE      = 0x20;
-    private static final int BOOT_BLOCK_SIZE  = 0x100;
+    private static final int HEADER_SIZE      = 0x20  ;
+    private static final int BOOT_BLOCK_SIZE  = 0x100 ;
 
     /** Смещение ступени boot2.1: сектор 5 дорожки 1 второй стороны, 1 КБ. */
     private static final int STAGE_OFFSET      = 0x4C00;
-    private static final int STAGE_SECTOR_SIZE = 0x400;
+    private static final int STAGE_SECTOR_SIZE = 0x400 ;
 
     /** Размер системной зоны «Специалиста MX». */
     private static final int SYSTEM_ZONE_SIZE = 20480;
@@ -128,14 +128,12 @@ public final class CpmImageBuilder {
         }
         final int rest = args.length - first;
         if (rest > 2) {
-            System.out.println("Использование: CpmImageBuilder [--fragment] [bios.asm] "
-                    + "[выходной.файл]");
+            System.out.println("Использование: CpmImageBuilder [--fragment] [bios.asm] [выходной.файл]");
             System.out.println("  Без биоса собирается ресурсный " + BIOS_SOURCE + ";");
             System.out.println("  база - ресурс spmx_cpm_sys.bin, ступени - ресурсы tools/builder,");
             System.out.println("  наружу передаётся только внешний исходник биоса.");
             System.out.println("  По умолчанию собирается полный образ (system-built.odi); ключ");
-            System.out.println("  " + FRAGMENT_KEY + " оставляет только системную зону,"
-                    + " 20480 байт (system-built.bin), -");
+            System.out.println("  " + FRAGMENT_KEY + " оставляет только системную зону, 20480 байт (system-built.bin), -");
             System.out.println("  готовый фрагмент на замену эталонному в ресурсах.");
             System.exit(1);
         }
@@ -153,7 +151,7 @@ public final class CpmImageBuilder {
     }
 
     /** Образ или фрагмент с ресурсным биосом; см. {@link #buildSystem(File, File, boolean)}. */
-    public static String buildSystem(final File out, final boolean fragment) throws IOException {
+    public static String buildSystem(final File out,  final boolean fragment) throws IOException {
         return buildSystem(new File(BUILDER_DIR, BIOS_SOURCE), out, fragment);
     }
 
@@ -180,13 +178,12 @@ public final class CpmImageBuilder {
      * @throws IllegalArgumentException если нарушены рамки раскладки (ORG,
      *                                  размер, пересечение областей)
      */
-    public static String buildSystem(final File biosSource, final File out,
-                                     final boolean fragment) throws IOException {
-        final byte[] base = CpmSystemTracks.blankImage(DiskProfile.SPECIALIST_MX);
+    public static String buildSystem(final File biosSource, final File out, final boolean fragment) throws IOException {
+        final byte[] base  = CpmSystemTracks.blankImage(DiskProfile.SPECIALIST_MX);
         final byte[] image = fragment ? Arrays.copyOf(base, SYSTEM_ZONE_SIZE) : base;
 
         final StringBuilder report = new StringBuilder();
-        checkHeader(image, report);
+        checkHeader(image,  report);
 
         // 1. boot1: заголовок 32 байта, дальше - код и заполнение E5 до 256.
         final Asm8080.Result boot1 = assemble(new File(BUILDER_DIR, BOOT1_SOURCE));
@@ -232,8 +229,7 @@ public final class CpmImageBuilder {
         final Asm8080.Result boot21 = assembleText(boot21Text, BOOT21_SOURCE);
 
         // 6. Ступень одним сектором: код boot2.1 + Cursor + Boot2.2.
-        final byte[] stage = new byte[
-                boot21.getImage().length + cursor.getImage().length + boot22.getImage().length];
+        final byte[] stage = new byte[boot21.getImage().length + cursor.getImage().length + boot22.getImage().length];
         int tail = 0;
         tail = append(stage, tail, boot21.getImage());
         tail = append(stage, tail, cursor.getImage());
@@ -243,11 +239,9 @@ public final class CpmImageBuilder {
                     "ступень: %d байтов не помещаются в сектор %04Xh (%d)",
                     stage.length, STAGE_OFFSET, STAGE_SECTOR_SIZE));
         }
-        overlay(image, STAGE_OFFSET, stage);
-        Arrays.fill(image, STAGE_OFFSET + stage.length, STAGE_OFFSET + STAGE_SECTOR_SIZE,
-                (byte) FREE_BYTE);
-        report.append(String.format("ступень: boot2.1 %d + Cursor %d + Boot2.2 %d = %d байтов "
-                        + "-> смещение %d.%n",
+            overlay(image, STAGE_OFFSET, stage);
+        Arrays.fill(image, STAGE_OFFSET + stage.length, STAGE_OFFSET + STAGE_SECTOR_SIZE, (byte) FREE_BYTE);
+        report.append(String.format("ступень: boot2.1 %d + Cursor %d + Boot2.2 %d = %d байтов -> смещение %d.%n",
                 boot21.getImage().length, cursor.getImage().length,
                 boot22.getImage().length, stage.length, STAGE_OFFSET));
 
@@ -301,8 +295,8 @@ public final class CpmImageBuilder {
                     "контрольная сумма заголовка эталона не сходится: %02Xh вместо %02Xh",
                     sum, stored));
         }
-        report.append("Информационный заголовок эталона: JMP 0E420h, зона загрузчика"
-                + " не нулевая, контрольная сумма " + String.format("%02Xh.%n", stored));
+        report.append("Информационный заголовок эталона: JMP 0E420h, зона загрузчика не нулевая, контрольная сумма ")
+              .append(String.format("%02Xh.%n", stored));
     }
 
     /**
@@ -449,9 +443,13 @@ public final class CpmImageBuilder {
      * @param otherLength длина занятой области
      * @throws IllegalArgumentException при пересечении
      */
-    private static void requireDisjoint(final String title, final int offset, final int length,
-                                        final String other, final int otherOffset,
-                                        final int otherLength) {
+    private static void requireDisjoint(final String title ,
+                                        final    int offset,
+                                        final    int length,
+                                        final String other ,
+                                        final    int otherOffset,
+                                        final    int otherLength) {
+
         if ((offset < otherOffset + otherLength) && (otherOffset < offset + length)) {
             throw new IllegalArgumentException(String.format(
                     "%s: пересечение с %s (смещение %d, длина %d)",
