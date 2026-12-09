@@ -1,1 +1,1373 @@
-	ORG  0DA00h; -Bios CP/M for Specialist_MX  *Shevtsov (AVSh)*	JMP  coldboot;    -Bootwboot:JMP  warmboot;    -WBoot	JMP  const;    -Const	JMP  conin;    -Conin	JMP  conout;    -Conout	JMP  list;    -List	JMP  punch;    -Punch	JMP  reader;    -Reader	JMP  home;    -Home	JMP  seldsk;    -Seldsk	JMP  settrk;    -Settrk	JMP  setsec;    -Setsec	JMP  setdma;    -Setdma	JMP  read;    -Read	JMP  write;    -Write	JMP  listst;    -Listst	JMP  sectran;    -Sectran;DPH дисков A..D по 16 байтов (формат BDOS CP/M): таблица;трансляции xlttbl (общая), три резервных слова, буфер каталога sysbuf,;рабочий DPB (dpbA/dpbB/dpbC/dpbD), CSV (csva..csvd) и ALV (alva..alvd).;Указатели постоянны, содержимое рабочего DPB переписывается при;логине из системного блока дорожки каталога (logok).dphtab:DW   xlttbl	DW   0h,0h,0h	DW   sysbuf	DW   dpbA	DW   csva	DW   alva	DW   xlttbl	DW   0h,0h,0h	DW   sysbuf	DW   dpbB	DW   csvb	DW   alvb	DW   xlttbl	DW   0h,0h,0h	DW   sysbuf	DW   dpbC	DW   csvc	DW   alvc	DW   xlttbl	DW   0h,0h,0h	DW   sysbuf	DW   dpbD	DW   csvd	DW   alvd;Дескриптор привода (18h байтов на диск A,B,C,D):;[1-2] 50h,50h - пара сравнения в seekcmd (равные половины - seek пропускается);;[3] 00h - флаги команды (младшие 2 бита OR-ятся к коду команды);;[4] 05h - физических секторов на сторону; [5] 01h - биты шага;;[6] 03h - log2 записей 128Б на физический сектор;;[7] 00h - последняя выданная позиция seek (идемпотентность seekcmd);;[8] селектор 10h..13h для drvsel; низкие 2 бита - номер диска для dlogin.	DB   50h,50h,0h,5h,1h,3h,0h,10hlogA:DB   0h;Флаг логина диска A (00 - инициализация при первом SELECT);DPB (обновляется при логине данными системного блока диска):;SPT=0028h, BSH=4, BLM=0Fh, EXM=00, DSM=0184h, DRM=7Fh, далее два;служебных слова, OFF=0004h.dpbA:DB   28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h	DB   0C0h,0h,20h,0h,4h,0h	DB   50h,50h,0h,5h,1h,3h,0h,11hlogB:DB   0h;Флаг логина диска B (00 - инициализация при первом SELECT)dpbB:DB   28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h	DB   0C0h,0h,20h,0h,4h,0h	DB   50h,50h,0h,5h,1h,3h,0h,12hlogC:DB   0h;Флаг логина диска C (00 - инициализация при первом SELECT)dpbC:DB   28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h	DB   0C0h,0h,20h,0h,4h,0h	DB   50h,50h,0h,5h,1h,3h,0h,13hlogD:DB   0h;Флаг логина диска D (00 - инициализация при первом SELECT)dpbD:DB   28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h	DB   0C0h,0h,20h,0h,4h,0h	DB   'Copyright (C) 1995, A.V.Shevtsov Apsheronsk'banner:DB   1Fh,0Ah,7Fh	DB   '  56k  CP/M-80  V2.2  ',7Fh,0Dh,0Ah	DB   '----- Bios V1.05 -----',0Dh,0Ah	DB   '  Designed by Shevtsov ',0Dh,0Ah	DB   '       *AVSh*       ',0Dh,0Ah,0hhome:MVI  C,0hsettrk:MOV  A,C	STA  curtrk	RET;SELECT диска (номер в C): номера 0..3 дают свой DPH, при первом;выборе выполняется логин dlogin. Из DPH+0Ah читается адрес DPB; перед;DPB лежат флаг логина и селектор привода - их адрес уходит в dscptr,;все обращения к дескриптору идут относительно dscptr.seldsk:MOV  A,C	STA  curdsk	CPI  4h	JNC  selfail	MOV  L,A	MVI  H,0h	DAD  H	DAD  H	DAD  H	DAD  H	LXI  D,dphtab	DAD  D	PUSH H	LXI  B,0Ah	DAD  B	MOV  A,M	INX  H	MOV  H,M	MOV  L,A	DCX  H	MOV  B,M	DCX  H	MOV  A,M	CALL drvsel	SHLD dscptr	INR  B	CNZ  dlogin	POP  H	RZ;Отказ выбора: HL=0, ячейка текущего диска (0004h) обнуляется.selfail:XRA  A	MOV  H,A	MOV  L,A	STA  adrcurdrv;4h	RETsetsec:MOV  A,C	STA  currec	RET;Логин диска: сброс кэша отложенной записи (flush), чтение первого;сектора системной дорожки в cache (при ошибке - повтор с другой;стороной: +40h к селектору). Проверка КС системного блока - sumloop,;при успехе - logok.dlogin:PUSH H	CALL flush	POP  H	SHLD dscptr	PUSH H	MOV  A,M	ANI  3Fh	STA  selcopy	STA  cursel	XRA  A	STA  winbeg	INR  A	STA  winrec	MOV  A,M;Восстановительная серия (5 x Restore) - по одному разу на диск за;включение (метка в restflag); изъято исключение для диска A.	ANI  03h	CALL drvsel	LXI  H,restflag	MOV  C,A	MVI  B,0h	DAD  B	MOV  A,M	MVI  M,0FFh	ORA  A	JNZ  logcont	CALL forceint	MVI  B,5hrestser:MVI  A,4Bh	CALL fdccmd	DCR  B	JNZ  restserlogcont:LXI  H,dscptr	CALL seekcmd	LXI  H,cache	CALL rdsect	JZ   logwin	LDA  cursel	ADI  40h	STA  selcopy	STA  cursel	CALL drvsel	CALL forceint	LXI  H,cache	CALL rdsect	JNZ  logfaillogwin:LDA  selcopy	STA  windsk	XRA  A	STA  winsav	INR  A	STA  winsav+1h;Контрольная сумма системного блока: 66h + сумма байтов 0..30 == байт 31.;Механика CSV у BDOS не сверялась (исходника BDOS нет) - вопрос вынесен владельцу.	LXI  H,cache	MVI  A,66h	MVI  B,1Fhsumloop:ADD  M	INX  H	DCR  B	JNZ  sumloop	CMP  M	JZ   logoklogfail:POP  D	MVI  A,1h	ORA  A	RET;Логин принят: флаг логина := FF, метка логина - бит 4 селектора;;рабочий DPB переписывается 15 байтами DPB системного блока;(sysdpb = cache+10h), затем из байтов 0Ah/0Bh собираются параметры;окна кэша отложенной записи.logok:POP  H	PUSH H	LDA  cursel	ORI  10h	MOV  M,A	INX  H	MVI  M,0FFh	INX  H	LXI  D,sysdpb	LXI  B,0Fh	CALL movblk	POP  D	XRA  A	DCX  D	STAX D	DCX  D	LXI  H,sysparm	MOV  A,M	STAX D	DCX  D	INX  H	MOV  A,M	STAX D	MOV  C,A	INR  C	MVI  A,80hmaskcalc:RLC	DCR  C	JNZ  maskcalc	STA  reclimit	DCX  D	INX  H	MOV  A,M	STAX D	DCX  D	DCX  D	INX  H	INX  H	MOV  A,M	STAX D	XRA  A	RETflush:LDA  dirty	ORA  A	RZ	XRA  A	STA  dirty	LHLD windsc	SHLD dscptr	LHLD winsav	SHLD winpos	CALL winmath	XRA  A	STA  reccount	LXI  H,cache	SHLD winptrflushlp:LXI  H,dscptr	CALL seekcmdflushby:LHLD winptr	CALL phywr	XCHG	SHLD winptr	LXI  H,reccount	LDA  recstep	ADD  M	MOV  M,A	LDA  reclimit	CMP  M	RZ	RM	LDA  winptr+1h	CPI  0EFh	JC   flushnx	MVI  A,0FFh	STA  dskerr	RETflushnx:LXI  H,winrec	MOV  A,M	INR  M	LHLD dscptr	LXI  D,0FFFCh	DAD  D	CMP  M	JNC  flushtr	INR  A	STA  fdcsec	JMP  flushbyflushtr:LDA  winpos	INR  A	STA  winpos	MVI  A,01h	STA  winpos+1h	CALL winmath	JMP  flushlp;Позиционирование и команда ВГ93 по дескриптору [dscptr]: равные;половины пары сравнения делают повторный seek холостым, низшие;2 бита флагов дескриптора OR-ятся к коду команды.seekcmd:MOV  E,M	INX  H	MOV  D,M	INX  H	CALL forceint	MOV  A,M	STA  cursel	CALL drvsel	DCX  D	INX  H	MOV  A,M	ORA  A	MOV  C,A	INX  H	MOV  A,M	STA  fdcsec	JZ   sekidle	LDAX D	STA  fdctrk	PUSH D	XCHG	LXI  D,0FFFBh	DAD  D	MOV  A,M	DCX  H	CMP  M	JZ   sekcmp	MOV  A,C	ORA  A	RAL	MOV  C,Asekcmp:POP  D	LDAX D	CMP  C	RZ	MOV  A,C	STA  fdcdata	MVI  C,1Ch	JNZ  sekgosekidle:MOV  A,C	MVI  C,0Chsekgo:STAX D	DCX  D	DCX  D	DCX  D	DCX  D	LDAX D	ANI  03h	ORA  C	JMP  fdccmdwinmath:LHLD dscptr	MOV  A,M	STA  selcopy	DCX  H	DCX  H	MOV  B,M	MVI  C,0FFh	LDA  winpos+1h	DCR  A	INR  B	MOV  D,A	MOV  E,Amathlp:DCR  B	JZ   mathend	ORA  A	MOV  A,E	RAR	MOV  E,A	MOV  A,C	ADD  A	MOV  C,A	JMP  mathlpmathend:MOV  A,C	ANA  D	INR  A	STA  recps	MOV  A,C	CMA	INR  A	STA  recstep	DCX  H	MOV  D,M	ORA  A	DCR  D	LDA  winpos	JNZ  mathedge	RARmathedge:STA  winbeg	CC   clrlogin	DCR  D	JNZ  mathexit	DCX  H	MOV  A,E	SUB  M	JC   mathexit	MOV  E,A	CALL clrloginmathexit:MOV  A,E	INR  A	STA  winrec	RETclrlogin:LDA  selcopy	ANI  0EFh	STA  selcopy	RETrdretry:MVI  B,5hrdrlp:PUSH B	CALL rdsect	POP  B	RZ	DCR  B	JNZ  rdrlp	DCR  B	RETrdsect:CALL dready	RNZ	PUSH H	CALL phyrd	XCHGrdexit:POP  H	LDA  fdccsr	ANI  0DDh	STA  dskerr	RET;Чтение физического сектора (400h): команда 80h; каждый байт -;строб порта ожидания FFF0 (аппаратный HOLD CPU до DRQ) и перенос;из регистра данных ВГ93 (fdctrk) в память по HL.phyrd:DI	LXI  B,fdcdata	LXI  D,400h	MVI  A,80h	CALL fdcputphyrdb:STA  cpuhold	LDAX B	MOV  M,A	INX  H	DCX  D	MOV  A,D	ORA  E	JNZ  phyrdb	CALL waitdrq	RET;Запись физического сектора (400h): команда 0A4h; DRQ опрашивается;по статусу fdccsr, на каждый байт - строб FFF0 и перенос из памяти;по HL в fdctrk.phywr:CALL dready	RNZ	DI	PUSH H	LXI  B,fdcdata	LXI  D,400h	MVI  A,0A4h	STA  fdccsrwrdrq:LDA  fdccsr	RRC	JNC  wrdrqphywrb:STA  cpuhold	MOV  A,M	STAX B	INX  H	DCX  D	MOV  A,D	ORA  E	JNZ  phywrb	CALL waitdrq	XCHG	JMP  rdexit;Готовность привода: при зависшем BUSY - Force Interrupt (forceint) и;серия Restore (4Bh, 6Bh) с паузами и опросом по таймауту; при;неуспехе dskerr := 80h. Возврат с Z=0 - отказ.dready:PUSH H	LDA  cursel	CALL drvsel	LDA  fdccsr	ANI  80h	JZ   rdydone	CALL forceint	MVI  A,4Bh	CALL fdccmd	MVI  A,6Bh	CALL fdccmd	LXI  H,0hlongdly:DCX  H	MOV  A,H	ORA  L	JNZ  longdlybusywt:LDA  fdccsr	ANI  80h	JZ   rdydone	DCX  H	MOV  A,H	ORA  L	JNZ  busywt	MVI  A,80h	STA  dskerrrdydone:MOV  H,A	MOV  A,H	POP  H	ORA  A	RETforceint:MVI  A,0D0hfdccmd:CALL fdcput;Ожидание DRQ с таймаутом 65536 итераций (счётчик BC); при;истечении dskerr := 80h - зависший DRQ не должен крутить цикл вечно.waitdrq:PUSH B	LXI  B,0hdrqlp:LDA  fdccsr	RRC	JNC  drqout	DCX  B	MOV  A,B	ORA  C	JNZ  drqlp	MVI  A,80h	STA  dskerrdrqout:POP  B	RETfdcput:STA  fdccsr	MVI  A,0Ahshortdly:DCR  A	JNZ  shortdly	RETprtstr:MOV  A,M	ORA  A	RZ	MOV  C,A	CALL conout	INX  H	JMP  prtstrmovc:MVI  B,0hmovblk:MOV  A,B	ORA  C	RZ	LDAX D	MOV  M,A	INX  H	INX  D	DCX  B	JMP  movblk;READ CP/M-записи: при взведённом отказе (dskerr) - сброс кэша и;пересборка окна; иначе поиск окна (findrec): попадание (Z) - копия;128 байтов из кэша по DMA-адресу (cp128), промах - сброс отложенной;записи (flush), заполнение окна двумя секторами (fillwin) и повтор.read:LDA  dskerr	ORA  A	JNZ  rdreloadrdagain:LXI  H,windsk	CALL findrec	JZ   cp128rdreload:LHLD dscptr	PUSH H	CALL flush	POP  H	SHLD dscptr	CALL fillwin	JMP  rdagaincp128:LXI  H,cache	RAR	MOV  B,A	MVI  A,0h	RAR	MOV  C,A	DAD  B	XCHG	LHLD curdma	MVI  A,40h	CALL cpwords	LDA  dskerr	ORA  A	RETfillwin:LDA  curtrk	STA  winsav	STA  winpos	LDA  currec	STA  winpos+1h	LDA  curdsk	STA  windsk	CALL winmath	LDA  recps	STA  winsav+1h	XRA  A	STA  reclimit	LXI  H,cache	SHLD winptrfillout:LXI  H,dscptr	CALL seekcmdfillin:LHLD winptr	CALL rdretry	RNZ	XCHG	SHLD winptr	LXI  H,reclimit	LDA  recstep	ADD  M	MOV  M,A	CPI  10h	RP	LDA  winptr+1h	CPI  0EFh	JC   fillnx	MVI  A,0FFh	STA  dskerr	RETfillnx:LXI  H,winrec	MOV  A,M	INR  M	LHLD dscptr	LXI  D,0FFFCh	DAD  D	CMP  M	JNC  filltr	INR  A	STA  fdcsec	JMP  fillinfilltr:LDA  winpos	INR  A	STA  winpos	MVI  A,01h	STA  winpos+1h	CALL winmath	LHLD dscptr	LXI  D,0FFFAh	DAD  D	LDA  winbeg	CMP  M	RP	JMP  fillout;Поиск записи в окне кэша: диск, дорожка, позиция записи.;Попадание - Z и номер записи в A, промах - NZ.findrec:LDA  curdsk	CMP  M	RNZ	INX  H	LDA  curtrk	SUB  M	RC	INX  H	MOV  E,M	INX  H	MOV  D,M	LHLD dscptr	INX  H	INX  H	JZ   findalt	DCR  A	RNZ	LDA  currec	ADD  Mfindcmp:SUB  E	MOV  E,A	MOV  A,D	DCR  A	CMP  E	RC	XRA  A	MOV  A,E	RETfindalt:LDA  currec	CMP  E	RC	JMP  findcmpcpwords:ORA  A	RZ	PUSH H	LXI  H,2h	DAD  SP	SHLD spsave	XCHG	POP  D	SPHL	XCHGcpwloop:POP  D	MOV  M,E	INX  H	MOV  M,D	INX  H	DCR  A	JNZ  cpwloop	LHLD spsave	SPHL	RET;WRITE CP/M-записи: окно ищется поиском (findrec); попадание и промах;сходятся на копию 128 байтов из DMA в кэш (wraddr/wrcopy, признак;изменённости dirty := FF). Немедленный сброс кэша на диск (flush) -;только для записи типа 1 (каталог).write:MOV  A,C	STA  rectypewragain:LXI  H,windsk	CALL findrec	JZ   wrtail	LHLD dscptr	PUSH H	CALL flush	POP  H	SHLD windsc	SHLD dscptr	CALL fillwin	JMP  wragainwrtail:CALL wraddr	LDA  rectype	DCR  A	CZ   flush	LDA  dskerr	ORA  A	RETwraddr:RAR	MOV  B,A	MVI  A,0h	RAR	MOV  C,A	LXI  H,cache	DAD  B	XCHG	MOV  A,D	CPI  0EFh	JC   wrcopy	MVI  A,0FFh	STA  dskerr	RETwrcopy:MVI  A,0FFh	STA  dirty	LHLD dscptr	SHLD windsc	LHLD curdma	XCHG	MVI  A,40h	CALL cpwords	RET;Холодный старт: SP=80h, сброс переменных (initvar), установка;трамплина обмена страниц (15 байтов xtramp в 0FFC0h), начальная;настройка таймера ВИ53 (управление в FFEF, счётчики в;FFEC..FFEE) и печать баннера banner.coldboot:DI	LXI  SP,80h	CALL initvar	XRA  A	STA  adrcurdrv;4h	LXI  H,xtramp	LXI  D,xpage;0FFC0h	MVI  B,0Fhcptramp:MOV  A,M	STAX D	INX  H	INX  D	DCR  B	JNZ  cptramp	LXI  H,pitctl	MVI  M,36h	MVI  M,76h	MVI  M,90h	DCX  H	MVI  M,20h	DCX  H	MVI  M,20h	MVI  M,4Eh	DCX  H	MVI  M,0E8h	MVI  M,3h	LXI  H,banner	CALL prtstr;Тёплый старт: сброс переменных (initvar), логин диска A и перекачка;записей системы в C400h (число и начальная запись - константы;ниже), завершение - sysgo.warmboot:DI	LXI  SP,80h	CALL initvar	MVI  C,0h	CALL seldsk	CALL home	MVI  B,2Ch;Число записей системы; синхронно с boot2 и генератором SGcpm	MVI  C,0h	MVI  D,3h;Начальная запись стороны 0 (как первый SEK:=3 в boot2)	LXI  H,osentry;0C400hsysload:MOV  A,D	STA  currec	SHLD curdma	PUSH D	PUSH B	PUSH H	CALL read	ORA  A	POP  H	LXI  D,80h	DAD  D	POP  B	POP  D	ORA  A	JNZ  warmboot	DCR  B	JZ   sysgo	INR  D	LDA  dpbA	CMP  D	JNC  sysload	MVI  D,1h	INR  C	CALL settrk	JMP  sysload;Система прочитана: векторы страницы 0 (0000h - тёплый вход,;0005h - вход BDOS, 0001h/0006h - их адреса), DMA по умолчанию;0080h (setdma) и подготовка автозапуска SUBMIT PROFILE (chkfile).sysgo:MVI  A,0C3h	STA  vecboot;0h	STA  vecbdos;5h	LXI  H,wboot;0DA03h	SHLD adrvec1;1h	LXI  H,bdosret;0CC06h	SHLD adrvec6;6h	LXI  B,80h	CALL setdma	LXI  H,autoflg	MOV  A,M	ORA  A	JNZ  gocpm	MVI  M,0FFh	MVI  A,01h	STA  xopcode	CALL ramcall	LDA  xdata	ORA  A	JNZ  gocpm	MVI  C,0Dh	CALL vecbdos;5h	LXI  D,fcbprof	CALL chkfile	LXI  D,fcbsubm	CALL chkfile	LXI  H,ccpcmd;0C407h	LXI  D,subcmd	MVI  C,10h	CALL movcgocpm:LDA  adrcurdrv;4h	MOV  C,A	JMP  gosys;Проверка файла по имени из DE (FCB на 5Ch, поиск BDOS C=11h):;нет файла - уход на gocpm без настройки автозапуска, есть - возврат.chkfile:LXI  H,5Ch	PUSH H	MVI  C,0Dh	CALL movc	POP  D	MVI  C,11h	CALL vecbdos;5h	INR  A	RNZ	JMP  gocpmsetdma:MOV  L,C	MOV  H,B	SHLD curdma	RET;Сброс переменных: флаги логина всех дисков (logA, logB..logD) и;IOBYTE (0003h) обнуляются - при следующем SELECT будет пере-логин.initvar:XRA  A	STA  logA	STA  logB	STA  logC	STA  logD	STA  adriobyte;3h	RET;LISTST: опрос готовности принтера (prnin бит 6) с таймаутом;(счётчик B); результат в prnstat (инверсия).listst:MVI  A,90h	STA  prncfg	XRA  A	STA  prnstb	MVI  B,0FFhprnwait:LDA  prnin	ANI  40h	JZ   prnexit	DCR  B	JNZ  prnwait	MVI  A,0FFhprnexit:CMA	STA  prnstat	RETreader:MVI  A,1Ahpunch:RETcurtog:PUSH H	CALL cursop	LXI  H,curvis	MVI  A,0FFh	XRA  M	MOV  M,A	POP  H	RETcontick:DCX  B	MOV  A,B	ORA  C	JNZ  const	CALL curtog	LXI  B,200hconst:LDA  waitkey	ORA  A	JNZ  conget	LDA  curvis	ORA  A	JNZ  conpoll	PUSH H	LXI  H,blinkct	DCR  M	CZ   curtog	POP  Hconpoll:MVI  A,1h	STA  xopcode	CALL ramcall	LDA  xdata	ORA  A	JNZ  conget	LDA  kbcount	ORA  A	RZ	CMA	RETconget:MVI  A,2h	STA  xopcode	CALL ramcall	LDA  xdata	INR  A	JNZ  kbdelayrptmiss:INR  A	STA  rptcount	DCR  A	RETkbdelay:PUSH B	PUSH H	LXI  H,retstub	PUSH H	DCR  A	MOV  B,A	LXI  H,rptcount	MOV  C,M	XRA  Adlyloop:DCR  A	JNZ  dlyloop	MVI  A,2h	STA  xopcode	CALL ramcall	LDA  xdata	CMP  B	MVI  A,0h	JNZ  rptmiss	DCR  C	JNZ  dlyloop	DCR  M	MVI  M,40h	JZ   buffull	MVI  M,2hbuffull:LDA  kbcount	CPI  10h	JNZ  kbstore	PUSH PSW	MVI  A,4h	CALL beep	POP  PSW	MVI  A,0FFh	RETbeep:PUSH H	JMP  tonekbstore:PUSH B	CALL ruslat	POP  PSW	CPI  0FEh	JZ   speckeys	CPI  1Fh	JZ   speckeys	LHLD kbtail	MOV  M,B	INX  H	SHLD kbtail	LXI  H,kbcount	INR  M	MVI  A,0FFh	RETspeckeys:MOV  B,A	LXI  H,sndcoef	MOV  A,M	CMA	ANI  0Fh	MOV  M,A	LXI  H,kbdaux	MOV  A,M	CMA	MOV  M,A;    STA  pE2waitrel:MVI  A,2h	STA  xopcode	CALL ramcall	LDA  xdata	CMP  B	JZ   waitrel	CALL ruslat	XRA  A	JMP  rptmissretstub:POP  H	POP  B	RETconin:PUSH H	PUSH B	LXI  H,waitkey	MVI  M,0FFh	CALL curtog	LXI  B,200h	LDA  kbcount	ORA  Aconloop:CZ   contick	ORA  A	JZ   conloop	MVI  M,0h	LDA  kbcount	LXI  H,kbbufkbshift:MOV  B,M	DCX  H	MOV  M,B	INX  H	INX  H	DCR  A	JNZ  kbshift	DCX  H	SHLD kbtail	LXI  H,kbcount	DCR  M	POP  B	POP  H	LDA  kbchar	CPI  40h	RC	PUSH B	MOV  C,A	LDA  kbdaux	ANI  20h	XRA  C	POP  B	RET;CONOUT: код операции (xopcode) и символ (xdata) уходят в RAMFOS;через ramcall; для управляющих символов (< 20h) предварительно;вызывается cursop (код операции 3).conout:PUSH H	PUSH PSW	LXI  H,curvis	MOV  A,M	ORA  A	JZ   coutgo	XRA  A	MOV  M,A	MOV  A,C	CPI  20h	CC   cursopcoutgo:PUSH PSW	XRA  A	STA  xopcode	MOV  A,C	STA  xdata	POP  PSW	CALL ramcall	POP  PSW	POP  H	RET;Обращение к RAMFOS с кодом операции 3.cursop:PUSH PSW	MVI  A,3h	STA  xopcode	CALL ramcall	POP  PSW	RET;LIST: символ в порт принтера (данные инвертируются, prnout),;ожидание готовности по битам kbdreg/prnin, строб prnstb с задержкой.list:PUSH PSW	LDA  prnstat	ORA  A	CZ   listst	ORA  A	JZ   listexit	MOV  A,C	CMA	STA  prnoutlistwait:LDA  kbdreg	ANI  2h	JZ   listexit	LDA  prnin	ANI  40h	JNZ  listwait	MVI  A,3h	STA  prnstb	NOP	NOP	NOP	NOP	NOP	NOP	NOP	XRA  A	STA  prnstblistexit:POP  PSW	RET;SECTRAN: байт из таблицы BC+DE (xlttbl - тождественная 01h..28h).sectran:XCHG	DAD  B	MOV  L,M	MVI  H,0h	RET;Трамплин обмена страниц (копируется в 0FFC0h): код операции -;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.xtramp:STA  pagereg	JMP  pageswp;0D400h	XRA  A	STA  pageres	JMP  ramret;Выбор привода и стороны: FFF3 - физический привод (биты 1-2;всегда 1 - так требуется доработкой контроллера, бит 0 - номер;привода), FFF2 - сторона, FFF1 - плотность (D0 = 0 - двойная).;Тени sidshadow/drvshadow остались от удалённой подпрограммы замера оборотов;Spd.drvsel:PUSH PSW	ORI  6h	ANI  7h	STA  drvlatch	STA  drvshadow	POP  PSW	PUSH PSW	RRC	RRC	RRC	RRC	CMA	STA  sidlatch	STA  sidshadow	POP  PSW	PUSH PSW	RLC	RLC	STA  denlatch	POP  PSW	RET;Переход в RAMFOS: DI, сохранение PSW/HL/BC/DE, прежний SP уносится;в DE, новый стек - вершина области связи (xstack); вход через окно;обмена 0FFC0h. Возврат - ramret (SP восстанавливается из DE).ramcall:DI	PUSH PSW	PUSH H	PUSH B	PUSH D	LXI  H,0h	DAD  SP	XCHG	LXI  SP,xstack	JMP  xpage;Возврат из RAMFOS: восстановление SP и всех сохранённых регистров.ramret:XCHG	SPHL	POP  D	POP  B	POP  H	POP  PSW	RET;Опрос РУС/LAT (ячейка rllatch): в окно обмена (xmini) собирается;мини-код STAX D/MOV E,M/STAX B/RET, читающий байт; инверсия;младшего полубайта при ненулевом sndcoef и переход на tone.ruslat:DI	PUSH H	PUSH D	PUSH B	LXI  D,pagereg	LXI  B,pageres	LXI  H,5E12h; STAX D MOV E,M	SHLD xmini	LXI  H,0C902h;STAX B RET	SHLD xmini+2h	LXI  H,rllatch	XRA  A	CALL xmini	MOV  A,E	POP  B	POP  D	ORA  A	LDA  sndcoef	JZ   tone	CMA	ANI  0Fh;Тон/пауза: в канал 0 ВИ53 (pit0) пишется пара 5h,A (16-битный;делитель), канал 2 получает 6h, затем программная пауза 1480h;декрементов HL. Общий хвост зуммера (buffull) и мигания курсора.tone:LXI  H,pit0	MVI  M,5h	MOV  M,A	INX  H	INX  H	MVI  M,6h	LXI  H,1480hdlyhl:DCX  H	MOV  A,H	ORA  L	JNZ  dlyhl	POP  H	RETgosys:XRA  A	STA  ldrcorr;0D6FFh	JMP  osentry;0C400h;Таблица трансляции записей для SECTRAN: тождественная 01h..28h;(40 записей на сторону).xlttbl:DB   01h,02h,03h,04h,05h,06h,07h,08h	DB   09h,0Ah,0Bh,0Ch,0Dh,0Eh,0Fh,10h	DB   11h,12h,13h,14h,15h,16h,17h,18h	DB   19h,1Ah,1Bh,1Ch,1Dh,1Eh,1Fh,20h	DB   21h,22h,23h,24h,25h,26h,27h,28hsidshadow:DB   0hdrvshadow:DB   0hsndcoef:DB   5h; - коэффициент звукаprnstat:DB   0h;Готовность принтера (инверсия, LISTST)kbcount:DB   0hkbdaux:DB   0hcurvis:DB   0hrptcount:DB   0hblinkct:DB   0hwaitkey:DB   0hkbtail:DW   kbbufspsave:DW   0hkbchar:DB   0hkbbuf:DB   0h,0h,0h,0h,0h,0h,0h,0h; - буфер клавиатуры	DB   0h,0h,0h,0h,0h,0h,0h,0hautoflg:DB   0hfcbprof:DB   0h,'PROFILE ???',0hfcbsubm:DB   0h,'SUBMIT  COM',0hsubcmd:DB   0Eh,'SUBMIT PROFILE',0hrestflag:DB   0h,0h,0h,0hcurtrk:DB   0h;Текущая дорожка CP/M (HOME/SETTRK)currec:DB   1h;Текущая запись (SETSEC)curdma:DW   80h;Текущий DMA-адрес (SETDMA)cursel:DB   0h;Текущий селектор для drvsel/dready (привод/сторона)rectype:DB   0h;Тип записи (0 - обычная, 1 - каталог)dirty:DB   0h;Признак изменённого кэша отложенной записиdskerr:DB   0hwinptr:DW   0h;Указатель текущего байта окна кэшаcurdsk:DB   1h;Номер выбранного дискаreccount:DB   1hdscptr:DW   5314h;Адрес дескриптора привода: селектор, флаг логина, DPBselcopy:DB   1hwinbeg:DB   0hwinrec:DB   0hrecps:DB   0hrecstep:DB   0hwinpos:DW   101h;Позиция окна кэша: дорожка, записьwindsc:DW   1226h;Дескриптор окна с несброшенными изменениямиwindsk:DB   0h;Номер диска окна кэша (сверяется с curdsk в findrec)winsav:DW   0hreclimit:DB   0hvecboot:EQU  0h;Вектор "горячего" старта CP/M.adrvec1:EQU  1hadriobyte:EQU  3hadrcurdrv:EQU  4hvecbdos:EQU  5h;Вектор BDOS CP/M.adrvec6:EQU  6hosentry:EQU  0C400h;Обращения к OC CP/M.ccpcmd:EQU  0C407hbdosret:EQU  0CC06hrllatch:EQU  0C62Dh;Ячейка РУС/LAT.xstack:EQU  0D2FFh; - вершина стека в 0 странице ОЗУ.pageswp:EQU  0D400h;Вход в ПП связи страниц.ldrcorr:EQU  0D6FFh; - коррекция CP/M, из-за особенностей;                  загрузчика RAMFOS.sysbuf:EQU  reclimit+1h;Буфер системного блока (32Б; контрольная сумма в sumloop: 66h+сумма[0..30]=[31])alva:EQU  sysbuf+80h;ALV диска A; требуется (DSM>>3)+1 = 49 байтов при DSM=184halvb:EQU  alva+32h;ALV диска B; шаг 32h=50 байтовalvc:EQU  alvb+32h;ALV диска Calvd:EQU  alvc+32h;ALV диска D; запас шага - 1 байт: DSM>391 затрёт соседнюю ALVcsva:EQU  alvd+32h;CSV диска A; требуется (DRM>>2)+1 = 32 байта при DRM=7Fhcsvb:EQU  csva+20h;CSV диска Bcsvc:EQU  csvb+20h;CSV диска Ccsvd:EQU  csvc+20h;CSV диска D; шаг 20h ровно: DRM>131 затрёт соседний CSVcache:EQU  csvd+20h;Кэш отложенной записи: 2 слота по 400h (по физическому сектору)sysparm:EQU  cache+0Ahsysdpb:EQU  cache+10hxpage:EQU  0FFC0h;Обмен между страницами.xmini:EQU  0FFD0h; - Для опроса РУС/LAT.xopcode:EQU  0FFDEh; - код операции(0-3).xdata:EQU  0FFDFh; - входные/выходные данные.kbdreg:EQU  0FFE1h;Обращения к портам.prnin:EQU  0FFE4hprnout:EQU  0FFE5hprnstb:EQU  0FFE6hprncfg:EQU  0FFE7hfdccsr:EQU  0FFE8hfdctrk:EQU  0FFE9hfdcsec:EQU  0FFEAhfdcdata:EQU  0FFEBhpit0:EQU  0FFEChpit1:EQU  0FFEDhpitctl:EQU  0FFEFhcpuhold:EQU  0FFF0hdenlatch:EQU  0FFF1hsidlatch:EQU  0FFF2hdrvlatch:EQU  0FFF3hpagereg:EQU  0FFFChpageres:EQU  0FFFDh	ENDЪ
+
+           ORG   0DA00h ; -Bios CP/M for Specialist_MX  *Shevtsov (AVSh)*
+
+           JMP   coldboot ;    -Boot
+wboot:     JMP   warmboot ;    -WBoot
+           JMP   const    ;    -Const
+           JMP   conin    ;    -Conin
+           JMP   conout   ;    -Conout
+           JMP   list     ;    -List
+           JMP   punch    ;    -Punch
+           JMP   reader   ;    -Reader
+           JMP   home     ;    -Home
+           JMP   seldsk   ;    -Seldsk
+           JMP   settrk   ;    -Settrk
+           JMP   setsec   ;    -Setsec
+           JMP   setdma   ;    -Setdma
+           JMP   read     ;    -Read
+           JMP   write    ;    -Write
+           JMP   listst   ;    -Listst
+           JMP   sectran  ;    -Sectran
+
+;DPH дисков A..D по 16 байтов (формат BDOS CP/M): таблица
+;трансляции xlttbl (общая), три резервных слова, буфер каталога sysbuf,
+;рабочий DPB (dpbA/dpbB/dpbC/dpbD), CSV (csva..csvd) и ALV (alva..alvd).
+;Указатели постоянны, содержимое рабочего DPB переписывается при
+;логине из системного блока дорожки каталога (logok).
+dphtab:    DW    xlttbl
+           DW    0h,0h,0h
+           DW    sysbuf
+           DW    dpbA
+           DW    csva
+           DW    alva
+
+           DW    xlttbl
+           DW    0h,0h,0h
+           DW    sysbuf
+           DW    dpbB
+           DW    csvb
+           DW    alvb
+
+           DW    xlttbl
+           DW    0h,0h,0h
+           DW    sysbuf
+           DW    dpbC
+           DW    csvc
+           DW    alvc
+
+           DW    xlttbl
+           DW    0h,0h,0h
+           DW    sysbuf
+           DW    dpbD
+           DW    csvd
+           DW    alvd
+
+;Дескриптор привода (18h байтов на диск A,B,C,D):
+;[1-2] 50h,50h - пара сравнения в seekcmd (равные половины - seek пропускается);
+;[3] 00h - флаги команды (младшие 2 бита OR-ятся к коду команды);
+;[4] 05h - физических секторов на сторону; [5] 01h - биты шага;
+;[6] 03h - log2 записей 128Б на физический сектор;
+;[7] 00h - последняя выданная позиция seek (идемпотентность seekcmd);
+;[8] селектор 10h..13h для drvsel; низкие 2 бита - номер диска для dlogin.
+           DB    50h,50h,0h,5h,1h,3h,0h,10h
+logA:      DB    0h ;Флаг логина диска A (00 - инициализация при первом SELECT)
+;DPB (обновляется при логине данными системного блока диска):
+;SPT=0028h, BSH=4, BLM=0Fh, EXM=00, DSM=0184h, DRM=7Fh, далее два
+;служебных слова, OFF=0004h.
+dpbA:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
+           DB    0C0h,0h,20h,0h,4h,0h
+
+           DB    50h,50h,0h,5h,1h,3h,0h,11h
+logB:      DB    0h ;Флаг логина диска B (00 - инициализация при первом SELECT)
+dpbB:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
+           DB    0C0h,0h,20h,0h,4h,0h
+
+           DB    50h,50h,0h,5h,1h,3h,0h,12h
+logC:      DB    0h ;Флаг логина диска C (00 - инициализация при первом SELECT)
+dpbC:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
+           DB    0C0h,0h,20h,0h,4h,0h
+
+           DB    50h,50h,0h,5h,1h,3h,0h,13h
+logD:      DB    0h ;Флаг логина диска D (00 - инициализация при первом SELECT)
+dpbD:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
+           DB    0C0h,0h,20h,0h,4h,0h
+
+           DB    'Copyright (C) 1995, A.V.Shevtsov Apsheronsk'
+
+banner:    DB    1Fh,0Ah,7Fh
+           DB    '  56k  CP/M-80  V2.2  ',7Fh,0Dh,0Ah
+           DB    '----- Bios V1.05 -----',0Dh,0Ah
+           DB    ' Designed by Shevtsov ',0Dh,0Ah
+           DB    '       *AVSh*       ',0Dh,0Ah,0h
+
+
+home:      MVI   C,0h
+settrk:    MOV   A,C
+           STA   curtrk
+           RET
+
+;SELECT диска (номер в C): номера 0..3 дают свой DPH, при первом
+;выборе выполняется логин dlogin. Из DPH+0Ah читается адрес DPB; перед
+;DPB лежат флаг логина и селектор привода - их адрес уходит в dscptr,
+;все обращения к дескриптору идут относительно dscptr.
+seldsk:    MOV   A,C
+           STA   curdsk
+           CPI   4h
+           JNC   selfail
+           MOV   L,A
+           MVI   H,0h
+           DAD   H
+           DAD   H
+           DAD   H
+           DAD   H
+           LXI   D,dphtab
+           DAD   D
+           PUSH  H
+           LXI   B,0Ah
+           DAD   B
+           MOV   A,M
+           INX   H
+           MOV   H,M
+           MOV   L,A
+           DCX   H
+           MOV   B,M
+           DCX   H
+           MOV   A,M
+           CALL  drvsel
+           SHLD  dscptr
+           INR   B
+           CNZ   dlogin
+           POP   H
+           RZ
+;Отказ выбора: HL=0, ячейка текущего диска (0004h) обнуляется.
+selfail:   XRA   A
+           MOV   H,A
+           MOV   L,A
+           STA   adrcurdrv ;4h
+           RET
+
+setsec:    MOV   A,C
+           STA   currec
+           RET
+
+;Логин диска: сброс кэша отложенной записи (flush), чтение первого
+;сектора системной дорожки в cache (при ошибке - повтор с другой
+;стороной: +40h к селектору). Проверка КС системного блока - sumloop,
+;при успехе - logok.
+dlogin:    PUSH  H
+           CALL  flush
+           POP   H
+           SHLD  dscptr
+           PUSH  H
+           MOV   A,M
+           ANI   3Fh
+           STA   selcopy
+           STA   cursel
+           XRA   A
+           STA   winbeg
+           INR   A
+           STA   winrec
+           MOV   A,M
+;Восстановительная серия (5 x Restore) - по одному разу на диск за
+;включение (метка в restflag); изъято исключение для диска A.
+           ANI   03h
+           CALL  drvsel
+           LXI   H,restflag
+           MOV   C,A
+           MVI   B,0h
+           DAD   B
+           MOV   A,M
+           MVI   M,0FFh
+           ORA   A
+           JNZ   logcont
+           CALL  forceint
+           MVI   B,5h
+restser:   MVI   A,4Bh
+           CALL  fdccmd
+           DCR   B
+           JNZ   restser
+logcont:   LXI   H,dscptr
+           CALL  seekcmd
+           LXI   H,cache
+           CALL  rdsect
+           JZ    logwin
+           LDA   cursel
+           ADI   40h
+           STA   selcopy
+           STA   cursel
+           CALL  drvsel
+           CALL  forceint
+           LXI   H,cache
+           CALL  rdsect
+           JNZ   logfail
+logwin:    LDA   selcopy
+           STA   windsk
+           XRA   A
+           STA   winsav
+           INR   A
+           STA   winsav+1h
+;Контрольная сумма системного блока: 66h + сумма байтов 0..30 == байт 31.
+;Механика CSV у BDOS не сверялась (исходника BDOS нет) - вопрос вынесен владельцу.
+           LXI   H,cache
+           MVI   A,66h
+           MVI   B,1Fh
+sumloop:   ADD   M
+           INX   H
+           DCR   B
+           JNZ   sumloop
+           CMP   M
+           JZ    logok
+logfail:   POP   D
+           MVI   A,1h
+           ORA   A
+           RET
+
+;Логин принят: флаг логина := FF, метка логина - бит 4 селектора;
+;рабочий DPB переписывается 15 байтами DPB системного блока
+;(sysdpb = cache+10h), затем из байтов 0Ah/0Bh собираются параметры
+;окна кэша отложенной записи.
+logok:     POP   H
+           PUSH  H
+           LDA   cursel
+           ORI   10h
+           MOV   M,A
+           INX   H
+           MVI   M,0FFh
+           INX   H
+           LXI   D,sysdpb
+           LXI   B,0Fh
+           CALL  movblk
+           POP   D
+           XRA   A
+           DCX   D
+           STAX  D
+           DCX   D
+           LXI   H,sysparm
+           MOV   A,M
+           STAX  D
+           DCX   D
+           INX   H
+           MOV   A,M
+           STAX  D
+           MOV   C,A
+           INR   C
+           MVI   A,80h
+maskcalc:  RLC
+           DCR   C
+           JNZ   maskcalc
+           STA   reclimit
+           DCX   D
+           INX   H
+           MOV   A,M
+           STAX  D
+           DCX   D
+           DCX   D
+           INX   H
+           INX   H
+           MOV   A,M
+           STAX  D
+           XRA   A
+           RET
+
+flush:     LDA   dirty
+           ORA   A
+           RZ
+           XRA   A
+           STA   dirty
+           LHLD  windsc
+           SHLD  dscptr
+           LHLD  winsav
+           SHLD  winpos
+           CALL  winmath
+           XRA   A
+           STA   reccount
+           LXI   H,cache
+           SHLD  winptr
+flushlp:   LXI   H,dscptr
+           CALL  seekcmd
+flushby:   LHLD  winptr
+           CALL  phywr
+           XCHG
+           SHLD  winptr
+           LXI   H,reccount
+           LDA   recstep
+           ADD   M
+           MOV   M,A
+           LDA   reclimit
+           CMP   M
+           RZ
+           RM
+           LDA   winptr+1h
+           CPI   0EFh
+           JC    flushnx
+           MVI   A,0FFh
+           STA   dskerr
+           RET
+
+flushnx:   LXI   H,winrec
+           MOV   A,M
+           INR   M
+           LHLD  dscptr
+           LXI   D,0FFFCh
+           DAD   D
+           CMP   M
+           JNC   flushtr
+           INR   A
+           STA   fdcsec
+           JMP   flushby
+
+flushtr:   LDA   winpos
+           INR   A
+           STA   winpos
+           MVI   A,01h
+           STA   winpos+1h
+           CALL  winmath
+           JMP   flushlp
+
+;Позиционирование и команда ВГ93 по дескриптору [dscptr]: равные
+;половины пары сравнения делают повторный seek холостым, низшие
+;2 бита флагов дескриптора OR-ятся к коду команды.
+seekcmd:   MOV   E,M
+           INX   H
+           MOV   D,M
+           INX   H
+           CALL  forceint
+           MOV   A,M
+           STA   cursel
+           CALL  drvsel
+           DCX   D
+           INX   H
+           MOV   A,M
+           ORA   A
+           MOV   C,A
+           INX   H
+           MOV   A,M
+           STA   fdcsec
+           JZ    sekidle
+           LDAX  D
+           STA   fdctrk
+           PUSH  D
+           XCHG
+           LXI   D,0FFFBh
+           DAD   D
+           MOV   A,M
+           DCX   H
+           CMP   M
+           JZ    sekcmp
+           MOV   A,C
+           ORA   A
+           RAL
+           MOV   C,A
+sekcmp:    POP   D
+           LDAX  D
+           CMP   C
+           RZ
+           MOV   A,C
+           STA   fdcdata
+           MVI   C,1Ch
+           JNZ   sekgo
+sekidle:   MOV   A,C
+           MVI   C,0Ch
+sekgo:     STAX  D
+           DCX   D
+           DCX   D
+           DCX   D
+           DCX   D
+           LDAX  D
+           ANI   03h
+           ORA   C
+           JMP   fdccmd
+
+winmath:   LHLD  dscptr
+           MOV   A,M
+           STA   selcopy
+           DCX   H
+           DCX   H
+           MOV   B,M
+           MVI   C,0FFh
+           LDA   winpos+1h
+           DCR   A
+           INR   B
+           MOV   D,A
+           MOV   E,A
+mathlp:    DCR   B
+           JZ    mathend
+           ORA   A
+           MOV   A,E
+           RAR
+           MOV   E,A
+           MOV   A,C
+           ADD   A
+           MOV   C,A
+           JMP   mathlp
+
+mathend:   MOV   A,C
+           ANA   D
+           INR   A
+           STA   recps
+           MOV   A,C
+           CMA
+           INR   A
+           STA   recstep
+           DCX   H
+           MOV   D,M
+           ORA   A
+           DCR   D
+           LDA   winpos
+           JNZ   mathedge
+           RAR
+mathedge:  STA   winbeg
+           CC    clrlogin
+           DCR   D
+           JNZ   mathexit
+           DCX   H
+           MOV   A,E
+           SUB   M
+           JC    mathexit
+           MOV   E,A
+           CALL  clrlogin
+mathexit:  MOV   A,E
+           INR   A
+           STA   winrec
+           RET
+
+clrlogin:  LDA   selcopy
+           ANI   0EFh
+           STA   selcopy
+           RET
+
+rdretry:   MVI   B,5h
+rdrlp:     PUSH  B
+           CALL  rdsect
+           POP   B
+           RZ
+           DCR   B
+           JNZ   rdrlp
+           DCR   B
+           RET
+
+rdsect:    CALL  dready
+           RNZ
+           PUSH  H
+           CALL  phyrd
+           XCHG
+rdexit:    POP   H
+           LDA   fdccsr
+           ANI   0DDh
+           STA   dskerr
+           RET
+
+;Чтение физического сектора (400h): команда 80h; каждый байт -
+;строб порта ожидания FFF0 (аппаратный HOLD CPU до DRQ) и перенос
+;из регистра данных ВГ93 (fdctrk) в память по HL.
+phyrd:     DI
+           LXI   B,fdcdata
+           LXI   D,400h
+           MVI   A,80h
+           CALL  fdcput
+phyrdb:    STA   cpuhold
+           LDAX  B
+           MOV   M,A
+           INX   H
+           DCX   D
+           MOV   A,D
+           ORA   E
+           JNZ   phyrdb
+           CALL  waitdrq
+           RET
+
+;Запись физического сектора (400h): команда 0A4h; DRQ опрашивается
+;по статусу fdccsr, на каждый байт - строб FFF0 и перенос из памяти
+;по HL в fdctrk.
+phywr:     CALL  dready
+           RNZ
+           DI
+           PUSH  H
+           LXI   B,fdcdata
+           LXI   D,400h
+           MVI   A,0A4h
+           STA   fdccsr
+wrdrq:     LDA   fdccsr
+           RRC
+           JNC   wrdrq
+phywrb:    STA   cpuhold
+           MOV   A,M
+           STAX  B
+           INX   H
+           DCX   D
+           MOV   A,D
+           ORA   E
+           JNZ   phywrb
+           CALL  waitdrq
+           XCHG
+           JMP   rdexit
+
+;Готовность привода: при зависшем BUSY - Force Interrupt (forceint) и
+;серия Restore (4Bh, 6Bh) с паузами и опросом по таймауту; при
+;неуспехе dskerr := 80h. Возврат с Z=0 - отказ.
+dready:    PUSH  H
+           LDA   cursel
+           CALL  drvsel
+           LDA   fdccsr
+           ANI   80h
+           JZ    rdydone
+           CALL  forceint
+           MVI   A,4Bh
+           CALL  fdccmd
+           MVI   A,6Bh
+           CALL  fdccmd
+           LXI   H,0h
+longdly:   DCX   H
+           MOV   A,H
+           ORA   L
+           JNZ   longdly
+busywt:    LDA   fdccsr
+           ANI   80h
+           JZ    rdydone
+           DCX   H
+           MOV   A,H
+           ORA   L
+           JNZ   busywt
+           MVI   A,80h
+           STA   dskerr
+rdydone:   MOV   H,A
+           MOV   A,H
+           POP   H
+           ORA   A
+           RET
+
+forceint:  MVI   A,0D0h
+fdccmd:    CALL  fdcput
+;Ожидание DRQ с таймаутом 65536 итераций (счётчик BC); при
+;истечении dskerr := 80h - зависший DRQ не должен крутить цикл вечно.
+waitdrq:   PUSH  B
+           LXI   B,0h
+drqlp:     LDA   fdccsr
+           RRC
+           JNC   drqout
+           DCX   B
+           MOV   A,B
+           ORA   C
+           JNZ   drqlp
+           MVI   A,80h
+           STA   dskerr
+drqout:    POP   B
+           RET
+
+fdcput:    STA   fdccsr
+           MVI   A,0Ah
+shortdly:  DCR   A
+           JNZ   shortdly
+           RET
+
+prtstr:    MOV   A,M
+           ORA   A
+           RZ
+           MOV   C,A
+           CALL  conout
+           INX   H
+           JMP   prtstr
+
+movc:      MVI   B,0h
+movblk:    MOV   A,B
+           ORA   C
+           RZ
+           LDAX  D
+           MOV   M,A
+           INX   H
+           INX   D
+           DCX   B
+           JMP   movblk
+
+;READ CP/M-записи: при взведённом отказе (dskerr) - сброс кэша и
+;пересборка окна; иначе поиск окна (findrec): попадание (Z) - копия
+;128 байтов из кэша по DMA-адресу (cp128), промах - сброс отложенной
+;записи (flush), заполнение окна двумя секторами (fillwin) и повтор.
+read:      LDA   dskerr
+           ORA   A
+           JNZ   rdreload
+rdagain:   LXI   H,windsk
+           CALL  findrec
+           JZ    cp128
+rdreload:  LHLD  dscptr
+           PUSH  H
+           CALL  flush
+           POP   H
+           SHLD  dscptr
+           CALL  fillwin
+           JMP   rdagain
+
+cp128:     LXI   H,cache
+           RAR
+           MOV   B,A
+           MVI   A,0h
+           RAR
+           MOV   C,A
+           DAD   B
+           XCHG
+           LHLD  curdma
+           MVI   A,40h
+           CALL  cpwords
+           LDA   dskerr
+           ORA   A
+           RET
+
+fillwin:   LDA   curtrk
+           STA   winsav
+           STA   winpos
+           LDA   currec
+           STA   winpos+1h
+           LDA   curdsk
+           STA   windsk
+           CALL  winmath
+           LDA   recps
+           STA   winsav+1h
+           XRA   A
+           STA   reclimit
+           LXI   H,cache
+           SHLD  winptr
+fillout:   LXI   H,dscptr
+           CALL  seekcmd
+fillin:    LHLD  winptr
+           CALL  rdretry
+           RNZ
+           XCHG
+           SHLD  winptr
+           LXI   H,reclimit
+           LDA   recstep
+           ADD   M
+           MOV   M,A
+           CPI   10h
+           RP
+           LDA   winptr+1h
+           CPI   0EFh
+           JC    fillnx
+           MVI   A,0FFh
+           STA   dskerr
+           RET
+
+fillnx:    LXI   H,winrec
+           MOV   A,M
+           INR   M
+           LHLD  dscptr
+           LXI   D,0FFFCh
+           DAD   D
+           CMP   M
+           JNC   filltr
+           INR   A
+           STA   fdcsec
+           JMP   fillin
+
+filltr:    LDA   winpos
+           INR   A
+           STA   winpos
+           MVI   A,01h
+           STA   winpos+1h
+           CALL  winmath
+           LHLD  dscptr
+           LXI   D,0FFFAh
+           DAD   D
+           LDA   winbeg
+           CMP   M
+           RP
+           JMP   fillout
+
+;Поиск записи в окне кэша: диск, дорожка, позиция записи.
+;Попадание - Z и номер записи в A, промах - NZ.
+findrec:   LDA   curdsk
+           CMP   M
+           RNZ
+           INX   H
+           LDA   curtrk
+           SUB   M
+           RC
+           INX   H
+           MOV   E,M
+           INX   H
+           MOV   D,M
+           LHLD  dscptr
+           INX   H
+           INX   H
+           JZ    findalt
+           DCR   A
+           RNZ
+           LDA   currec
+           ADD   M
+findcmp:   SUB   E
+           MOV   E,A
+           MOV   A,D
+           DCR   A
+           CMP   E
+           RC
+           XRA   A
+           MOV   A,E
+           RET
+
+findalt:   LDA   currec
+           CMP   E
+           RC
+           JMP   findcmp
+
+cpwords:   ORA   A
+           RZ
+           PUSH  H
+           LXI   H,2h
+           DAD   SP
+           SHLD  spsave
+           XCHG
+           POP   D
+           SPHL
+           XCHG
+cpwloop:   POP   D
+           MOV   M,E
+           INX   H
+           MOV   M,D
+           INX   H
+           DCR   A
+           JNZ   cpwloop
+           LHLD  spsave
+           SPHL
+           RET
+
+;WRITE CP/M-записи: окно ищется поиском (findrec); попадание и промах
+;сходятся на копию 128 байтов из DMA в кэш (wraddr/wrcopy, признак
+;изменённости dirty := FF). Немедленный сброс кэша на диск (flush) -
+;только для записи типа 1 (каталог).
+write:     MOV   A,C
+           STA   rectype
+wragain:   LXI   H,windsk
+           CALL  findrec
+           JZ    wrtail
+           LHLD  dscptr
+           PUSH  H
+           CALL  flush
+           POP   H
+           SHLD  windsc
+           SHLD  dscptr
+           CALL  fillwin
+           JMP   wragain
+
+wrtail:    CALL  wraddr
+           LDA   rectype
+           DCR   A
+           CZ    flush
+           LDA   dskerr
+           ORA   A
+           RET
+
+wraddr:    RAR
+           MOV   B,A
+           MVI   A,0h
+           RAR
+           MOV   C,A
+           LXI   H,cache
+           DAD   B
+           XCHG
+           MOV   A,D
+           CPI   0EFh
+           JC    wrcopy
+           MVI   A,0FFh
+           STA   dskerr
+           RET
+
+wrcopy:    MVI   A,0FFh
+           STA   dirty
+           LHLD  dscptr
+           SHLD  windsc
+           LHLD  curdma
+           XCHG
+           MVI   A,40h
+           CALL  cpwords
+           RET
+
+;Холодный старт: SP=80h, сброс переменных (initvar), установка
+;трамплина обмена страниц (15 байтов xtramp в 0FFC0h), начальная
+;настройка таймера ВИ53 (управление в FFEF, счётчики в
+;FFEC..FFEE) и печать баннера banner.
+coldboot:  DI
+           LXI   SP,80h
+           CALL  initvar
+           XRA   A
+           STA   adrcurdrv ;4h
+           LXI   H,xtramp
+           LXI   D,xpage   ;0FFC0h
+           MVI   B,0Fh
+cptramp:   MOV   A,M
+           STAX  D
+           INX   H
+           INX   D
+           DCR   B
+           JNZ   cptramp
+           LXI   H,pitctl
+           MVI   M,36h
+           MVI   M,76h
+           MVI   M,90h
+           DCX   H
+           MVI   M,20h
+           DCX   H
+           MVI   M,20h
+           MVI   M,4Eh
+           DCX   H
+           MVI   M,0E8h
+           MVI   M,3h
+           LXI   H,banner
+           CALL  prtstr
+;Тёплый старт: сброс переменных (initvar), логин диска A и перекачка
+;записей системы в C400h (число и начальная запись - константы
+;ниже), завершение - sysgo.
+warmboot:  DI
+           LXI   SP,80h
+           CALL  initvar
+           MVI   C,0h
+           CALL  seldsk
+           CALL  home
+           MVI   B,2Ch ;Число записей системы; синхронно с boot2 и генератором SGcpm
+           MVI   C,0h
+           MVI   D,3h  ;Начальная запись стороны 0 (как первый SEK:=3 в boot2)
+
+           LXI   H,osentry ;0C400h
+sysload:   MOV   A,D
+           STA   currec
+           SHLD  curdma
+           PUSH  D
+           PUSH  B
+           PUSH  H
+           CALL  read
+           ORA   A
+           POP   H
+           LXI   D,80h
+           DAD   D
+           POP   B
+           POP   D
+           ORA   A
+           JNZ   warmboot
+           DCR   B
+           JZ    sysgo
+           INR   D
+           LDA   dpbA
+           CMP   D
+           JNC   sysload
+           MVI   D,1h
+           INR   C
+           CALL  settrk
+           JMP   sysload
+
+;Система прочитана: векторы страницы 0 (0000h - тёплый вход,
+;0005h - вход BDOS, 0001h/0006h - их адреса), DMA по умолчанию
+;0080h (setdma) и подготовка автозапуска SUBMIT PROFILE (chkfile).
+sysgo:     MVI   A,0C3h
+           STA   vecboot   ;0h
+           STA   vecbdos   ;5h
+           LXI   H,wboot   ;0DA03h
+           SHLD  adrvec1   ;1h
+           LXI   H,bdosret ;0CC06h
+           SHLD  adrvec6   ;6h
+           LXI   B,80h
+           CALL  setdma
+           LXI   H,autoflg
+           MOV   A,M
+           ORA   A
+           JNZ   gocpm
+           MVI   M,0FFh
+           MVI   A,01h
+           STA   xopcode
+           CALL  ramcall
+           LDA   xdata
+           ORA   A
+           JNZ   gocpm
+           MVI   C,0Dh
+           CALL  vecbdos   ;5h
+           LXI   D,fcbprof
+           CALL  chkfile
+           LXI   D,fcbsubm
+           CALL  chkfile
+           LXI   H,ccpcmd  ;0C407h
+           LXI   D,subcmd
+           MVI   C,10h
+           CALL  movc
+gocpm:     LDA   adrcurdrv ;4h
+           MOV   C,A
+           JMP   gosys
+
+;Проверка файла по имени из DE (FCB на 5Ch, поиск BDOS C=11h):
+;нет файла - уход на gocpm без настройки автозапуска, есть - возврат.
+chkfile:   LXI   H,5Ch
+           PUSH  H
+           MVI   C,0Dh
+           CALL  movc
+           POP   D
+           MVI   C,11h
+           CALL  vecbdos ;5h
+           INR   A
+           RNZ
+           JMP   gocpm
+
+setdma:    MOV   L,C
+           MOV   H,B
+           SHLD  curdma
+           RET
+
+;Сброс переменных: флаги логина всех дисков (logA, logB..logD) и
+;IOBYTE (0003h) обнуляются - при следующем SELECT будет пере-логин.
+initvar:   XRA   A
+           STA   logA
+           STA   logB
+           STA   logC
+           STA   logD
+           STA   adriobyte ;3h
+           RET
+
+;LISTST: опрос готовности принтера (prnin бит 6) с таймаутом
+;(счётчик B); результат в prnstat (инверсия).
+listst:    MVI   A,90h
+           STA   prncfg
+           XRA   A
+           STA   prnstb
+           MVI   B,0FFh
+prnwait:   LDA   prnin
+           ANI   40h
+           JZ    prnexit
+           DCR   B
+           JNZ   prnwait
+           MVI   A,0FFh
+prnexit:   CMA
+           STA   prnstat
+           RET
+
+reader:    MVI   A,1Ah
+punch:     RET
+
+curtog:    PUSH  H
+           CALL  cursop
+           LXI   H,curvis
+           MVI   A,0FFh
+           XRA   M
+           MOV   M,A
+           POP   H
+           RET
+
+contick:   DCX   B
+           MOV   A,B
+           ORA   C
+           JNZ   const
+           CALL  curtog
+           LXI   B,200h
+const:     LDA   waitkey
+           ORA   A
+           JNZ   conget
+           LDA   curvis
+           ORA   A
+           JNZ   conpoll
+           PUSH  H
+           LXI   H,blinkct
+           DCR   M
+           CZ    curtog
+           POP   H
+conpoll:   MVI   A,1h
+           STA   xopcode
+           CALL  ramcall
+           LDA   xdata
+           ORA   A
+           JNZ   conget
+           LDA   kbcount
+           ORA   A
+           RZ
+           CMA
+           RET
+
+conget:    MVI   A,2h
+           STA   xopcode
+           CALL  ramcall
+           LDA   xdata
+           INR   A
+           JNZ   kbdelay
+rptmiss:   INR   A
+           STA   rptcount
+           DCR   A
+           RET
+
+kbdelay:   PUSH  B
+           PUSH  H
+           LXI   H,retstub
+           PUSH  H
+           DCR   A
+           MOV   B,A
+           LXI   H,rptcount
+           MOV   C,M
+           XRA   A
+dlyloop:   DCR   A
+           JNZ   dlyloop
+           MVI   A,2h
+           STA   xopcode
+           CALL  ramcall
+           LDA   xdata
+           CMP   B
+           MVI   A,0h
+           JNZ   rptmiss
+           DCR   C
+           JNZ   dlyloop
+           DCR   M
+           MVI   M,40h
+           JZ    buffull
+           MVI   M,2h
+buffull:   LDA   kbcount
+           CPI   10h
+           JNZ   kbstore
+           PUSH  PSW
+           MVI   A,4h
+           CALL  beep
+           POP   PSW
+           MVI   A,0FFh
+           RET
+
+beep:      PUSH  H
+           JMP   tone
+
+kbstore:   PUSH  B
+           CALL  ruslat
+           POP   PSW
+           CPI   0FEh
+           JZ    speckeys
+           CPI   1Fh
+           JZ    speckeys
+           LHLD  kbtail
+           MOV   M,B
+           INX   H
+           SHLD  kbtail
+           LXI   H,kbcount
+           INR   M
+           MVI   A,0FFh
+           RET
+
+speckeys:  MOV   B,A
+           LXI   H,sndcoef
+           MOV   A,M
+           CMA
+           ANI   0Fh
+           MOV   M,A
+           LXI   H,kbdaux
+           MOV   A,M
+           CMA
+           MOV   M,A
+;    STA  pE2
+waitrel:   MVI   A,2h
+           STA   xopcode
+           CALL  ramcall
+           LDA   xdata
+           CMP   B
+           JZ    waitrel
+           CALL  ruslat
+           XRA   A
+           JMP   rptmiss
+
+retstub:   POP   H
+           POP   B
+           RET
+
+conin:     PUSH  H
+           PUSH  B
+           LXI   H,waitkey
+           MVI   M,0FFh
+           CALL  curtog
+           LXI   B,200h
+           LDA   kbcount
+           ORA   A
+conloop:   CZ    contick
+           ORA   A
+           JZ    conloop
+           MVI   M,0h
+           LDA   kbcount
+           LXI   H,kbbuf
+kbshift:   MOV   B,M
+           DCX   H
+           MOV   M,B
+           INX   H
+           INX   H
+           DCR   A
+           JNZ   kbshift
+           DCX   H
+           SHLD  kbtail
+           LXI   H,kbcount
+           DCR   M
+           POP   B
+           POP   H
+           LDA   kbchar
+           CPI   40h
+           RC
+           PUSH  B
+           MOV   C,A
+           LDA   kbdaux
+           ANI   20h
+           XRA   C
+           POP   B
+           RET
+
+;CONOUT: код операции (xopcode) и символ (xdata) уходят в RAMFOS
+;через ramcall; для управляющих символов (< 20h) предварительно
+;вызывается cursop (код операции 3).
+conout:    PUSH  H
+           PUSH  PSW
+           LXI   H,curvis
+           MOV   A,M
+           ORA   A
+           JZ    coutgo
+           XRA   A
+           MOV   M,A
+           MOV   A,C
+           CPI   20h
+           CC    cursop
+coutgo:    PUSH  PSW
+           XRA   A
+           STA   xopcode
+           MOV   A,C
+           STA   xdata
+           POP   PSW
+           CALL  ramcall
+           POP   PSW
+           POP   H
+           RET
+
+;Обращение к RAMFOS с кодом операции 3.
+cursop:    PUSH  PSW
+           MVI   A,3h
+           STA   xopcode
+           CALL  ramcall
+           POP   PSW
+           RET
+
+;LIST: символ в порт принтера (данные инвертируются, prnout),
+;ожидание готовности по битам kbdreg/prnin, строб prnstb с задержкой.
+list:      PUSH  PSW
+           LDA   prnstat
+           ORA   A
+           CZ    listst
+           ORA   A
+           JZ    listexit
+           MOV   A,C
+           CMA
+           STA   prnout
+listwait:  LDA   kbdreg
+           ANI   2h
+           JZ    listexit
+           LDA   prnin
+           ANI   40h
+           JNZ   listwait
+           MVI   A,3h
+           STA   prnstb
+           NOP
+           NOP
+           NOP
+           NOP
+           NOP
+           NOP
+           NOP
+           XRA   A
+           STA   prnstb
+listexit:  POP   PSW
+           RET
+
+;SECTRAN: байт из таблицы BC+DE (xlttbl - тождественная 01h..28h).
+sectran:   XCHG
+           DAD   B
+           MOV   L,M
+           MVI   H,0h
+           RET
+
+;Трамплин обмена страниц (копируется в 0FFC0h): код операции -
+;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.
+xtramp:    STA   pagereg
+           JMP   pageswp ;0D400h
+           XRA   A
+           STA   pageres
+           JMP   ramret
+
+;Выбор привода и стороны: FFF3 - физический привод (биты 1-2
+;всегда 1 - так требуется доработкой контроллера, бит 0 - номер
+;привода), FFF2 - сторона, FFF1 - плотность (D0 = 0 - двойная).
+;Тени sidshadow/drvshadow остались от удалённой подпрограммы замера оборотов Spd.
+drvsel:    PUSH  PSW
+           ORI   6h
+           ANI   7h
+           STA   drvlatch
+           STA   drvshadow
+           POP   PSW
+           PUSH  PSW
+           RRC
+           RRC
+           RRC
+           RRC
+           CMA
+           STA   sidlatch
+           STA   sidshadow
+           POP   PSW
+           PUSH  PSW
+           RLC
+           RLC
+           STA   denlatch
+           POP   PSW
+           RET
+
+;Переход в RAMFOS: DI, сохранение PSW/HL/BC/DE, прежний SP уносится
+;в DE, новый стек - вершина области связи (xstack); вход через окно
+;обмена 0FFC0h. Возврат - ramret (SP восстанавливается из DE).
+ramcall:   DI
+           PUSH  PSW
+           PUSH  H
+           PUSH  B
+           PUSH  D
+           LXI   H,0h
+           DAD   SP
+           XCHG
+           LXI   SP,xstack
+           JMP   xpage
+
+;Возврат из RAMFOS: восстановление SP и всех сохранённых регистров.
+ramret:    XCHG
+           SPHL
+           POP   D
+           POP   B
+           POP   H
+           POP   PSW
+           RET
+
+;Опрос РУС/LAT (ячейка rllatch): в окно обмена (xmini) собирается
+;мини-код STAX D/MOV E,M/STAX B/RET, читающий байт; инверсия
+;младшего полубайта при ненулевом sndcoef и переход на tone.
+ruslat:    DI
+           PUSH  H
+           PUSH  D
+           PUSH  B
+           LXI   D,pagereg
+           LXI   B,pageres
+           LXI   H,5E12h  ; STAX D MOV E,M
+           SHLD  xmini
+           LXI   H,0C902h ;STAX B RET
+           SHLD  xmini+2h
+           LXI   H,rllatch
+           XRA   A
+           CALL  xmini
+           MOV   A,E
+           POP   B
+           POP   D
+           ORA   A
+           LDA   sndcoef
+           JZ    tone
+           CMA
+           ANI   0Fh
+;Тон/пауза: в канал 0 ВИ53 (pit0) пишется пара 5h,A (16-битный
+;делитель), канал 2 получает 6h, затем программная пауза 1480h
+;декрементов HL. Общий хвост зуммера (buffull) и мигания курсора.
+tone:      LXI   H,pit0
+           MVI   M,5h
+           MOV   M,A
+           INX   H
+           INX   H
+           MVI   M,6h
+           LXI   H,1480h
+dlyhl:     DCX   H
+           MOV   A,H
+           ORA   L
+           JNZ   dlyhl
+           POP   H
+           RET
+
+gosys:     XRA   A
+           STA   ldrcorr ;0D6FFh
+           JMP   osentry ;0C400h
+
+;Таблица трансляции записей для SECTRAN: тождественная 01h..28h
+;(40 записей на сторону).
+xlttbl:    DB    01h,02h,03h,04h,05h,06h,07h,08h
+           DB    09h,0Ah,0Bh,0Ch,0Dh,0Eh,0Fh,10h
+           DB    11h,12h,13h,14h,15h,16h,17h,18h
+           DB    19h,1Ah,1Bh,1Ch,1Dh,1Eh,1Fh,20h
+           DB    21h,22h,23h,24h,25h,26h,27h,28h
+
+sidshadow: DB    0h
+drvshadow: DB    0h
+sndcoef:   DB    5h ;Коэффициент звука
+prnstat:   DB    0h ;Готовность принтера (инверсия, LISTST)
+kbcount:   DB    0h
+kbdaux:    DB    0h
+curvis:    DB    0h
+rptcount:  DB    0h
+blinkct:   DB    0h
+waitkey:   DB    0h
+kbtail:    DW    kbbuf
+spsave:    DW    0h
+kbchar:    DB    0h
+kbbuf:     DB    0h,0h,0h,0h,0h,0h,0h,0h ;Буфер клавиатуры
+           DB    0h,0h,0h,0h,0h,0h,0h,0h
+autoflg:   DB    0h
+fcbprof:   DB    0h,'PROFILE ???',0h
+fcbsubm:   DB    0h,'SUBMIT  COM',0h
+subcmd:    DB    0Eh,'SUBMIT PROFILE',0h
+
+restflag:  DB    0h,0h,0h,0h
+curtrk:    DB    0h    ;Текущая дорожка CP/M (HOME/SETTRK)
+currec:    DB    1h    ;Текущая запись (SETSEC)
+curdma:    DW    80h   ;Текущий DMA-адрес (SETDMA)
+cursel:    DB    0h    ;Текущий селектор для drvsel/dready (привод/сторона)
+rectype:   DB    0h    ;Тип записи (0 - обычная, 1 - каталог)
+dirty:     DB    0h    ;Признак изменённого кэша отложенной записи
+dskerr:    DB    0h
+winptr:    DW    0h    ;Указатель текущего байта окна кэша
+curdsk:    DB    1h    ;Номер выбранного диска
+reccount:  DB    1h
+dscptr:    DW    5314h ;Адрес дескриптора привода: селектор, флаг логина, DPB
+selcopy:   DB    1h
+winbeg:    DB    0h
+winrec:    DB    0h
+recps:     DB    0h
+recstep:   DB    0h
+winpos:    DW    101h  ;Позиция окна кэша: дорожка, запись
+windsc:    DW    1226h ;Дескриптор окна с несброшенными изменениями
+windsk:    DB    0h    ;Номер диска окна кэша (сверяется с curdsk в findrec)
+winsav:    DW    0h
+reclimit:  DB    0h
+
+vecboot:   EQU   0h ;Вектор "горячего" старта CP/M.
+adrvec1:   EQU   1h
+adriobyte: EQU   3h
+adrcurdrv: EQU   4h
+vecbdos:   EQU   5h ;Вектор BDOS CP/M.
+adrvec6:   EQU   6h
+
+osentry:   EQU   0C400h ;Обращения к OC CP/M.
+ccpcmd:    EQU   0C407h
+bdosret:   EQU   0CC06h
+
+rllatch:   EQU   0C62Dh ;Ячейка РУС/LAT.
+
+xstack:    EQU   0D2FFh ;Вершина стека в 0 странице ОЗУ.
+pageswp:   EQU   0D400h ;Вход в ПП связи страниц.
+ldrcorr:   EQU   0D6FFh ;Коррекция CP/M, из-за особенностей загрузчика RAMFOS (0 вместо 037h).
+
+sysbuf:    EQU   reclimit+1h ;Буфер системного блока (32Б; контрольная сумма в sumloop: 66h+сумма[0..30]=[31])
+alva:      EQU   sysbuf+80h  ;ALV диска A; требуется (DSM>>3)+1 = 49 байтов при DSM=184h
+alvb:      EQU   alva+32h    ;ALV диска B; шаг 32h=50 байтов
+alvc:      EQU   alvb+32h    ;ALV диска C
+alvd:      EQU   alvc+32h    ;ALV диска D; запас шага - 1 байт: DSM>391 затрёт соседнюю ALV
+csva:      EQU   alvd+32h    ;CSV диска A; требуется (DRM>>2)+1 = 32 байта при DRM=7Fh
+csvb:      EQU   csva+20h    ;CSV диска B
+csvc:      EQU   csvb+20h    ;CSV диска C
+csvd:      EQU   csvc+20h    ;CSV диска D; шаг 20h ровно: DRM>131 затрёт соседний CSV
+cache:     EQU   csvd+20h    ;Кэш отложенной записи: 2 слота по 400h (по физическому сектору)
+sysparm:   EQU   cache+0Ah
+sysdpb:    EQU   cache+10h
+
+xpage:     EQU   0FFC0h ;Обмен между страницами.
+xmini:     EQU   0FFD0h ;Для опроса РУС/LAT.
+xopcode:   EQU   0FFDEh ;Код операции(0-3).
+xdata:     EQU   0FFDFh ;Входные/выходные данные.
+
+kbdreg:    EQU   0FFE1h ;Обращения к портам.
+prnin:     EQU   0FFE4h
+prnout:    EQU   0FFE5h
+prnstb:    EQU   0FFE6h
+prncfg:    EQU   0FFE7h
+fdccsr:    EQU   0FFE8h
+fdctrk:    EQU   0FFE9h
+fdcsec:    EQU   0FFEAh
+fdcdata:   EQU   0FFEBh
+pit0:      EQU   0FFECh
+pit1:      EQU   0FFEDh
+pitctl:    EQU   0FFEFh
+cpuhold:   EQU   0FFF0h
+denlatch:  EQU   0FFF1h
+sidlatch:  EQU   0FFF2h
+drvlatch:  EQU   0FFF3h
+pagereg:   EQU   0FFFCh
+pageres:   EQU   0FFFDh
+
+           END
