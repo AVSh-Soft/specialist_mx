@@ -32,15 +32,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * @author AVSh
  */
 public final class Asm8080 {
-
+    
     /** Максимум раундов разрешения зависимостей EQU/DS. */
-    private static final int MAX_ROUNDS = 32;
-
+    private static final int    MAX_ROUNDS    = 32;
     /** Наибольшее число байтов в одной строке листинга. */
-    private static final int LISTING_BYTES = 8;
-
+    private static final int    LISTING_BYTES =  8;
     /** Формат печати 16-битного числа: четыре hex-цифры с суффиксом «h». */
-    private static final String HEX16_FMT = "%04Xh";
+    private static final String HEX16_FMT     = "%04Xh";
 
     /**
      * Кодировка исходников по умолчанию: KOI8-R — историческая для «Специалиста»
@@ -52,30 +50,30 @@ public final class Asm8080 {
     /** Кэш признака «кодировка однобайтовая»: проверка полного диапазона байтов недешёвая. */
     private static final Map<String, Boolean> SINGLE_BYTE_CACHE = new ConcurrentHashMap<>();
 
-    //=-= Поля =-=
-
-    private final Charset fCharset;
-    private final List<Stmt> fStmts;
-    private final Map<String, Integer> fSymbols = new TreeMap<>();
-    private final TreeMap<Integer, Integer> fImage = new TreeMap<>();
+    // -= Поля =-
+    private final                   Charset fCharset;
+    private final                List<Stmt> fStmts  ;
+    private final     Map<String , Integer> fSymbols   = new TreeMap      <>();
+    private final TreeMap<Integer, Integer> fImage     = new TreeMap      <>();
     /** Зарезервированные DS-диапазоны: {начало, длина}. */
-    private final List<int[]> fReserved = new ArrayList<>();
+    private final               List<int[]> fReserved  = new ArrayList    <>();
     /** Имена, объявленные через EQU: на них ссылки вперёд законны. */
-    private final Set<String> fEquLabels = new LinkedHashSet<>();
-    private final List<String> fListing = new ArrayList<>();
-    private final LinkedHashSet<String> fErrors = new LinkedHashSet<>();
+    private final              Set <String> fEquLabels = new LinkedHashSet<>();
+    private final              List<String> fListing   = new ArrayList    <>();
+    private final     LinkedHashSet<String> fErrors    = new LinkedHashSet<>();
+    
     /** Последнее выражение опиралось на неизвестное имя (ему подставлен ноль). */
-    private boolean fUnresolved;
+    private boolean fUnresolved ;
     /** Начало образа: минимальный адрес участка, в том числе резерва DS. */
-    private int fOrigin = -1;
+    private int     fOrigin = -1;
 
-    private int fPc;
+    private int     fPc    ;
     private boolean fStrict;
-    private boolean fEmit;
+    private boolean fEmit  ;
 
-    private Asm8080(@NotNull final Charset charset, @NotNull final List<Stmt> stmts) {
+    private Asm8080(final @NotNull Charset charset, final @NotNull List<Stmt> stmts) {
         fCharset = charset;
-        fStmts = stmts;
+        fStmts   = stmts  ;
     }
 
     /**
@@ -86,9 +84,9 @@ public final class Asm8080 {
      * @return результат трансляции (образ валиден только при отсутствии ошибок)
      */
     @NotNull
-    public static Result assemble(@NotNull final String source, @NotNull final Charset charset) {
-        final String clean = source.startsWith("\uFEFF") ? source.substring(1) : source;
-        final Asm8080 asm = new Asm8080(charset, parse(clean));
+    public static Result assemble(final @NotNull String source, final @NotNull Charset charset) {
+        final String  clean = source.startsWith("\uFEFF") ? source.substring(1) : source;
+        final Asm8080 asm   = new Asm8080(charset, parse(clean));
 
         String signature = asm.signature();
         for (int round = 0; round < MAX_ROUNDS; round++) {
@@ -100,16 +98,19 @@ public final class Asm8080 {
         }
         if (!signature.equals(asm.signature())) {
             asm.fErrors.add("зависимости EQU/DS не сходятся за " + MAX_ROUNDS + " проходов;"
-                    + " проверьте, нет ли цикла EQU: " + asm.unsettledEqu());
+                          + " проверьте, нет ли цикла EQU: "     + asm.unsettledEqu());
         }
 
         asm.runPass(true, false);
-        asm.runPass(true, true);
+        asm.runPass(true, true );
 
         final byte[] image = asm.buildBlob();
-        return new Result(image, image.length == 0 ? 0 : asm.fOrigin,
-                new TreeMap<>(asm.fSymbols), new ArrayList<>(asm.fListing),
-                new ArrayList<>(asm.fErrors));
+        return new Result(
+                          image,
+                         (image.length == 0) ? 0 : asm.fOrigin,
+                          new TreeMap  <>(asm.fSymbols),
+                          new ArrayList<>(asm.fListing),
+                          new ArrayList<>(asm.fErrors));
     }
 
     /**
@@ -119,7 +120,7 @@ public final class Asm8080 {
      *
      * @param args параметры командной строки
      */
-    public static void main(@NotNull final String[] args) {
+    public static void main(final @NotNull String[] args) {
         try {
             runMain(args);
         } catch (final UsageError e) {
@@ -131,9 +132,9 @@ public final class Asm8080 {
         }
     }
 
-    //=-= API =-=
+    // -= API =-
 
-    private static void runMain(@NotNull final String[] args) throws IOException {
+    private static void runMain(final @NotNull String[] args) throws IOException {
         String srcPath = null;
         String outPath = null;
         String lstPath = null;
@@ -180,7 +181,7 @@ public final class Asm8080 {
             throw new UsageError("кодировка '" + encName + "' неизвестна");
         }
 
-        final Path path = Paths.get(srcPath);
+        final Path   path   = Paths.get(srcPath);
         final Result result = assemble(readSource(Files.readAllBytes(path), charset, srcPath), charset);
 
         if (!result.isOk()) {
@@ -192,9 +193,9 @@ public final class Asm8080 {
         }
 
         if (outPath == null) {
-            final String name = path.getFileName().toString();
-            final int dot = name.lastIndexOf('.');
-            outPath = (dot > 0 ? name.substring(0, dot) : name) + ".bin";
+            final String name    = path.getFileName().toString();
+            final int    dot     = name.lastIndexOf('.');
+                         outPath = (dot > 0 ? name.substring(0, dot) : name) + ".bin";
         }
         final Path out = outputPath(path, outPath);
         Files.write(out, result.getImage());
@@ -216,9 +217,10 @@ public final class Asm8080 {
      * путь с разделителем каталогов (или абсолютный) берётся как написано.
      */
     @NotNull
-    private static Path outputPath(@NotNull final Path source, @NotNull final String name) {
-        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || Paths.get(name).isAbsolute()) {
-            return Paths.get(name);
+    private static Path outputPath(final @NotNull Path source, final @NotNull String name) {
+        final Path path = Paths.get(name);
+        if ((name.indexOf('/') >= 0) || (name.indexOf('\\') >= 0) || path.isAbsolute()) {
+            return path;
         }
         return source.resolveSibling(name);
     }
@@ -238,10 +240,12 @@ public final class Asm8080 {
      *                    в UTF-8 при однобайтовой указанной
      */
     @NotNull
-    public static String readSource(@NotNull final byte[] data, @NotNull final Charset charset,
-                                    @NotNull final String name) {
+    public static String readSource(final byte @NotNull [] data,
+                                    final Charset charset      ,
+                                    final @NotNull String name ) {
+
         final CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
+                .onMalformedInput     (CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
         final String source;
         try {
@@ -267,13 +271,14 @@ public final class Asm8080 {
      * @return текст отказа
      */
     @NotNull
-    private static String describeForeignCharset(@NotNull final byte[] data,
-                                                 @NotNull final Charset charset,
-                                                 @NotNull final Charset foreign,
-                                                 @NotNull final String name) {
+    private static String describeForeignCharset(final byte @NotNull [] data   ,
+                                                 final @NotNull Charset charset,
+                                                 final @NotNull Charset foreign,
+                                                 final @NotNull String name    ) {
+
         return name + ": файл не в " + charset.name() + ", а в " + foreign.name()
-                + " (строка " + foreignLine(data) + ") - укажите --enc "
-                + foreign.name().toLowerCase(Locale.ROOT);
+                    + " (строка " + foreignLine(data) + ") - укажите --enc "
+                    + foreign.name().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -284,13 +289,13 @@ public final class Asm8080 {
      * @return {@link StandardCharsets#UTF_8} или {@code null}
      */
     @Nullable
-    private static Charset foreignCharset(@NotNull final byte[] data,
-                                          @NotNull final Charset charset) {
+    private static Charset foreignCharset(final byte @NotNull [] data   ,
+                                          final @NotNull Charset charset) {
+
         if (!isSingleByte(charset) || charset.equals(StandardCharsets.UTF_8)) {
             return null;
         }
-        if (!hasHighBytes(data) || !hasMultiByte(data)
-                || !decodesStrictly(data, StandardCharsets.UTF_8)) {
+        if (!hasHighBytes(data) || !hasMultiByte(data) || !decodesStrictly(data, StandardCharsets.UTF_8)) {
             return null;
         }
         return StandardCharsets.UTF_8;
@@ -300,12 +305,12 @@ public final class Asm8080 {
      * Признак однобайтовой кодировки: почти все 256 байтов уже образуют
      * символы (в CP1251 не отображён лишь 98h, у UTF-8 — половина).
      */
-    private static boolean isSingleByte(@NotNull final Charset charset) {
+    private static boolean isSingleByte(final @NotNull Charset charset) {
         final Boolean cached = SINGLE_BYTE_CACHE.get(charset.name());
         if (cached != null) {
             return cached;
         }
-        int unmapped = 0;
+        int unmapped   = 0;
         for (int value = 0; value < 0x100; value++) {
             if (!decodesStrictly(new byte[]{(byte) value}, charset)) {
                 unmapped++;
@@ -317,7 +322,7 @@ public final class Asm8080 {
     }
 
     /** Есть ли байты старше 7Fh (текст не чистый ASCII). */
-    private static boolean hasHighBytes(@NotNull final byte[] data) {
+    private static boolean hasHighBytes(final byte @NotNull [] data) {
         for (final byte b : data) {
             if ((b & 0x80) != 0) {
                 return true;
@@ -327,11 +332,11 @@ public final class Asm8080 {
     }
 
     /** Разбирается ли файл целиком указанной кодировкой. */
-    private static boolean decodesStrictly(@NotNull final byte[] data, @NotNull final Charset charset) {
+    private static boolean decodesStrictly(final byte @NotNull [] data, final @NotNull Charset charset) {
         try {
             charset.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .onMalformedInput      (CodingErrorAction.REPORT)
+                    .onUnmappableCharacter (CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(data));
             return true;
         } catch (final CharacterCodingException e) {
@@ -340,18 +345,18 @@ public final class Asm8080 {
     }
 
     /** Есть ли в файле многобайтовая последовательность UTF-8 (байт-лидер 110x … 1111011x). */
-    private static boolean hasMultiByte(@NotNull final byte[] data) {
+    private static boolean hasMultiByte(final byte @NotNull [] data) {
         for (final byte b : data) {
-            final int value = b & 0xFF;
-            if (value >= 0xC0 && value <= 0xF7) {
+             final int value = b & 0xFF;
+             if ((value >= 0xC0) && (value <= 0xF7)) {
                 return true;
-            }
+             }
         }
         return false;
     }
 
     /** Строка первого байта старше 7Fh — для подсказки о чужой кодировке. */
-    private static int foreignLine(@NotNull final byte[] data) {
+    private static int foreignLine(final byte @NotNull [] data) {
         for (int i = 0; i < data.length; i++) {
             if ((data[i] & 0x80) != 0) {
                 return lineOf(data, i);
@@ -366,13 +371,15 @@ public final class Asm8080 {
      * здесь файл в указанной кодировке просто не читается.
      */
     @NotNull
-    private static String describeBadEncoding(@NotNull final CharacterCodingException error,
-                                              @NotNull final byte[] data,
-                                              @NotNull final Charset charset,
-                                              @NotNull final String name) {
+    private static String describeBadEncoding(final @NotNull CharacterCodingException error,
+                                              final byte @NotNull [] data   ,
+                                              final @NotNull Charset charset,
+                                              final @NotNull String  name   ) {
+
         final StringBuilder message = new StringBuilder();
-        message.append(name).append(": байты не читаются как ")
-                .append(charset.name());
+        message.append(name)
+               .append(": байты не читаются как ")
+               .append(charset.name());
         int position = -1;
         if (error instanceof MalformedInputException) {
             position = firstBadOffset(data, charset);
@@ -395,19 +402,18 @@ public final class Asm8080 {
      *
      * @return смещение или -1, если смещение не определить
      */
-    private static int firstBadOffset(@NotNull final byte[] data, @NotNull final Charset charset) {
+    private static int firstBadOffset(final byte @NotNull [] data, final @NotNull Charset charset) {
         final CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
+                .onMalformedInput     (CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
-        final ByteBuffer buffer = ByteBuffer.wrap(data);
-        final CoderResult outcome =
-                decoder.decode(buffer, CharBuffer.allocate(data.length + 1), true);
-        return outcome.isError() ? buffer.position() : -1;
+        final ByteBuffer buffer   = ByteBuffer.wrap(data );
+        final CoderResult outcome = decoder.decode (buffer, CharBuffer.allocate(data.length + 1), true);
+        return outcome.isError()  ? buffer.position() : -1;
     }
 
     /** Строка файла (с единицы) по смещению байта — для сообщения об отказе чтения. */
-    private static int lineOf(@NotNull final byte[] data, final int offset) {
-        int line = 1;
+    private static int lineOf(final byte @NotNull [] data, final int offset) {
+        int  line  = 1;
         for (int i = 0; (i < offset) && (i < data.length); i++) {
             if (data[i] == '\n') {
                 line++;
@@ -418,7 +424,7 @@ public final class Asm8080 {
 
     /** Переводит кириллические сообщения диагностики в латиницу для консоли. */
     @NotNull
-    private static String toLatin(@NotNull final String message) {
+    private static String toLatin(final @NotNull String message) {
         return message
                 .replace("строка в операнде", "string in operand")
                 .replace("строка в DW", "string in DW")
@@ -481,20 +487,20 @@ public final class Asm8080 {
 
     /** Разбирает текст исходника в список statements (до END включительно). */
     @NotNull
-    private static List<Stmt> parse(@NotNull final String source) {
+    private static List<Stmt> parse(final @NotNull String source) {
         final String[] rawLines = source.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
         final List<Stmt> result = new ArrayList<>();
-        String contDirective = null;
+           String contDirective = null;
         for (int i = 0; i < rawLines.length; i++) {
             String line = rawLines[i];
             if (contDirective != null) {
                 line = applyContinuation(line, contDirective);
                 contDirective = null;
             }
-            final String stripped = stripComment(line).trim();
+            final String      stripped = stripComment(line).trim();
             final StatementParts parts = statement(stripped, i + 1);
             final Stmt stmt = new Stmt(i + 1, stripped);
-            stmt.fLabel = parts.fLabel;
+            stmt.fLabel  = parts.fLabel ;
             stmt.fOpcode = parts.fOpcode;
             stmt.fArgs.addAll(parts.fArgs);
             result.add(stmt);
@@ -510,7 +516,7 @@ public final class Asm8080 {
 
     /** Обрезает комментарий с учётом строковых литералов. */
     @NotNull
-    private static String stripComment(@NotNull final String line) {
+    private static String stripComment(final @NotNull String line) {
         final StringBuilder out = new StringBuilder(line.length());
         char quote = 0;
         for (int i = 0; i < line.length(); i++) {
@@ -518,7 +524,7 @@ public final class Asm8080 {
             if (quote != 0) {
                 out.append(ch);
                 if (ch == quote) {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == quote) {
+                    if (((i + 1) < line.length()) && (line.charAt(i + 1) == quote)) {
                         out.append(quote);
                         i++;
                     } else {
@@ -528,7 +534,7 @@ public final class Asm8080 {
             } else if (ch == ';') {
                 break;
             } else {
-                if (ch == '\'' || ch == '\"') {
+                if ((ch == '\'') || (ch == '\"')) {
                     quote = ch;
                 }
                 out.append(ch);
@@ -539,7 +545,7 @@ public final class Asm8080 {
 
     /** Собирает строку-продолжение списка DB/DW после висячей запятой. */
     @NotNull
-    private static String applyContinuation(@NotNull final String line, @NotNull final String directive) {
+    private static String applyContinuation(final @NotNull String line, final @NotNull String directive) {
         String body = line.trim();
         if (body.regionMatches(true, 0, directive, 0, directive.length())) {
             body = body.substring(directive.length()).trim();
@@ -551,16 +557,16 @@ public final class Asm8080 {
 
     /** Разбирает очищенную строку на метку, мнемонику и операнды. */
     @NotNull
-    private static StatementParts statement(@NotNull final String line, final int lineNo) {
+    private static StatementParts statement(final @NotNull String line, final int lineNo) {
         final StatementParts parts = new StatementParts();
-        final List<String> words = splitWords(line);
+        final   List<String> words = splitWords(line);
         if (words.isEmpty()) {
             return parts;
         }
 
         // Метка: NAME: слитно, NAME: отдельно или NAME в первой колонке
         String first = words.get(0);
-        if (first.endsWith(":") && first.length() > 1) {
+        if (first.endsWith(":") && (first.length() > 1)) {
             parts.fLabel = first.substring(0, first.length() - 1);
             checkName(parts.fLabel, lineNo);
             words.remove(0);
@@ -586,14 +592,14 @@ public final class Asm8080 {
             return parts;
         }
 
-        parts.fOpcode = words.get(0);
+        parts.fOpcode      = words.get(0);
         parts.fOpcodeUpper = parts.fOpcode.toUpperCase();
         words.remove(0);
 
         // Операнды: слова между запятыми (запятая всегда отдельным словом);
         // пробелы внутри операнда восстанавливаются, запятые — нет.
         final String opcodeUpper = parts.fOpcodeUpper;
-        List<String> args = parts.fArgs;
+        final  List<String> args = parts.fArgs;
         StringBuilder current = null;
         boolean sawComma = false;
         for (final String word : words) {
@@ -622,7 +628,7 @@ public final class Asm8080 {
 
     /** Директива открытого списка для висячей запятой: DB или DW, иначе null. */
     @Nullable
-    private static String contDirectiveOf(@Nullable final String opcodeUpper) {
+    private static String contDirectiveOf(final @Nullable String opcodeUpper) {
         if ("DB".equals(opcodeUpper) || "DEFB".equals(opcodeUpper)) {
             return "DB";
         }
@@ -633,9 +639,9 @@ public final class Asm8080 {
     }
 
     /** Похожа ли лексема на имя (для меток без двоеточия). */
-    private static boolean looksLikeName(@NotNull final String word) {
+    private static boolean looksLikeName(final @NotNull String word) {
         final char head = word.charAt(0);
-        if (!Character.isLetter(head) && head != '_') {
+        if (!Character.isLetter(head) && (head != '_')) {
             return false;
         }
         for (int i = 1; i < word.length(); i++) {
@@ -648,11 +654,11 @@ public final class Asm8080 {
     }
 
     /** Занято ли слово мнемоникой или директивой (меткой быть не может). */
-    private static boolean isKeyword(@NotNull final String word) {
+    private static boolean isKeyword(final @NotNull String word) {
         final String upper = word.toUpperCase();
         switch (upper) {
-            case "ORG": case "END": case "EQU": case "DB": case "DEFB":
-            case "DW": case "DEFW": case "DS": case "DEFS":
+            case "ORG": case "END" : case "EQU": case "DB"  : case "DEFB":
+            case "DW" : case "DEFW": case "DS" : case "DEFS":
                 return true;
             default:
                 return AsmOpTable.isReservedWord(word);
@@ -661,23 +667,23 @@ public final class Asm8080 {
 
     /** Режет строку на слова по пробелам и запятым вне строковых литералов. */
     @NotNull
-    private static List<String> splitWords(@NotNull final String line) {
-        final List<String> words = new ArrayList<>();
-        final StringBuilder cur = new StringBuilder();
+    private static List<String> splitWords(final @NotNull String line) {
+        final List<String> words = new ArrayList <> ();
+        final StringBuilder  cur = new StringBuilder();
         char quote = 0;
         for (int i = 0; i < line.length(); i++) {
             final char ch = line.charAt(i);
             if (quote != 0) {
                 cur.append(ch);
                 if (ch == quote) {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == quote) {
+                    if (((i + 1) < line.length()) && (line.charAt(i + 1) == quote)) {
                         cur.append(quote);
                         i++;
                     } else {
                         quote = 0;
                     }
                 }
-            } else if (ch == '\'' || ch == '\"') {
+            } else if ((ch == '\'') || (ch == '\"')) {
                 quote = ch;
                 cur.append(ch);
             } else if (Character.isWhitespace(ch)) {
@@ -693,14 +699,14 @@ public final class Asm8080 {
         return words;
     }
 
-    private static void flush(@NotNull final List<String> words, @NotNull final StringBuilder cur) {
+    private static void flush(final @NotNull List<String> words, final @NotNull StringBuilder cur) {
         if (cur.length() > 0) {
             words.add(cur.toString());
             cur.setLength(0);
         }
     }
 
-    private static void checkName(@NotNull final String name, final int lineNo) {
+    private static void checkName(final @NotNull String name, final int lineNo) {
         if (name.isEmpty()) {
             throw new AsmError(lineNo, "пустая метка");
         }
@@ -709,9 +715,9 @@ public final class Asm8080 {
         }
         final String upper = name.toUpperCase();
         switch (upper) {
-            case "ORG": case "END": case "EQU": case "DB": case "DEFB":
-            case "DW": case "DEFW": case "DS": case "DEFS":
-            case "AND": case "OR": case "XOR": case "MOD":
+            case "ORG": case "END" : case "EQU": case "DB"  : case "DEFB":
+            case "DW" : case "DEFW": case "DS" : case "DEFS":
+            case "AND": case "OR"  : case "XOR": case "MOD" :
                 throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
             default:
                 if (AsmOpTable.isReservedWord(name)) {
@@ -720,30 +726,30 @@ public final class Asm8080 {
         }
     }
 
-    private static void putWord(@NotNull final List<Integer> bytes, final int value) {
-        bytes.add(value & 0xFF);
+    private static void putWord(final @NotNull List<Integer> bytes, final int value) {
+        bytes.add( value & 0xFF);
         bytes.add((value >> 8) & 0xFF);
     }
 
     /** Разбирает строковый литерал: снимает ограничители, разворачивает удвоение. */
     @NotNull
-    private String unquote(@NotNull final String token, final int lineNo) {
+    private String unquote(final @NotNull String token, final int lineNo) {
         final char quote = token.charAt(0);
-        if (token.length() < 2 || token.charAt(token.length() - 1) != quote) {
+        if ((token.length() < 2) || (token.charAt(token.length() - 1) != quote)) {
             throw new AsmError(lineNo, "испорченная строка " + token);
         }
         final StringBuilder out = new StringBuilder();
         for (int i = 1; i < token.length() - 1; i++) {
             final char ch = token.charAt(i);
             out.append(ch);
-            if (ch == quote && i + 1 < token.length() - 1 && token.charAt(i + 1) == quote) {
+            if ((ch == quote) && ((i + 1) < (token.length() - 1)) && (token.charAt(i + 1) == quote)) {
                 i++;
             }
         }
         return out.toString();
     }
 
-    //=-= Пассы =-=
+    // -= Пассы =-
 
     /** Отпечаток состояния для проверки стабилизации между раундами. */
     @NotNull
@@ -757,7 +763,7 @@ public final class Asm8080 {
         return fEquLabels.isEmpty() ? "(EQU нет)" : String.join(", ", fEquLabels);
     }
 
-    private void requireArgs(@NotNull final Stmt stmt, final int count) {
+    private void requireArgs(final @NotNull Stmt stmt, final int count) {
         if (stmt.fArgs.size() != count) {
             throw new AsmError(stmt.fLine, stmt.fOpcode + ": требует " + count +
                     " операнд(ов), есть " + stmt.fArgs.size());
@@ -773,13 +779,15 @@ public final class Asm8080 {
      * @param emit   true = записывать байты и листинг
      */
     private void runPass(final boolean strict, final boolean emit) {
-        fPc = 0;
+           fPc  =      0;
+        fOrigin =     -1;
+          fEmit =   emit;
         fStrict = strict;
-        fEmit = emit;
-        fImage.clear();
-        fReserved.clear();
+
+            fImage.clear();
+         fReserved.clear();
         fEquLabels.clear();
-        fOrigin = -1;
+
         if (emit) {
             fListing.clear();
         }
@@ -800,11 +808,11 @@ public final class Asm8080 {
      *
      * @return true = встречен END, проход завершается
      */
-    private boolean visit(@NotNull final Stmt stmt) {
+    private boolean visit(final @NotNull Stmt stmt) {
         if (stmt.fLabel != null) {
             if ("EQU".equals(stmt.opcodeUpper())) {
                 defineEqu(stmt.fLabel, stmt);
-                addListing(-1, null, stmt);
+                addListing(-1, stmt);
                 return false;
             }
             define(stmt.fLabel, fPc, stmt.fLine);
@@ -812,35 +820,35 @@ public final class Asm8080 {
 
         final String opc = stmt.opcodeUpper();
         if (opc.isEmpty()) {
-            addListing(-1, null, stmt);
+            addListing(-1, stmt);
             return false;
         }
 
         switch (opc) {
             case "END":
-                addListing(-1, null, stmt);
+                addListing(-1, stmt);
                 return true;
 
             case "ORG":
                 requireArgs(stmt, 1);
                 fPc = evalAddress(stmt.fArgs.get(0), stmt.fLine);
-                addListing(fPc, null, stmt);
+                addListing(fPc, stmt);
                 return false;
 
             case "EQU":
                 throw new AsmError(stmt.fLine, "EQU требует ИМЯ: и значение");
 
-            case "DS":
+            case "DS"  :
             case "DEFS":
                 doDs(stmt);
                 return false;
 
-            case "DB":
+            case "DB"  :
             case "DEFB":
                 doDb(stmt);
                 return false;
 
-            case "DW":
+            case "DW"  :
             case "DEFW":
                 doDw(stmt);
                 return false;
@@ -852,7 +860,7 @@ public final class Asm8080 {
     }
 
     /** Разрешает EQU от метки строки; метка задаётся параметром — вызывающий код уже проверил её непустоту. */
-    private void defineEqu(@NotNull final String label, @NotNull final Stmt stmt) {
+    private void defineEqu(final @NotNull String label, final @NotNull Stmt stmt) {
         requireArgs(stmt, 1);
         if (fStrict) {
             // EQU одно на имя: повтор объявления — ошибка исходника, а не уточнение
@@ -864,8 +872,8 @@ public final class Asm8080 {
         final int value = eval(stmt.fArgs.get(0), stmt.fLine);
         if (fEquLabels.contains(label)) {
             // Значение EQU уже известно с прошлого раунда: оно обязано совпасть.
-            final Integer known = fSymbols.get(label);
-            final int old = known == null ? value : known.intValue();
+            final   Integer  known =    fSymbols.get(label);
+            final int old = (known == null) ? value : known;
             if (old != value) {
                 throw new AsmError(stmt.fLine, "EQU " + label + " не сходится: было "
                         + fmtHex(old) + ", стало " + fmtHex(value) + " (цикл?)");
@@ -873,14 +881,13 @@ public final class Asm8080 {
         } else if (fUnresolved) {
             // Неизвестное имя подставлено нулём: первое объявление EQU не должно
             // опираться на символ, которого до него ещё нет в проходе.
-            throw new AsmError(stmt.fLine, "EQU " + label + " ссылается на ещё не"
-                    + " определённое имя (цикл?)");
+            throw new AsmError(stmt.fLine, "EQU " + label + " ссылается на ещё не определённое имя (цикл?)");
         }
         define(label, value, stmt.fLine);
         fEquLabels.add(label);
     }
 
-    private void doDs(@NotNull final Stmt stmt) {
+    private void doDs(final @NotNull Stmt stmt) {
         requireArgs(stmt, 1);
         final int count = evalNonNegative(stmt.fArgs.get(0), stmt.fLine, "DS");
         final int start = fPc;
@@ -909,7 +916,7 @@ public final class Asm8080 {
         fPc = from + count;
     }
 
-    private void doDb(@NotNull final Stmt stmt) {
+    private void doDb(final @NotNull Stmt stmt) {
         final List<Integer> bytes = new ArrayList<>();
         for (final String raw : stmt.fArgs) {
             if (raw.isEmpty()) {
@@ -920,13 +927,13 @@ public final class Asm8080 {
         write(stmt, bytes);
     }
 
-    private void doDw(@NotNull final Stmt stmt) {
+    private void doDw(final @NotNull Stmt stmt) {
         final List<Integer> bytes = new ArrayList<>();
         for (final String raw : stmt.fArgs) {
             if (raw.isEmpty()) {
                 throw new AsmError(stmt.fLine, "пустой элемент списка DW");
             }
-            if (raw.charAt(0) == '\'' || raw.charAt(0) == '\"') {
+            if ((raw.charAt(0) == '\'') || (raw.charAt(0) == '\"')) {
                 throw new AsmError(stmt.fLine, "строка в DW");
             }
             putWord(bytes, evalWord(raw, stmt.fLine));
@@ -935,9 +942,9 @@ public final class Asm8080 {
     }
 
     /** Добавляет элемент DB (строку или выражение). */
-    private void appendDbItem(@NotNull final String raw, final int lineNo, @NotNull final List<Integer> bytes) {
+    private void appendDbItem(final @NotNull String raw, final int lineNo, final @NotNull List<Integer> bytes) {
         final char head = raw.charAt(0);
-        if (head == '\'' || head == '\"') {
+        if ((head == '\'') || (head == '\"')) {
             final byte[] data = unquote(raw, lineNo).getBytes(fCharset);
             for (final byte b : data) {
                 bytes.add(b & 0xFF);
@@ -949,28 +956,27 @@ public final class Asm8080 {
 
     //=-= Команды =-=
 
-    private void doInstruction(@NotNull final Stmt stmt) {
+    private void doInstruction(final @NotNull Stmt stmt) {
         final AsmOpTable.Op op = AsmOpTable.get(stmt.fOpcode);
         if (op == null) {
             throw new AsmError(stmt.fLine, "неизвестная команда '" + stmt.fOpcode + "'");
         }
-        final List<String> args = stmt.fArgs;
+        final List<String > args  = stmt.fArgs;
         final List<Integer> bytes = new ArrayList<>();
 
         switch (op.fForm) {
-            case NONE:
+            case NONE  :
             case RET_CC:
                 expectArgs(stmt, 0);
                 bytes.add(op.fBase);
                 break;
 
             case ALU_R: {
-                if (args.size() == 2 && "A".equalsIgnoreCase(args.get(0))
-                        && !isRegisterName(args.get(1))) {
+                if ((args.size() == 2) && "A".equalsIgnoreCase(args.get(0)) && !isRegisterName(args.get(1))) {
                     // полная форма немедленной команды: ADD A,34h == ADI 34h
                     bytes.add(op.fBase + 0x46);
                     bytes.add(evalByte(args.get(1), stmt.fLine));
-                } else if (args.size() == 1 && !isRegisterName(args.get(0))) {
+                } else if ((args.size() == 1) && !isRegisterName(args.get(0))) {
                     // сокращённая немедленная форма дизассемблера: SUB 34h == SUI 34h
                     bytes.add(op.fBase + 0x46);
                     bytes.add(evalByte(args.get(0), stmt.fLine));
@@ -989,22 +995,22 @@ public final class Asm8080 {
                 expectArgs(stmt, 2);
                 final int dst = reg(args.get(0), stmt.fLine);
                 final int src = reg(args.get(1), stmt.fLine);
-                if (dst == 6 && src == 6) {
+                if ((dst == 6) && (src == 6)) {
                     throw new AsmError(stmt.fLine, "MOV M,M запрещён (это код HLT)");
                 }
-                bytes.add(0x40 | dst << 3 | src);
+                bytes.add(0x40 | (dst << 3) | src);
                 break;
             }
 
             case MVI:
                 expectArgs(stmt, 2);
                 bytes.add(0x06 | reg(args.get(0), stmt.fLine) << 3);
-                bytes.add(evalByte(args.get(1), stmt.fLine));
+                bytes.add(evalByte(  args.get(1), stmt.fLine));
                 break;
 
             case LXI:
                 expectArgs(stmt, 2);
-                bytes.add(0x01 | rp(args.get(0), stmt.fLine) << 4);
+                bytes.add(0x01 |     rp(args.get(0), stmt.fLine) << 4);
                 putWord(bytes, evalWord(args.get(1), stmt.fLine));
                 break;
 
@@ -1056,10 +1062,9 @@ public final class Asm8080 {
         write(stmt, bytes);
     }
 
-    private void expectArgs(@NotNull final Stmt stmt, final int count) {
+    private void expectArgs(final @NotNull Stmt stmt, final int count) {
         if (stmt.fArgs.size() != count) {
-            throw new AsmError(stmt.fLine, stmt.fOpcode + ": ждал " + count +
-                    " операндов, есть " + stmt.fArgs.size());
+            throw new AsmError(stmt.fLine, stmt.fOpcode + ": ждал " + count + " операндов, есть " + stmt.fArgs.size());
         }
     }
 
@@ -1068,9 +1073,9 @@ public final class Asm8080 {
      * а в адресе/порте/номере вектора он молча превратился бы в код символа.
      */
     @NotNull
-    private String noString(@NotNull final String operand, @NotNull final Stmt stmt) {
+    private String noString(final @NotNull String operand, final @NotNull Stmt stmt) {
         final char head = operand.charAt(0);
-        if (head == '\'' || head == '\"') {
+        if ((head == '\'') || (head == '\"')) {
             throw new AsmError(stmt.fLine, "строка в операнде " + stmt.fOpcode);
         }
         return operand;
@@ -1081,11 +1086,11 @@ public final class Asm8080 {
      * ({@code ADD A,B} — так печатает дизассемблер).
      */
     @NotNull
-    private String aluOperand(@NotNull final Stmt stmt, @NotNull final List<String> args) {
+    private String aluOperand(final @NotNull Stmt stmt, final @NotNull List<String> args) {
         if (args.size() == 1) {
             return args.get(0);
         }
-        if (args.size() == 2 && "A".equalsIgnoreCase(args.get(0)) && isRegisterName(args.get(1))) {
+        if ((args.size() == 2) && "A".equalsIgnoreCase(args.get(0)) && isRegisterName(args.get(1))) {
             return args.get(1);
         }
         throw new AsmError(stmt.fLine, stmt.fOpcode + ": ждал 1 операнда или форму '"
@@ -1094,7 +1099,7 @@ public final class Asm8080 {
 
     //=-= Регистры =-=
 
-    private int reg(@NotNull final String token, final int lineNo) {
+    private int reg(final @NotNull String token, final int lineNo) {
         switch (token.toUpperCase()) {
             case "B": return 0;
             case "C": return 1;
@@ -1122,35 +1127,35 @@ public final class Asm8080 {
         }
     }
 
-    private int rp(@NotNull final String token, final int lineNo) {
+    private int rp(final @NotNull String token, final int lineNo) {
         switch (token.toUpperCase()) {
-            case "B":  return 0;
-            case "D":  return 1;
-            case "H":  return 2;
+            case "B" : return 0;
+            case "D" : return 1;
+            case "H" : return 2;
             case "SP": return 3;
-            default:   throw new AsmError(lineNo, "не регистровая пара '" + token + "'");
+            default  : throw new AsmError(lineNo, "не регистровая пара '" + token + "'");
         }
     }
 
-    private int rpBd(@NotNull final String token, final int lineNo) {
+    private int rpBd(final @NotNull String token, final int lineNo) {
         switch (token.toUpperCase()) {
             case "B": return 0;
             case "D": return 1;
-            default:  throw new AsmError(lineNo, "ожидалась пара B или D: '" + token + "'");
+            default : throw new AsmError(lineNo, "ожидалась пара B или D: '" + token + "'");
         }
     }
 
-    private int rp2(@NotNull final String token, final int lineNo) {
+    private int rp2(final @NotNull String token, final int lineNo) {
         switch (token.toUpperCase()) {
-            case "B":   return 0;
-            case "D":   return 1;
-            case "H":   return 2;
+            case "B"  : return 0;
+            case "D"  : return 1;
+            case "H"  : return 2;
             case "PSW": return 3;
-            default:    throw new AsmError(lineNo, "не пара PUSH/POP '" + token + "'");
+            default   : throw new AsmError(lineNo, "не пара PUSH/POP '" + token + "'");
         }
     }
 
-    //=-= Выражения =-=
+    // -= Выражения =-
 
     /**
      * Вычисляет выражение с текущими символами. Значения — знаковый int;
@@ -1159,44 +1164,44 @@ public final class Asm8080 {
      * @throws AsmError при синтаксической ошибке, а в строгом проходе — и
      *                  при неизвестном символе
      */
-    private int eval(@NotNull final String expression, final int lineNo) {
+    private int eval(final @NotNull String expression, final int lineNo) {
         fUnresolved = false;
         return new Expr(expression, lineNo, fPc).evaluate();
     }
 
-    private int evalByte(@NotNull final String expression, final int lineNo) {
+    private int evalByte(final @NotNull String expression, final int lineNo) {
         final int value = eval(expression, lineNo);
-        if (value < -256 || value > 255) {
+        if ((value < -256) || (value > 255)) {
             throw new AsmError(lineNo, value + " не байт");
         }
         return value & 0xFF;
     }
 
-    private int evalWord(@NotNull final String expression, final int lineNo) {
+    private int evalWord(final @NotNull String expression, final int lineNo) {
         final int value = eval(expression, lineNo);
-        if (value < -65536 || value > 0xFFFF) {
+        if ((value < -65536) || (value > 0xFFFF)) {
             throw new AsmError(lineNo, value + " не слово");
         }
         return value & 0xFFFF;
     }
 
-    private int evalAddress(@NotNull final String expression, final int lineNo) {
+    private int evalAddress(final @NotNull String expression, final int lineNo) {
         final int value = eval(expression, lineNo);
-        if (value < 0 || value > 0xFFFF) {
+        if ((value < 0) || (value > 0xFFFF)) {
             throw new AsmError(lineNo, "адрес " + String.format(HEX16_FMT, value & 0xFFFF) + " некорректен");
         }
         return value;
     }
 
-    private int evalNonNegative(@NotNull final String expression, final int lineNo, @NotNull final String what) {
+    private int evalNonNegative(final @NotNull String expression, final int lineNo, final @NotNull String what) {
         final int value = eval(expression, lineNo);
-        if (value < 0 || value > 0x10000) {
+        if ((value < 0) || (value > 0x10000)) {
             throw new AsmError(lineNo, what + ": некорректный размер " + value);
         }
         return value;
     }
 
-    //=-= Вывод =-=
+    // -= Вывод =-
 
     /**
      * Записывает байты инструкции в образ (emit) или двигает счётчик.
@@ -1206,14 +1211,14 @@ public final class Asm8080 {
      * {@code ORG} на начало, — но в листинге строка помечается предупреждением:
      * молча затирать байты нельзя, иначе ошибка исходника не видна вовсе.</p>
      */
-    private void write(@NotNull final Stmt stmt, @NotNull final List<Integer> bytes) {
+    private void write(final @NotNull Stmt stmt, final @NotNull List<Integer> bytes) {
         final int start = fPc;
         advance(start, bytes.size(), stmt.fLine);
         if (bytes.isEmpty()) {
             return;
         }
-        if (fOrigin > start || fOrigin < 0) {
-            fOrigin = start;
+        if ((fOrigin > start) || (fOrigin < 0)) {
+             fOrigin = start;
         }
         if (fEmit) {
             final int overwritten = firstOverwritten(start, bytes.size());
@@ -1241,8 +1246,8 @@ public final class Asm8080 {
     }
 
     /** Добавляет строку листинга. Адрес {@code -1} означает «адреса нет». */
-    private void addListing(final int address, @Nullable final List<Integer> bytes, @NotNull final Stmt stmt) {
-        addListing(address, bytes, stmt, -1);
+    private void addListing(final int address, final @NotNull Stmt stmt) {
+        addListing(address, null, stmt, -1);
     }
 
     /**
@@ -1250,11 +1255,14 @@ public final class Asm8080 {
      *
      * @param overwritten первый перезаписанный адрес или -1
      */
-    private void addListing(final int address, @Nullable final List<Integer> bytes,
-                            @NotNull final Stmt stmt, final int overwritten) {
-        final String note = overwritten < 0
+    private void addListing(final           int           address,
+                            final @Nullable List<Integer> bytes  ,
+                            final @NotNull  Stmt          stmt   ,
+                            final           int           overwritten) {
+
+        final String note = (overwritten < 0)
                 ? ""
-                : " ;!!! перезапись " + String.format("%04Xh", overwritten & 0xFFFF);
+                : (" ;!!! перезапись " + String.format(HEX16_FMT, overwritten & 0xFFFF));
         if (bytes == null) {
             fListing.add(formatListing(address, "", stmt) + note);
             return;
@@ -1267,7 +1275,7 @@ public final class Asm8080 {
             sb.append(String.format("%02X", b & 0xFF));
         }
         final String bytesText = sb.toString();
-        if (bytes.size() > LISTING_BYTES) {
+        if (bytes.size()  > LISTING_BYTES) {
             final int cut = LISTING_BYTES * 3 - 1;
             fListing.add(formatListing(address, bytesText.substring(0, cut), stmt) + note);
             for (int from = LISTING_BYTES; from < bytes.size(); from += LISTING_BYTES) {
@@ -1287,15 +1295,14 @@ public final class Asm8080 {
     }
 
     /** Строка листинга для резерва DS: вместо байтов — метка резерва. */
-    private void addListingReserve(final int address, final int count, @NotNull final Stmt stmt) {
+    private void addListingReserve(final int address, final int count, final @NotNull Stmt stmt) {
         fListing.add(formatListing(address, "(рез " + String.format(HEX16_FMT, count & 0xFFFF) + ')', stmt));
     }
 
     /** Выравнивает одну строку листинга; адрес {@code -1} — пустые четыре позиции. */
     @NotNull
-    private static String formatListing(final int address, @NotNull final String bytesText,
-                                        @NotNull final Stmt stmt) {
-        final String addr = address < 0 ? "    " : String.format("%04X", address & 0xFFFF);
+    private static String formatListing(final int address, final @NotNull String bytesText, final @NotNull Stmt stmt) {
+        final String addr = (address < 0) ? "    " : String.format("%04X", address & 0xFFFF);
         return String.format("%s  %-23s %5d  %s", addr, bytesText, stmt.fLine, stmt.fText);
     }
 
@@ -1308,18 +1315,22 @@ public final class Asm8080 {
     public static final class Result {
 
         private final byte[] fImage;
-        private final int fOrigin;
+        private final int   fOrigin;
         private final Map<String, Integer> fSymbols;
         private final List<String> fListing;
         private final List<String> fErrors;
 
-        Result(final byte[] image, final int origin, final Map<String, Integer> symbols,
-               final List<String> listing, final List<String> errors) {
-            fImage = image;
-            fOrigin = origin;
+        Result(final byte[] image ,
+               final  int   origin,
+               final  Map<String, Integer> symbols,
+               final List<String> listing,
+               final List<String> errors) {
+
+            fImage   = image  ;
+            fOrigin  = origin ;
             fSymbols = symbols;
             fListing = listing;
-            fErrors = errors;
+            fErrors  = errors ;
         }
 
         /**
@@ -1380,14 +1391,14 @@ public final class Asm8080 {
     //=-= Символы и образ =-=
 
     /** Добавляет символ; повтор с другим значением в строгом проходе — ошибка. */
-    private void define(@NotNull final String name, final int value, final int lineNo) {
+    private void define(final @NotNull String name, final int value, final int lineNo) {
         final Integer old = fSymbols.get(name);
-        if (old != null && !fStrict && old != value) {
+        if ((old != null) && !fStrict && (old != value)) {
             // Промежуточный раунд: значение ещё уточняется, перезапись допустима.
             fSymbols.put(name, value);
             return;
         }
-        if (old != null && old != value) {
+        if ((old != null) && (old != value)) {
             throw new AsmError(lineNo, "повтор имени " + name + ": " + fmtHex(old) + " и " + fmtHex(value));
         }
         fSymbols.put(name, value);
@@ -1401,7 +1412,7 @@ public final class Asm8080 {
         }
         // Резерв DS тоже задаёт границы образа: иначе хвост, состоящий только
         // из DS-зон, считался бы за концом образа и терялся молча.
-        int low = fOrigin;
+        int low  = fOrigin;
         int high = Integer.MIN_VALUE;
         if (!fImage.isEmpty()) {
             high = fImage.lastKey();
@@ -1418,10 +1429,10 @@ public final class Asm8080 {
         // Индекс зарезервированных диапазонов.
         boolean[] reserved = new boolean[blob.length];
         for (final int[] range : fReserved) {
-            final int from = Math.max(range[0], low);
-            final int to = Math.min(range[0] + range[1] - 1, high);
-            for (int a = from; a <= to; a++) {
-                reserved[a - low] = true;
+             final int from = Math.max(range[0], low);
+             final int   to = Math.min(range[0] + range[1] - 1, high);
+             for ( int    a = from; a <= to; a++) {
+                 reserved[a - low] = true;
             }
         }
 
@@ -1463,11 +1474,12 @@ public final class Asm8080 {
 
     /** Разобранная строка исходника. */
     private static final class Stmt {
-        final int fLine;
+        final    int fLine;
         final String fText;
         final List<String> fArgs = new ArrayList<>();
-        @Nullable String fLabel;
-        @Nullable String fOpcode;
+
+        @Nullable  String  fLabel ;
+        @Nullable  String  fOpcode;
 
         Stmt(final int line, @Nullable final String text) {
             fLine = line;
@@ -1485,7 +1497,6 @@ public final class Asm8080 {
      * печати пользователю как есть.
      */
     public static final class UsageError extends RuntimeException {
-
         private static final long serialVersionUID = 1L;
 
         UsageError(final String message) {
@@ -1496,24 +1507,26 @@ public final class Asm8080 {
     /** Результат разбора одной строки: метка, мнемоника, операнды, хвостовая запятая. */
     private static final class StatementParts {
         final List<String> fArgs = new ArrayList<>();
-        @Nullable String fLabel;
+
+        @Nullable String fLabel ;
         @Nullable String fOpcode;
-        @Nullable String fOpcodeUpper;
+        @Nullable String fOpcodeUpper  ;
         @Nullable String fContDirective;
     }
 
     /** Выражение: лексер и вычисление с приоритетами OR, XOR, AND, +- , умножение-деление-MOD, унарный минус. */
     private final class Expr {
-        private final String fSrc;
-        private final int fLine;
-        private final int fHere;
+        private final String fSrc ;
+        private final    int fLine;
+        private final    int fHere;
         private final List<Object> fToks = new ArrayList<>();
+
         private int fPos;
 
-        Expr(@NotNull final String src, final int lineNo, final int here) {
-            fSrc = src;
+        Expr(final @NotNull String src, final int lineNo, final int here) {
+            fSrc  = src   ;
             fLine = lineNo;
-            fHere = here;
+            fHere = here  ;
             tokenize();
         }
 
@@ -1581,7 +1594,7 @@ public final class Asm8080 {
                 }
                 final char ch = fSrc.charAt(i);
                 if (ch == quote) {
-                    if (i + 1 < fSrc.length() && fSrc.charAt(i + 1) == quote) {
+                    if (((i + 1) < fSrc.length()) && (fSrc.charAt(i + 1) == quote)) {
                         content.append(quote);
                         i += 2;
                     } else {
@@ -1613,15 +1626,15 @@ public final class Asm8080 {
          * остаток слова состоит из 0 и 1.</p>
          */
         @NotNull
-        private Object parseAtom(@NotNull final String word) {
+        private Object parseAtom(final @NotNull String word) {
             if (word.isEmpty()) {
                 throw error("пустая лексема в выражении '" + fSrc + "'");
             }
             final char last = word.charAt(word.length() - 1);
-            if ((last == 'h' || last == 'H') && word.length() >= 2 && isHexDigits(word.substring(0, word.length() - 1))) {
+            if (((last == 'h') || (last == 'H')) && (word.length() >= 2) && isHexDigits(word.substring(0, word.length() - 1))) {
                 return Integer.parseInt(word.substring(0, word.length() - 1), 16);
             }
-            if ((last == 'b' || last == 'B') && word.length() >= 2) {
+            if (((last == 'b') || (last == 'B')) && (word.length() >= 2)) {
                 final String digits = word.substring(0, word.length() - 1);
                 if (isBinaryDigits(digits)) {
                     if (digits.length() > 31) {
@@ -1630,7 +1643,7 @@ public final class Asm8080 {
                     return Integer.parseInt(digits, 2);
                 }
             }
-            if ((last == 'd' || last == 'D') && isDecimalDigits(word.substring(0, word.length() - 1))) {
+            if (((last == 'd') || (last == 'D')) && isDecimalDigits(word.substring(0, word.length() - 1))) {
                 return Integer.parseInt(word.substring(0, word.length() - 1), 10);
             }
             if (isDecimalDigits(word)) {
@@ -1649,7 +1662,7 @@ public final class Asm8080 {
                 if (fStrict) {
                     if (fEquLabels.contains(word)) {
                         throw new AsmError(fLine, "цикл или неразрешимая ссылка в EQU " + word,
-                                AsmError.KIND_UNKNOWN_SYMBOL);
+                                  AsmError.KIND_UNKNOWN_SYMBOL);
                     }
                     throw new AsmError(fLine, "неизвестный символ '" + word + "'", AsmError.KIND_UNKNOWN_SYMBOL);
                 }
@@ -1666,73 +1679,73 @@ public final class Asm8080 {
          * если имя не определено меткой или EQU.
          */
         @Nullable
-        private Integer reservedAddress(@NotNull final String word) {
-            if (word.length() != 3 || (word.charAt(0) != 'C' && word.charAt(0) != 'T')) {
+        private Integer reservedAddress(final @NotNull String word) {
+            if ((word.length() != 3) || ((word.charAt(0) != 'C') && (word.charAt(0) != 'T'))) {
                 return null;
             }
             final String digits = word.substring(1);
             if (!isHexDigits(digits)) {
                 return null;
             }
-            final int base = word.charAt(0) == 'C' ? 0xC800 : 0xF800;
+            final int base = (word.charAt(0) == 'C') ? 0xC800 : 0xF800;
             return base + Integer.parseInt(digits, 16);
         }
 
-        private boolean isHexDigits(@NotNull final String s) {
+        private boolean isHexDigits(final @NotNull String s) {
             if (s.isEmpty()) {
                 return false;
             }
             for (int i = 0; i < s.length(); i++) {
                 final char ch = s.charAt(i);
-                if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+                if (!(((ch >= '0') && (ch <= '9')) || ((ch >= 'a') && (ch <= 'f')) || ((ch >= 'A') && (ch <= 'F')))) {
                     return false;
                 }
             }
             return true;
         }
 
-        private boolean isDecimalDigits(@NotNull final String s) {
+        private boolean isDecimalDigits(final @NotNull String s) {
             if (s.isEmpty()) {
                 return false;
             }
             for (int i = 0; i < s.length(); i++) {
                 final char ch = s.charAt(i);
-                if (ch < '0' || ch > '9') {
+                if ((ch < '0') || (ch > '9')) {
                     return false;
                 }
             }
             return true;
         }
 
-        private boolean isBinaryDigits(@NotNull final String s) {
+        private boolean isBinaryDigits(final @NotNull String s) {
             if (s.isEmpty()) {
                 return false;
             }
             for (int i = 0; i < s.length(); i++) {
                 final char ch = s.charAt(i);
-                if (ch != '0' && ch != '1') {
+                if ((ch != '0') && (ch != '1')) {
                     return false;
                 }
             }
             return true;
         }
 
-        private boolean isOperator(@NotNull final Object token, @NotNull final String op) {
+        private boolean isOperator(final @NotNull Object token, final @NotNull String op) {
             return token instanceof String && token.equals(op);
         }
 
         private int orLevel() {
             int value = xorLevel();
-            while (fPos < fToks.size() && isOperator(fToks.get(fPos), "OR")) {
-                fPos++;
-                value |= xorLevel();
+            while ((fPos < fToks.size()) && isOperator(fToks.get(fPos), "OR")) {
+                   fPos++;
+                   value |= xorLevel();
             }
             return value;
         }
 
         private int xorLevel() {
             int value = andLevel();
-            while (fPos < fToks.size() && isOperator(fToks.get(fPos), "XOR")) {
+            while ((fPos < fToks.size()) && isOperator(fToks.get(fPos), "XOR")) {
                 fPos++;
                 value ^= andLevel();
             }
@@ -1790,7 +1803,7 @@ public final class Asm8080 {
             if (divisor == 0) {
                 throw error("деление на ноль в '" + fSrc + "'");
             }
-            if (dividend == Integer.MIN_VALUE && divisor == -1) {
+            if ((dividend == Integer.MIN_VALUE) && (divisor == -1)) {
                 throw error("переполнение при делении в '" + fSrc + "'");
             }
             return dividend / divisor;
@@ -1805,7 +1818,7 @@ public final class Asm8080 {
         }
 
         private int unary() {
-            if (fPos < fToks.size() && isOperator(fToks.get(fPos), "-")) {
+            if ((fPos < fToks.size()) && isOperator(fToks.get(fPos), "-")) {
                 fPos++;
                 return -unary();
             }
@@ -1823,7 +1836,7 @@ public final class Asm8080 {
             }
             if (isOperator(token, "(")) {
                 final int value = orLevel();
-                if (fPos >= fToks.size() || !isOperator(fToks.get(fPos), ")")) {
+                if ((fPos >= fToks.size()) || !isOperator(fToks.get(fPos), ")")) {
                     throw error("нет ')' в '" + fSrc + "'");
                 }
                 fPos++;

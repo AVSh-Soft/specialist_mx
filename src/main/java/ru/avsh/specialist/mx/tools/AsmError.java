@@ -8,13 +8,12 @@ import org.jetbrains.annotations.Nullable;
  * @author AVSh
  */
 public final class AsmError extends RuntimeException {
+    private static final long serialVersionUID = 1L;
 
     /** Вид ошибки: неразрешённая ссылка на ещё не определённый символ. */
     public static final int KIND_UNKNOWN_SYMBOL = 1;
     /** Вид ошибки: обычная диагностика (неверный операнд, синтаксис, диапазон). */
-    public static final int KIND_PLAIN = 0;
-
-    private static final long serialVersionUID = 1L;
+    public static final int KIND_PLAIN          = 0;
 
     private final int fLine;
     private final int fKind;

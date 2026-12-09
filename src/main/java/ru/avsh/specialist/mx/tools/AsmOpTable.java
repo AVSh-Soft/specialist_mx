@@ -52,7 +52,7 @@ public final class AsmOpTable {
     /** Запись таблицы: форма операндов и базовый байт кода. */
     static final class Op {
         final Form fForm;
-        final int fBase;
+        final  int fBase;
 
         Op(final Form form, final int base) {
             fForm = form;
@@ -65,18 +65,18 @@ public final class AsmOpTable {
     private static final Map<String, Op> TABLE = new HashMap<>();
 
     static {
-        put("NOP", Form.NONE, 0x00);
-        put("RLC", Form.NONE, 0x07);
-        put("RRC", Form.NONE, 0x0F);
-        put("RAL", Form.NONE, 0x17);
-        put("RAR", Form.NONE, 0x1F);
-        put("DAA", Form.NONE, 0x27);
-        put("CMA", Form.NONE, 0x2F);
-        put("STC", Form.NONE, 0x37);
-        put("CMC", Form.NONE, 0x3F);
-        put("HLT", Form.NONE, 0x76);
-        put("DI", Form.NONE, 0xF3);
-        put("EI", Form.NONE, 0xFB);
+        put("NOP" , Form.NONE, 0x00);
+        put("RLC" , Form.NONE, 0x07);
+        put("RRC" , Form.NONE, 0x0F);
+        put("RAL" , Form.NONE, 0x17);
+        put("RAR" , Form.NONE, 0x1F);
+        put("DAA" , Form.NONE, 0x27);
+        put("CMA" , Form.NONE, 0x2F);
+        put("STC" , Form.NONE, 0x37);
+        put("CMC" , Form.NONE, 0x3F);
+        put("HLT" , Form.NONE, 0x76);
+        put("DI"  , Form.NONE, 0xF3);
+        put("EI"  , Form.NONE, 0xFB);
         put("XCHG", Form.NONE, 0xEB);
         put("XTHL", Form.NONE, 0xE3);
         put("SPHL", Form.NONE, 0xF9);
@@ -88,38 +88,38 @@ public final class AsmOpTable {
         final int[]    aluR = {0x80, 0x88, 0x90, 0x98, 0xA0, 0xA8, 0xB0, 0xB8};
         final int[]    imm  = {0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE};
         for (int i = 0; i < alu.length; i++) {
-            put(alu[i], Form.ALU_R, aluR[i]);
-            put(aluI[i], Form.ALU_I, imm[i]);
+            put( alu[i], Form.ALU_R, aluR[i]);
+            put(aluI[i], Form.ALU_I,  imm[i]);
         }
 
-        put("MOV", Form.MOV, 0x40);
-        put("MVI", Form.MVI, 0x06);
-        put("LXI", Form.LXI, 0x01);
-        put("STAX", Form.RP_BD, 0x02);
-        put("LDAX", Form.RP_BD, 0x0A);
-        put("INX", Form.RP16, 0x03);
-        put("DCX", Form.RP16, 0x0B);
-        put("DAD", Form.RP16, 0x09);
-        put("INR", Form.INC_DEC, 0x04);
-        put("DCR", Form.INC_DEC, 0x05);
-        put("PUSH", Form.RP2, 0xC5);
-        put("POP", Form.RP2, 0xC1);
+        put("MOV" , Form.MOV    , 0x40);
+        put("MVI" , Form.MVI    , 0x06);
+        put("LXI" , Form.LXI    , 0x01);
+        put("STAX", Form.RP_BD  , 0x02);
+        put("LDAX", Form.RP_BD  , 0x0A);
+        put("INX" , Form.RP16   , 0x03);
+        put("DCX" , Form.RP16   , 0x0B);
+        put("DAD" , Form.RP16   , 0x09);
+        put("INR" , Form.INC_DEC, 0x04);
+        put("DCR" , Form.INC_DEC, 0x05);
+        put("PUSH", Form.RP2    , 0xC5);
+        put("POP" , Form.RP2    , 0xC1);
 
         // Переходы, вызовы и возвраты по условиям
         for (int cc = 0; cc < CONDS.length; cc++) {
-            put('J' + CONDS[cc], Form.ADDR, 0xC2 | cc << 3);
-            put('C' + CONDS[cc], Form.ADDR, 0xC4 | cc << 3);
+            put('J' + CONDS[cc], Form.ADDR  , 0xC2 | cc << 3);
+            put('C' + CONDS[cc], Form.ADDR  , 0xC4 | cc << 3);
             put('R' + CONDS[cc], Form.RET_CC, 0xC0 | cc << 3);
         }
 
-        put("JMP", Form.ADDR, 0xC3);
+        put("JMP" , Form.ADDR, 0xC3);
         put("CALL", Form.ADDR, 0xCD);
-        put("RET", Form.NONE, 0xC9);
-        put("RST", Form.RST, 0xC7);
-        put("IN", Form.PORT, 0xDB);
-        put("OUT", Form.PORT, 0xD3);
-        put("STA", Form.ADDR, 0x32);
-        put("LDA", Form.ADDR, 0x3A);
+        put("RET" , Form.NONE, 0xC9);
+        put("RST" , Form.RST , 0xC7);
+        put("IN"  , Form.PORT, 0xDB);
+        put("OUT" , Form.PORT, 0xD3);
+        put("STA" , Form.ADDR, 0x32);
+        put("LDA" , Form.ADDR, 0x3A);
         put("SHLD", Form.ADDR, 0x22);
         put("LHLD", Form.ADDR, 0x2A);
     }
@@ -135,8 +135,8 @@ public final class AsmOpTable {
      * @return запись таблицы или null, если мнемоника неизвестна
      */
     @Nullable
-    static Op get(@Nullable final String mnemonic) {
-        if (mnemonic == null || mnemonic.isEmpty()) {
+    static Op get(final @Nullable String mnemonic) {
+        if ((mnemonic == null) || mnemonic.isEmpty()) {
             return null;
         }
         return TABLE.get(mnemonic.toUpperCase());
@@ -149,8 +149,8 @@ public final class AsmOpTable {
      * @param word проверяемое слово
      * @return true = слово занято командой/директивой, меткой быть не может
      */
-    static boolean isReservedWord(@Nullable final String word) {
-        if (word == null || word.isEmpty()) {
+    static boolean isReservedWord(final @Nullable String word) {
+        if ((word == null) || word.isEmpty()) {
             return false;
         }
         return TABLE.containsKey(word.toUpperCase());
