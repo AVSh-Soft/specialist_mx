@@ -226,6 +226,31 @@ class Asm8080Test {
         assertTrue(result.getErrors().toString().contains("дыр"));
     }
 
+    /** Повторная запись адреса не отвергается, но видна в листинге пометкой. */
+    @Test
+    void test_overwrite_is_noted_in_listing() {
+        final Asm8080.Result result = Asm8080.assemble(
+                "ORG 100h\nL:\tDB 1\n\tDB 2\n\tORG L\n\tDB 3\n", StandardCharsets.ISO_8859_1);
+        assertTrue(result.isOk(), () -> result.getErrors().toString());
+        assertArrayEquals(bytes("03 02"), result.getImage());
+
+        final String overwriteLine = result.getListing().stream()
+                .filter(s -> s.contains("DB 3")).findFirst()
+                .orElseThrow(() -> new AssertionError("нет строки второй записи"));
+        assertTrue(overwriteLine.contains("перезапись 0100h"), overwriteLine::toString);
+        // соседняя строка перезаписью не помечена
+        final String firstLine = result.getListing().stream()
+                .filter(s -> s.contains("DB 1")).findFirst()
+                .orElseThrow(() -> new AssertionError("нет строки первой записи"));
+        assertFalse(firstLine.contains("перезапись"), firstLine::toString);
+
+        // второй ORG вплотную свободен — пометки нет
+        final Asm8080.Result chained = Asm8080.assemble(
+                "ORG 100h\nNOP\nORG 101h\nRET\n", StandardCharsets.ISO_8859_1);
+        assertTrue(chained.getListing().stream().noneMatch(s -> s.contains("перезапись")),
+                chained.getListing()::toString);
+    }
+
     @Test
     void test_expressions() {
         expectBytes("0A", "DB 2h*3h+4h");
@@ -248,6 +273,9 @@ class Asm8080Test {
         expectBytes("2B", "DB 0101011b");
         expectBytes("05", "DB 101B");
         expectBytes("FF FF", "DW 1111111111111111b");
+        // суффикс b в списке не отнимается у десятичного числа с цифрами 2..9
+        expectBytes("12 01 03", "DB 12h,1b,3");
+        expectBytes("34 12 01 00 05 00", "DW 1234h,1b,5");
         // символьные литералы по правилам TASM: многосимвольный даёт первый
         // байт, пустой '' — ноль; в строках DB эти правила не действуют
         expectBytes("FE 61", "CPI 'asdetfd'");
@@ -313,6 +341,61 @@ class Asm8080Test {
         return Asm8080.assemble(source, StandardCharsets.ISO_8859_1).getErrors();
     }
 
+    // ------------------------------------------------------------------ кодировка исходника
+
+    /** Кодировка задаёт байты строки в {@code DB}: одна и та же буква — разные коды. */
+    @Test
+    void test_db_string_uses_selected_charset() {
+        final String source = "DB 'юа'\n";
+        final Object[][] cases = {
+                {Asm8080.KOI8_R, hex(0xC0, 0xC1)},
+                {StandardCharsets.UTF_8, hex(0xD1, 0x8E, 0xD0, 0xB0)},
+                {Charset.forName("windows-1251"), hex(0xFE, 0xE0)}};
+        for (final Object[] item : cases) {
+            final Charset charset = (Charset) item[0];
+            final Asm8080.Result result = Asm8080.assemble(source, charset);
+            assertTrue(result.isOk(), () -> charset.name() + ": " + result.getErrors());
+            assertArrayEquals(bytes((String) item[1]), result.getImage(), charset::name);
+        }
+    }
+
+    /** Файл в UTF-8 под однобайтовой кодировкой не проходит; отказ называет строку. */
+    @Test
+    void test_read_source_rejects_bad_bytes() {
+        final byte[] utf8 = "DB 'юа'\nNOP\n".getBytes(StandardCharsets.UTF_8);
+        final Asm8080.UsageError foreign = assertThrows(Asm8080.UsageError.class,
+                () -> Asm8080.readSource(utf8, Asm8080.KOI8_R, "a.asm"));
+        assertTrue(foreign.getMessage().contains("--enc utf-8"), foreign::getMessage);
+
+        final byte[] truncated = {'N', 'O', 'P', '\n', (byte) 0xD1};
+        final Asm8080.UsageError broken = assertThrows(Asm8080.UsageError.class,
+                () -> Asm8080.readSource(truncated, StandardCharsets.UTF_8, "b.asm"));
+        assertTrue(broken.getMessage().contains("строке 2"), broken::getMessage);
+    }
+
+    /** Своя кодировка проходит; маркер порядка байтов отрезается. */
+    @Test
+    void test_read_source_accepts_matching_charset() {
+        assertEquals("NOP\n", Asm8080.readSource("NOP\n".getBytes(StandardCharsets.US_ASCII),
+                Asm8080.KOI8_R, "c.asm"));
+        assertEquals("DB 'юа'\n", Asm8080.readSource("DB 'юа'\n".getBytes(Asm8080.KOI8_R),
+                Asm8080.KOI8_R, "d.asm"));
+        assertEquals("NOP\n", Asm8080.readSource("\uFEFFNOP\n".getBytes(StandardCharsets.UTF_8),
+                StandardCharsets.UTF_8, "e.asm"));
+    }
+
+    /** Отказ подсказывает {@code --enc utf-8}; текст в своей кодировке подсказки не даёт. */
+    @Test
+    void test_read_source_hints_utf8() {
+        final byte[] utf8 = "DB 'юа'\n".getBytes(StandardCharsets.UTF_8);
+        final Asm8080.UsageError hint = assertThrows(Asm8080.UsageError.class,
+                () -> Asm8080.readSource(utf8, Asm8080.KOI8_R, "f.asm"));
+        assertTrue(hint.getMessage().contains("--enc utf-8"), hint::getMessage);
+
+        final byte[] koi8 = "DB 'юа'\n".getBytes(Asm8080.KOI8_R);
+        assertEquals("DB 'юа'\n", Asm8080.readSource(koi8, Asm8080.KOI8_R, "g.asm"));
+    }
+
     // ------------------------------------------------------------------ реальные исходники
 
     /**
@@ -322,9 +405,9 @@ class Asm8080Test {
     @Test
     void test_sinclair_v303_matches_reference() throws Exception {
         final Path source = Paths.get(RESOURCE_DIR, "Sinclair_V3.03.ASM");
-        final Path reference = Paths.get(RESOURCE_DIR, "Sinclair_v3.03.i80");
+        final Path reference = Paths.get(RESOURCE_DIR, "Sinclair_V3.03.i80");
         final Asm8080.Result result = Asm8080.assemble(
-                new String(Files.readAllBytes(source), KOI8), KOI8);
+                Asm8080.readSource(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertEquals(0xDD00, result.getOrigin());
         assertArrayEquals(Files.readAllBytes(reference), result.getImage());
@@ -338,7 +421,7 @@ class Asm8080Test {
     void test_bios_v14_assembles() throws Exception {
         final Path source = Paths.get(RESOURCE_DIR, "biosV1.4.ASM");
         final Asm8080.Result result = Asm8080.assemble(
-                new String(Files.readAllBytes(source), KOI8), KOI8);
+                Asm8080.readSource(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertEquals(0xDA00, result.getOrigin());
         assertEquals(2546, result.getImage().length);
@@ -380,7 +463,11 @@ class Asm8080Test {
     }
 
     private static byte[] bytes(final String hexText) {
-        final String[] parts = hexText.trim().split("\\s+");
+        final String text = hexText.trim();
+        if (text.isEmpty()) {
+            return new byte[0];
+        }
+        final String[] parts = text.split("\\s+");
         final byte[] out = new byte[parts.length];
         for (int i = 0; i < parts.length; i++) {
             out[i] = (byte) Integer.parseInt(parts[i], 16);

@@ -4,83 +4,30 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Двухпроходный ассемблер процессора Intel 8080A (КР580ВМ80А).
+ * Двухпроходный ассемблер процессора Intel 8080A (КР580ВМ80А): консольный
+ * инструмент трансляции исходников (BIOS CP/M, RAMFOS, загрузчики) в образ.
  *
- * <p>Самостоятельный консольный инструмент трансляции больших исходников
- * (BIOS CP/M, RAMFOS, загрузчики) в бинарный образ. Снимает ограничения
- * старого Turbo Pascal-ассемблера: длина строк не ограничена, поддержаны
- * директивы {@code DW} и {@code DS}, разрешено несколько {@code ORG}.</p>
- *
- * <h2>Как выполнить трансляцию</h2>
  * <pre>
- * java -cp путь/к/specialist_mx.jar ru.avsh.specialist.mx.tools.Asm8080 файл.asm \
+ * java -cp specialist_mx.jar ru.avsh.specialist.mx.tools.Asm8080 файл.asm \
  *      --enc koi8-r -o файл.bin --lst файл.lst
  * </pre>
  *
- * <p>Подойдёт любой JDK 8 или новее: класс входит в JAR эмулятора, собираемый
- * {@code mvn -DskipTests package}; при работе из каталога исходников вместо JAR
- * можно указать classpath {@code target/classes}.</p>
+ * <p>Кодировка по умолчанию — KOI8-R; {@code --enc} принимает любое имя
+ * из {@code java.nio.charset}. Автоподмены нет: файл в UTF-8 при
+ * однобайтовой кодировке отвергается с подсказкой.</p>
  *
- * <ul>
- *   <li>{@code источник} — путь к файлу исходника;</li>
- *   <li>{@code --enc имя} — кодировка исходника и строк {@code DB}
- *       (по умолчанию {@code koi8-r}; годится любое имя из java.nio.charset,
- *       например {@code cp1251}, {@code utf-8});</li>
- *   <li>{@code -o файл.bin} — куда писать бинарный образ
- *       (по умолчанию рядом с исходником, расширение {@code .bin});</li>
- *   <li>{@code --lst файл.lst} — листинг (адрес, байты, исходные строки,
- *       таблица символов) в UTF-8; без параметра листинг не пишется.</li>
- * </ul>
- *
- * <h2>Принятый синтаксис (CP/M-стиль)</h2>
- * <ul>
- *   <li>конец строки: CRLF, CR или LF; комментарий после {@code ;} вне строковых
- *       литералов; пробелы и табуляции свободно;</li>
- *   <li>метка: {@code ИМЯ:} в начале строки (можно слитно с командой),
- *       отдельно стоящее имя или имя в первой колонке без двоеточия;
- *       имена чувствительны к регистру ({@code K00} и {@code k00} — разные);</li>
- *   <li>значение: {@code ИМЯ:EQU выражение} или {@code ИМЯ EQU выражение};
- *       ссылки вперёд разрешены — определения EQU разрешаются итеративно;</li>
- *   <li>директивы: {@code ORG} (можно несколько), {@code EQU},
- *       {@code DB}/{@code DEFB}, {@code DW}/{@code DEFW},
- *       {@code DS}/{@code DEFS} (резерв n байтов нулями),
- *       {@code END} (трансляция прекращается);</li>
- *   <li>{@code DB} принимает числа, выражения и строки в апострофах или кавычках
- *       ({@code ''} и {@code ""} внутри = сам ограничитель); незакрытая запятая
- *       в конце строки продолжает список на следующей строке
- *       (повторное ключевое слово пропускается);</li>
- *   <li>числа: десятичные (суффикс {@code D}/{@code d} допустим),
- *       шестнадцатеричные с суффиксом {@code h}/{@code H} ({@code 0DA00h};
- *       буквенное начало допускается — {@code FFh}), двоичные с суффиксом
- *       {@code b}/{@code B} — только цифры 0/1 ({@code 0101011b}); набор форм
- *       как в TASM, его десятичный предел 32767 здесь не воспроизводится;</li>
- *   <li>символьные литералы в выражениях: {@code 'A'} — код байта в кодировке
- *       исходника; многосимвольный литерал даёт первый байт
- *       ({@code 'asdetfd'} = 61h), пустой {@code ''} — ноль, как в TASM;</li>
- *   <li>выражения: {@code + - * / MOD AND OR XOR}, скобки, унарный минус,
- *       символ {@code $} = текущий адрес;</li>
- *   <li>зарезервированные сокращения встроенных ассемблеров RAMFOS (asm/masm):
- *       {@code C<xx>} = 0C800h+xxh (подпрограммы монитора) и
- *       {@code T<xx>} = 0F800h+xxh (функции ОС RAM-диска), xx — ровно две
- *       шестнадцатеричные цифры; действуют, только если имя не определено
- *       меткой или EQU ({@code JMP C18} — вход монитора 0C818h);</li>
- *   <li>мнемоники не зависят от регистра; недокументированные коды i8080
- *       ({@code CB}, {@code D9}, {@code DD}/{@code ED}/{@code FD},
- *       {@code NOP 08h..38h}) не кодируются — задавайте такие байты
- *       через {@code DB}.</li>
- * </ul>
- *
- * <p>Образ собирается непрерывным от младшего до старшего записанного адреса;
- * области {@code DS} считаются резервом (нули в образе), прочие пропуски —
- * ошибка «дыра». Мнемоники {@code MOV M,M} нет — этот код занят {@code HLT}.</p>
+ * <p>Синтаксис, формы чисел, сокращения RAMFOS и правила сборки образа —
+ * {@code docs/asm8080.md} в репозитории.</p>
  *
  * @author AVSh
  */
@@ -95,6 +42,16 @@ public final class Asm8080 {
     /** Формат печати 16-битного числа: четыре hex-цифры с суффиксом «h». */
     private static final String HEX16_FMT = "%04Xh";
 
+    /**
+     * Кодировка исходников по умолчанию: KOI8-R — историческая для «Специалиста»
+     * и для принятых исходников SGcpm1.4. Другие (CP1251, UTF-8) задаются
+     * ключом {@code --enc}.
+     */
+    public static final Charset KOI8_R = Charset.forName("KOI8-R");
+
+    /** Кэш признака «кодировка однобайтовая»: проверка полного диапазона байтов недешёвая. */
+    private static final Map<String, Boolean> SINGLE_BYTE_CACHE = new ConcurrentHashMap<>();
+
     //=-= Поля =-=
 
     private final Charset fCharset;
@@ -103,8 +60,14 @@ public final class Asm8080 {
     private final TreeMap<Integer, Integer> fImage = new TreeMap<>();
     /** Зарезервированные DS-диапазоны: {начало, длина}. */
     private final List<int[]> fReserved = new ArrayList<>();
+    /** Имена, объявленные через EQU: на них ссылки вперёд законны. */
+    private final Set<String> fEquLabels = new LinkedHashSet<>();
     private final List<String> fListing = new ArrayList<>();
     private final LinkedHashSet<String> fErrors = new LinkedHashSet<>();
+    /** Последнее выражение опиралось на неизвестное имя (ему подставлен ноль). */
+    private boolean fUnresolved;
+    /** Начало образа: минимальный адрес участка, в том числе резерва DS. */
+    private int fOrigin = -1;
 
     private int fPc;
     private boolean fStrict;
@@ -136,14 +99,15 @@ public final class Asm8080 {
             signature = asm.signature();
         }
         if (!signature.equals(asm.signature())) {
-            asm.fErrors.add("зависимости EQU/DS не сходятся за " + MAX_ROUNDS + " проходов");
+            asm.fErrors.add("зависимости EQU/DS не сходятся за " + MAX_ROUNDS + " проходов;"
+                    + " проверьте, нет ли цикла EQU: " + asm.unsettledEqu());
         }
 
         asm.runPass(true, false);
         asm.runPass(true, true);
 
         final byte[] image = asm.buildBlob();
-        return new Result(image, image.length == 0 ? 0 : asm.fImage.firstKey(),
+        return new Result(image, image.length == 0 ? 0 : asm.fOrigin,
                 new TreeMap<>(asm.fSymbols), new ArrayList<>(asm.fListing),
                 new ArrayList<>(asm.fErrors));
     }
@@ -159,7 +123,7 @@ public final class Asm8080 {
         try {
             runMain(args);
         } catch (final UsageError e) {
-            System.err.println(e.getMessage());
+            System.err.println(toLatin(e.getMessage()));
             System.exit(2);
         } catch (final IOException e) {
             System.err.println(toLatin("ошибка ввода-вывода: " + e.getMessage()));
@@ -173,7 +137,7 @@ public final class Asm8080 {
         String srcPath = null;
         String outPath = null;
         String lstPath = null;
-        String encName = "koi8-r";
+        String encName = KOI8_R.name();
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--enc":
@@ -217,7 +181,7 @@ public final class Asm8080 {
         }
 
         final Path path = Paths.get(srcPath);
-        final Result result = assemble(new String(Files.readAllBytes(path), charset), charset);
+        final Result result = assemble(readSource(Files.readAllBytes(path), charset, srcPath), charset);
 
         if (!result.isOk()) {
             for (final String error : result.getErrors()) {
@@ -259,37 +223,260 @@ public final class Asm8080 {
         return source.resolveSibling(name);
     }
 
+    /**
+     * Декодирует байты исходника указанной кодировкой; автоподстановки нет.
+     *
+     * <p>Отказ — вместо испорченного образа — в двух случаях: байты не
+     * читаются этой кодировкой, либо файл явно записан в UTF-8, а указана
+     * однобайтовая (её чтение прошло бы молча и дало мусор).</p>
+     *
+     * @param data    байты файла
+     * @param charset кодировка исходника
+     * @param name    имя файла для сообщения
+     * @return текст исходника без маркера порядка байтов
+     * @throws UsageError если байты не читаются этой кодировкой или записаны
+     *                    в UTF-8 при однобайтовой указанной
+     */
+    @NotNull
+    public static String readSource(@NotNull final byte[] data, @NotNull final Charset charset,
+                                    @NotNull final String name) {
+        final CharsetDecoder decoder = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        final String source;
+        try {
+            source = decoder.decode(ByteBuffer.wrap(data)).toString();
+        } catch (final CharacterCodingException e) {
+            throw new UsageError(describeBadEncoding(e, data, charset, name));
+        }
+        final Charset foreign = foreignCharset(data, charset);
+        if (foreign != null) {
+            throw new UsageError(describeForeignCharset(data, charset, foreign, name));
+        }
+        return source.startsWith("\uFEFF") ? source.substring(1) : source;
+    }
+
+    /**
+     * Объясняет, что файл записан в другой кодировке: где первый «неродной»
+     * байт и какой ключ {@code --enc} поставить.
+     *
+     * @param data    байты файла
+     * @param charset кодировка, указанная пользователем
+     * @param foreign кодировка, в которой файл на самом деле
+     * @param name    имя файла
+     * @return текст отказа
+     */
+    @NotNull
+    private static String describeForeignCharset(@NotNull final byte[] data,
+                                                 @NotNull final Charset charset,
+                                                 @NotNull final Charset foreign,
+                                                 @NotNull final String name) {
+        return name + ": файл не в " + charset.name() + ", а в " + foreign.name()
+                + " (строка " + foreignLine(data) + ") - укажите --enc "
+                + foreign.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Кодировка, в которой файл явно записан вместо указанной: только UTF-8
+     * (разбирается целиком и содержит многобайтовую последовательность).
+     * Пустой результат означает «файл в указанной кодировке».
+     *
+     * @return {@link StandardCharsets#UTF_8} или {@code null}
+     */
+    @Nullable
+    private static Charset foreignCharset(@NotNull final byte[] data,
+                                          @NotNull final Charset charset) {
+        if (!isSingleByte(charset) || charset.equals(StandardCharsets.UTF_8)) {
+            return null;
+        }
+        if (!hasHighBytes(data) || !hasMultiByte(data)
+                || !decodesStrictly(data, StandardCharsets.UTF_8)) {
+            return null;
+        }
+        return StandardCharsets.UTF_8;
+    }
+
+    /**
+     * Признак однобайтовой кодировки: почти все 256 байтов уже образуют
+     * символы (в CP1251 не отображён лишь 98h, у UTF-8 — половина).
+     */
+    private static boolean isSingleByte(@NotNull final Charset charset) {
+        final Boolean cached = SINGLE_BYTE_CACHE.get(charset.name());
+        if (cached != null) {
+            return cached;
+        }
+        int unmapped = 0;
+        for (int value = 0; value < 0x100; value++) {
+            if (!decodesStrictly(new byte[]{(byte) value}, charset)) {
+                unmapped++;
+            }
+        }
+        final boolean singleByte = unmapped <= 1;
+        SINGLE_BYTE_CACHE.put(charset.name(), singleByte);
+        return singleByte;
+    }
+
+    /** Есть ли байты старше 7Fh (текст не чистый ASCII). */
+    private static boolean hasHighBytes(@NotNull final byte[] data) {
+        for (final byte b : data) {
+            if ((b & 0x80) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Разбирается ли файл целиком указанной кодировкой. */
+    private static boolean decodesStrictly(@NotNull final byte[] data, @NotNull final Charset charset) {
+        try {
+            charset.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(data));
+            return true;
+        } catch (final CharacterCodingException e) {
+            return false;
+        }
+    }
+
+    /** Есть ли в файле многобайтовая последовательность UTF-8 (байт-лидер 110x … 1111011x). */
+    private static boolean hasMultiByte(@NotNull final byte[] data) {
+        for (final byte b : data) {
+            final int value = b & 0xFF;
+            if (value >= 0xC0 && value <= 0xF7) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Строка первого байта старше 7Fh — для подсказки о чужой кодировке. */
+    private static int foreignLine(@NotNull final byte[] data) {
+        for (int i = 0; i < data.length; i++) {
+            if ((data[i] & 0x80) != 0) {
+                return lineOf(data, i);
+            }
+        }
+        return 1;
+    }
+
+    /**
+     * Объясняет отказ декодирования: кодировка, вид сбоя и строка. Подсказку
+     * про чужую кодировку даёт отдельная ветка {@link #foreignCharset} —
+     * здесь файл в указанной кодировке просто не читается.
+     */
+    @NotNull
+    private static String describeBadEncoding(@NotNull final CharacterCodingException error,
+                                              @NotNull final byte[] data,
+                                              @NotNull final Charset charset,
+                                              @NotNull final String name) {
+        final StringBuilder message = new StringBuilder();
+        message.append(name).append(": байты не читаются как ")
+                .append(charset.name());
+        int position = -1;
+        if (error instanceof MalformedInputException) {
+            position = firstBadOffset(data, charset);
+            message.append(" (недопустимая последовательность байтов)");
+        } else if (error instanceof UnmappableCharacterException) {
+            message.append(" (символ не представим этой кодировкой)");
+        }
+        if (position >= 0) {
+            message.append(" в строке ").append(lineOf(data, position));
+        }
+        return message.toString();
+    }
+
+    /**
+     * Смещение первого байта, на котором строгая декодировка ломается.
+     *
+     * <p>Обрезанная последовательность в самом конце файла даёт
+     * {@code UNDERFLOW}, а не ошибку: без флага «конец ввода» позиция сбоя
+     * у такой последовательности не находится.</p>
+     *
+     * @return смещение или -1, если смещение не определить
+     */
+    private static int firstBadOffset(@NotNull final byte[] data, @NotNull final Charset charset) {
+        final CharsetDecoder decoder = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        final ByteBuffer buffer = ByteBuffer.wrap(data);
+        final CoderResult outcome =
+                decoder.decode(buffer, CharBuffer.allocate(data.length + 1), true);
+        return outcome.isError() ? buffer.position() : -1;
+    }
+
+    /** Строка файла (с единицы) по смещению байта — для сообщения об отказе чтения. */
+    private static int lineOf(@NotNull final byte[] data, final int offset) {
+        int line = 1;
+        for (int i = 0; (i < offset) && (i < data.length); i++) {
+            if (data[i] == '\n') {
+                line++;
+            }
+        }
+        return line;
+    }
+
     /** Переводит кириллические сообщения диагностики в латиницу для консоли. */
     @NotNull
     private static String toLatin(@NotNull final String message) {
         return message
+                .replace("строка в операнде", "string in operand")
+                .replace("строка в DW", "string in DW")
+                .replace("испорченная строка", "malformed string")
                 .replace("строка", "line")
                 .replace("неизвестный символ", "unknown symbol")
                 .replace("повтор имени", "duplicate symbol")
+                .replace("повторное объявление EQU", "duplicate EQU")
                 .replace("плохое имя", "bad symbol name")
                 .replace("неизвестная команда", "unknown mnemonic")
                 .replace("неподдержанная форма команды", "unsupported operand form")
-                .replace("испорченная строка", "malformed string")
+                .replace("не закрыт символьный литерал", "unterminated character literal")
                 .replace("не байт", "not a byte")
                 .replace("не слово", "not a 16-bit word")
                 .replace("двоичное число не помещается", "binary number too long")
                 .replace("адрес", "address")
                 .replace("некорректен", "out of range")
+                .replace("некорректный размер", "bad size")
                 .replace("пустой элемент списка", "empty item of list")
-                .replace("строка в DW", "string in DW")
                 .replace("лишние операнды", "extra operands")
                 .replace("ждал", "expected")
                 .replace("операндов", "operands")
                 .replace("требует", "requires")
                 .replace("зарезервированное имя", "reserved name")
                 .replace("пустая метка", "empty label")
+                .replace("пустая лексема", "empty token")
+                .replace("мусор в конце выражения", "trailing garbage")
+                .replace("неожиданная лексема", "unexpected token")
+                .replace("обрыв выражения", "incomplete expression")
+                .replace("нет ')' в", "missing ')' in")
+                .replace("деление на ноль", "division by zero")
+                .replace("переполнение при делении", "division overflow")
+                .replace("выходит за 64 КБ", "overflows 64 KB")
+                .replace("не регистровая пара", "not a register pair")
+                .replace("не регистр", "not a register")
+                .replace("не пара PUSH/POP", "not a PUSH/POP pair")
+                .replace("ожидалась пара B или D", "expected B or D pair")
+                .replace("ссылается на ещё не определённое имя", "refers to an undefined name")
+                .replace("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved reference")
+                .replace("(цикл?)", "(cycle?)")
+                .replace("не сходится", "does not settle")
                 .replace("MOV M,M запрещён (это код HLT)", "MOV M,M is illegal (it is HLT)")
                 .replace("RST: номер вне 0..7", "RST index out of 0..7")
                 .replace("DS: некорректный размер", "DS: bad size")
                 .replace("дыра", "hole")
                 .replace("образ пуст", "image is empty")
                 .replace("образ не заполнялся", "nothing was generated")
-                .replace("зависимости EQU/DS не сходятся", "EQU/DS dependencies do not settle");
+                .replace("зависимости EQU/DS не сходятся", "EQU/DS dependencies do not settle")
+                .replace("проверьте, нет ли цикла EQU", "check for an EQU cycle")
+                .replace("байты не читаются как", "bytes cannot be decoded as")
+                .replace("недопустимая последовательность байтов", "malformed byte sequence")
+                .replace("символ не представим этой кодировкой", "character is not representable in this charset")
+                .replace("файл не в", "file is not in")
+                .replace(", а в ", ", but in ")
+                .replace("укажите --enc", "specify --enc")
+                .replace("кодировка '", "unknown encoding '")
+                .replace("' неизвестна", "'")
+                .replace("ошибка ввода-вывода", "I/O error");
     }
 
     /** Разбирает текст исходника в список statements (до END включительно). */
@@ -564,6 +751,12 @@ public final class Asm8080 {
         return fSymbols.toString();
     }
 
+    /** Имена EQU, чьи значения так и не сошлись (признак цикла). */
+    @NotNull
+    private String unsettledEqu() {
+        return fEquLabels.isEmpty() ? "(EQU нет)" : String.join(", ", fEquLabels);
+    }
+
     private void requireArgs(@NotNull final Stmt stmt, final int count) {
         if (stmt.fArgs.size() != count) {
             throw new AsmError(stmt.fLine, stmt.fOpcode + ": требует " + count +
@@ -585,6 +778,8 @@ public final class Asm8080 {
         fEmit = emit;
         fImage.clear();
         fReserved.clear();
+        fEquLabels.clear();
+        fOrigin = -1;
         if (emit) {
             fListing.clear();
         }
@@ -659,21 +854,59 @@ public final class Asm8080 {
     /** Разрешает EQU от метки строки; метка задаётся параметром — вызывающий код уже проверил её непустоту. */
     private void defineEqu(@NotNull final String label, @NotNull final Stmt stmt) {
         requireArgs(stmt, 1);
+        if (fStrict) {
+            // EQU одно на имя: повтор объявления — ошибка исходника, а не уточнение
+            if (fEquLabels.contains(label)) {
+                throw new AsmError(stmt.fLine, "повторное объявление EQU " + label);
+            }
+            fEquLabels.add(label);
+        }
         final int value = eval(stmt.fArgs.get(0), stmt.fLine);
+        if (fEquLabels.contains(label)) {
+            // Значение EQU уже известно с прошлого раунда: оно обязано совпасть.
+            final Integer known = fSymbols.get(label);
+            final int old = known == null ? value : known.intValue();
+            if (old != value) {
+                throw new AsmError(stmt.fLine, "EQU " + label + " не сходится: было "
+                        + fmtHex(old) + ", стало " + fmtHex(value) + " (цикл?)");
+            }
+        } else if (fUnresolved) {
+            // Неизвестное имя подставлено нулём: первое объявление EQU не должно
+            // опираться на символ, которого до него ещё нет в проходе.
+            throw new AsmError(stmt.fLine, "EQU " + label + " ссылается на ещё не"
+                    + " определённое имя (цикл?)");
+        }
         define(label, value, stmt.fLine);
+        fEquLabels.add(label);
     }
 
     private void doDs(@NotNull final Stmt stmt) {
         requireArgs(stmt, 1);
         final int count = evalNonNegative(stmt.fArgs.get(0), stmt.fLine, "DS");
-        if (count > 0) {
-            fReserved.add(new int[]{fPc, count});
-        }
         final int start = fPc;
-        fPc += count;
+        advance(fPc, count, stmt.fLine);
+        if (count > 0) {
+            fReserved.add(new int[]{start, count});
+            if (fOrigin > start || fOrigin < 0) {
+                fOrigin = start;
+            }
+        }
         if (fEmit) {
             addListingReserve(start, count, stmt);
         }
+    }
+
+    /**
+     * Сдвигает счётчик адреса, не давая ему завернуться за 64 КБ:
+     * иначе {@code DS} на краю памяти молча «перепрыгнул» бы в начало и
+     * остался бы в образе неучтённым.
+     */
+    private void advance(final int from, final int count, final int lineNo) {
+        if (from + count > 0x10000) {
+            throw new AsmError(lineNo, "адрес " + fmtHex(from + count)
+                    + " выходит за 64 КБ (начало " + fmtHex(from) + ", байтов " + count + ")");
+        }
+        fPc = from + count;
     }
 
     private void doDb(@NotNull final Stmt stmt) {
@@ -798,12 +1031,12 @@ public final class Asm8080 {
             case ADDR:
                 expectArgs(stmt, 1);
                 bytes.add(op.fBase);
-                putWord(bytes, evalAddress(args.get(0), stmt.fLine));
+                putWord(bytes, evalAddress(noString(args.get(0), stmt), stmt.fLine));
                 break;
 
             case RST: {
                 expectArgs(stmt, 1);
-                final int n = eval(args.get(0), stmt.fLine);
+                final int n = eval(noString(args.get(0), stmt), stmt.fLine);
                 if (n < 0 || n > 7) {
                     throw new AsmError(stmt.fLine, "RST: номер вне 0..7: " + n);
                 }
@@ -814,7 +1047,7 @@ public final class Asm8080 {
             case PORT:
                 expectArgs(stmt, 1);
                 bytes.add(op.fBase);
-                bytes.add(evalByte(args.get(0), stmt.fLine));
+                bytes.add(evalByte(noString(args.get(0), stmt), stmt.fLine));
                 break;
 
             default:
@@ -828,6 +1061,19 @@ public final class Asm8080 {
             throw new AsmError(stmt.fLine, stmt.fOpcode + ": ждал " + count +
                     " операндов, есть " + stmt.fArgs.size());
         }
+    }
+
+    /**
+     * Строковый литерал в операнде команды запрещён: в {@code DB} это строка,
+     * а в адресе/порте/номере вектора он молча превратился бы в код символа.
+     */
+    @NotNull
+    private String noString(@NotNull final String operand, @NotNull final Stmt stmt) {
+        final char head = operand.charAt(0);
+        if (head == '\'' || head == '\"') {
+            throw new AsmError(stmt.fLine, "строка в операнде " + stmt.fOpcode);
+        }
+        return operand;
     }
 
     /**
@@ -910,10 +1156,11 @@ public final class Asm8080 {
      * Вычисляет выражение с текущими символами. Значения — знаковый int;
      * диапазоны проверяют потребители ({@code DB}, адреса).
      *
-     * @throws AsmError при синтаксической ошибке; в строгом проходе и при
-     *                  неизвестном символе
+     * @throws AsmError при синтаксической ошибке, а в строгом проходе — и
+     *                  при неизвестном символе
      */
     private int eval(@NotNull final String expression, final int lineNo) {
+        fUnresolved = false;
         return new Expr(expression, lineNo, fPc).evaluate();
     }
 
@@ -951,37 +1198,78 @@ public final class Asm8080 {
 
     //=-= Вывод =-=
 
-    /** Записывает байты инструкции в образ (emit) или двигает счётчик. */
+    /**
+     * Записывает байты инструкции в образ (emit) или двигает счётчик.
+     *
+     * <p>Повторная запись уже занятого адреса (вернулись {@code ORG} на метку,
+     * написанную выше) не отвергается — так собираются исходники с обратным
+     * {@code ORG} на начало, — но в листинге строка помечается предупреждением:
+     * молча затирать байты нельзя, иначе ошибка исходника не видна вовсе.</p>
+     */
     private void write(@NotNull final Stmt stmt, @NotNull final List<Integer> bytes) {
-        if (fEmit) {
-            for (final int b : bytes) {
-                fImage.put(fPc & 0xFFFF, b & 0xFF);
-                fPc++;
-            }
-            addListing(fPc - bytes.size(), bytes, stmt);
-        } else {
-            fPc += bytes.size();
+        final int start = fPc;
+        advance(start, bytes.size(), stmt.fLine);
+        if (bytes.isEmpty()) {
+            return;
         }
+        if (fOrigin > start || fOrigin < 0) {
+            fOrigin = start;
+        }
+        if (fEmit) {
+            final int overwritten = firstOverwritten(start, bytes.size());
+            for (int i = 0; i < bytes.size(); i++) {
+                fImage.put(start + i, bytes.get(i) & 0xFF);
+            }
+            addListing(start, bytes, stmt, overwritten);
+        }
+    }
+
+    /**
+     * Первый адрес из диапазона, уже занятый байтом прошлой записи.
+     *
+     * @param start начало диапазона
+     * @param count длина диапазона
+     * @return адрес перезаписи или -1, если диапазон свободен
+     */
+    private int firstOverwritten(final int start, final int count) {
+        for (int address = start; address < start + count; address++) {
+            if (fImage.containsKey(address)) {
+                return address;
+            }
+        }
+        return -1;
     }
 
     /** Добавляет строку листинга. Адрес {@code -1} означает «адреса нет». */
     private void addListing(final int address, @Nullable final List<Integer> bytes, @NotNull final Stmt stmt) {
-        String bytesText = "";
+        addListing(address, bytes, stmt, -1);
+    }
+
+    /**
+     * Добавляет строку листинга с необязательной пометкой о перезаписи адреса.
+     *
+     * @param overwritten первый перезаписанный адрес или -1
+     */
+    private void addListing(final int address, @Nullable final List<Integer> bytes,
+                            @NotNull final Stmt stmt, final int overwritten) {
+        final String note = overwritten < 0
+                ? ""
+                : " ;!!! перезапись " + String.format("%04Xh", overwritten & 0xFFFF);
         if (bytes == null) {
-            bytesText = "";
-        } else {
-            final StringBuilder sb = new StringBuilder();
-            for (final int b : bytes) {
-                if (sb.length() > 0) {
-                    sb.append(' ');
-                }
-                sb.append(String.format("%02X", b & 0xFF));
-            }
-            bytesText = sb.toString();
+            fListing.add(formatListing(address, "", stmt) + note);
+            return;
         }
-        if (bytes != null && bytes.size() > LISTING_BYTES) {
+        final StringBuilder sb = new StringBuilder();
+        for (final int b : bytes) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format("%02X", b & 0xFF));
+        }
+        final String bytesText = sb.toString();
+        if (bytes.size() > LISTING_BYTES) {
             final int cut = LISTING_BYTES * 3 - 1;
-            fListing.add(formatListing(address, bytesText.substring(0, cut), stmt));
+            fListing.add(formatListing(address, bytesText.substring(0, cut), stmt) + note);
             for (int from = LISTING_BYTES; from < bytes.size(); from += LISTING_BYTES) {
                 final int to = Math.min(from + LISTING_BYTES, bytes.size());
                 final StringBuilder tail = new StringBuilder();
@@ -994,7 +1282,7 @@ public final class Asm8080 {
                 fListing.add(String.format("      %-23s %5d", tail, stmt.fLine));
             }
         } else {
-            fListing.add(formatListing(address, bytesText, stmt));
+            fListing.add(formatListing(address, bytesText, stmt) + note);
         }
     }
 
@@ -1095,7 +1383,7 @@ public final class Asm8080 {
     private void define(@NotNull final String name, final int value, final int lineNo) {
         final Integer old = fSymbols.get(name);
         if (old != null && !fStrict && old != value) {
-            // промежуточный раунд: значение ещё уточняется, перезапись допустима
+            // Промежуточный раунд: значение ещё уточняется, перезапись допустима.
             fSymbols.put(name, value);
             return;
         }
@@ -1107,15 +1395,27 @@ public final class Asm8080 {
 
     /** Собирает непрерывный бинарный образ, проверяя дыры вне резерва DS. */
     private byte[] buildBlob() {
-        if (fImage.isEmpty()) {
+        if (fImage.isEmpty() && fReserved.isEmpty()) {
             fErrors.add("образ не заполнялся");
             return new byte[0];
         }
-        final int low = fImage.firstKey();
-        final int high = fImage.lastKey();
+        // Резерв DS тоже задаёт границы образа: иначе хвост, состоящий только
+        // из DS-зон, считался бы за концом образа и терялся молча.
+        int low = fOrigin;
+        int high = Integer.MIN_VALUE;
+        if (!fImage.isEmpty()) {
+            high = fImage.lastKey();
+        }
+        for (final int[] range : fReserved) {
+            high = Math.max(high, range[0] + range[1] - 1);
+        }
+        if (high > 0xFFFF) {
+            fErrors.add("адрес " + fmtHex(high) + " выходит за 64 КБ (начало " + fmtHex(low) + ")");
+            return new byte[0];
+        }
         final byte[] blob = new byte[high - low + 1];
 
-        // индекс зарезервированных диапазонов
+        // Индекс зарезервированных диапазонов.
         boolean[] reserved = new boolean[blob.length];
         for (final int[] range : fReserved) {
             final int from = Math.max(range[0], low);
@@ -1125,7 +1425,7 @@ public final class Asm8080 {
             }
         }
 
-        // дыры: диапазоны адресов без байтов и вне DS-резерва
+        // Дыры: диапазоны адресов без байтов и вне DS-резерва.
         final List<int[]> holes = new ArrayList<>();
         int holeStart = -1;
         for (int a = low; a <= high; a++) {
@@ -1180,7 +1480,11 @@ public final class Asm8080 {
         }
     }
 
-    private static final class UsageError extends RuntimeException {
+    /**
+     * Отказ чтения параметров или исходника: текст сообщения годен для
+     * печати пользователю как есть.
+     */
+    public static final class UsageError extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
 
@@ -1298,13 +1602,15 @@ public final class Asm8080 {
         /**
          * Число или идентификатор.
          *
-         * <p>Формы чисел — как в TASM (docs/TASM, функция Digit): десятичная,
-         * десятичная с суффиксом {@code D}/{@code d}, шестнадцатеричная
-         * с обязательным суффиксом {@code h}/{@code H} и двоичная с суффиксом
-         * {@code b}/{@code B} (только цифры 0/1). Суффикс {@code h} проверяется
-         * первым, поэтому {@code 0BH} остаётся шестнадцатеричным числом.
-         * Лексемы, начинающиеся с цифры, метками быть не могут — новые суффиксы
-         * только расширяют приём (раньше такие слова давали «неизвестный символ»).</p>
+         * <p>Формы чисел — как в TASM: десятичная (с суффиксом {@code D}),
+         * шестнадцатеричная (с суффиксом {@code h}) и двоичная (с суффиксом
+         * {@code b}, только цифры 0/1). Суффикс {@code h} проверяется первым,
+         * поэтому {@code 0BH} остаётся шестнадцатеричным числом.</p>
+         *
+         * <p>Суффикс {@code b} не отнимается у десятичного числа с цифрами
+         * сверх 0/1: {@code 13d,1b,3} — это 1 в списке {@code DB}, а не битая
+         * запись. Поэтому двоичный разбор принимается только когда весь
+         * остаток слова состоит из 0 и 1.</p>
          */
         @NotNull
         private Object parseAtom(@NotNull final String word) {
@@ -1315,7 +1621,7 @@ public final class Asm8080 {
             if ((last == 'h' || last == 'H') && word.length() >= 2 && isHexDigits(word.substring(0, word.length() - 1))) {
                 return Integer.parseInt(word.substring(0, word.length() - 1), 16);
             }
-            if (last == 'b' || last == 'B') {
+            if ((last == 'b' || last == 'B') && word.length() >= 2) {
                 final String digits = word.substring(0, word.length() - 1);
                 if (isBinaryDigits(digits)) {
                     if (digits.length() > 31) {
@@ -1341,19 +1647,23 @@ public final class Asm8080 {
                     return reserved;
                 }
                 if (fStrict) {
+                    if (fEquLabels.contains(word)) {
+                        throw new AsmError(fLine, "цикл или неразрешимая ссылка в EQU " + word,
+                                AsmError.KIND_UNKNOWN_SYMBOL);
+                    }
                     throw new AsmError(fLine, "неизвестный символ '" + word + "'", AsmError.KIND_UNKNOWN_SYMBOL);
                 }
+                fUnresolved = true;
                 return 0;
             }
             return symbol;
         }
 
         /**
-         * Зарезервированные сокращения встроенных ассемблеров RAMFOS:
-         * {@code C<xx>} — подпрограммы монитора (0C800h + xxh),
-         * {@code T<xx>} — функции ОС RAM-диска (0F800h + xxh);
-         * xx — ровно две шестнадцатеричные цифры (как принято в RAMFOS).
-         * Действуют, только если такое имя не определено меткой/EQU.
+         * Зарезервированные сокращения ассемблеров RAMFOS: {@code C<xx>} —
+         * подпрограммы монитора (0C800h + xxh), {@code T<xx>} — функции ОС
+         * RAM-диска (0F800h + xxh), xx — ровно две hex-цифры. Действуют, только
+         * если имя не определено меткой или EQU.
          */
         @Nullable
         private Integer reservedAddress(@NotNull final String word) {
@@ -1464,15 +1774,34 @@ public final class Asm8080 {
                     value *= unary();
                 } else if (isOperator(token, "/")) {
                     fPos++;
-                    value /= unary();
+                    value = divide(value, unary());
                 } else if (isOperator(token, "MOD")) {
                     fPos++;
-                    value %= unary();
+                    value = modulo(value, unary());
                 } else {
                     break;
                 }
             }
             return value;
+        }
+
+        /** Деление с диагностикой вместо ArithmeticException. */
+        private int divide(final int dividend, final int divisor) {
+            if (divisor == 0) {
+                throw error("деление на ноль в '" + fSrc + "'");
+            }
+            if (dividend == Integer.MIN_VALUE && divisor == -1) {
+                throw error("переполнение при делении в '" + fSrc + "'");
+            }
+            return dividend / divisor;
+        }
+
+        /** Остаток от деления: то же, что {@link #divide}, для MOD. */
+        private int modulo(final int dividend, final int divisor) {
+            if (divisor == 0) {
+                throw error("деление на ноль в '" + fSrc + "'");
+            }
+            return dividend % divisor;
         }
 
         private int unary() {
