@@ -16,52 +16,7 @@ import java.util.Map;
  * @author AVSh
  */
 public final class AsmOpTable {
-
-    /** Формы операндов команд процессора i8080. */
-    enum Form {
-        /** Без операндов: NOP, RLC, ..., HLT, EI, DI, XCHG, XTHL, SPHL, PCHL. */
-        NONE,
-        /** АЛУ с регистром: ADD/ADC/SUB/SBB/ANA/XRA/ORA/CMP r — base | r. */
-        ALU_R,
-        /** АЛУ с непосредственным байтом: ADI/ACI/SUI/SBI/ANI/XRI/ORI/CPI n. */
-        ALU_I,
-        /** MOV d,s — 0x40 | d&lt;&lt;3 | s. */
-        MOV,
-        /** MVI r,n — 0x06 | r&lt;&lt;3, imm8. */
-        MVI,
-        /** LXI rp,d16 — 0x01 | rp&lt;&lt;4, lo, hi. */
-        LXI,
-        /** STAX/LDAX rp(B,D) — base | rp&lt;&lt;4. */
-        RP_BD,
-        /** INX/DCX/DAD rp(B,D,H,SP) — base | rp&lt;&lt;4. */
-        RP16,
-        /** PUSH/POP rp(B,D,H,PSW) — base | rp&lt;&lt;4. */
-        RP2,
-        /** INR/DCR r(M допустим) — 0x04/0x05 | r&lt;&lt;3. */
-        INC_DEC,
-        /** Трёхбайтовая команда с адресом: JMP/CALL/Jcc/Ccc/STA/LDA/SHLD/LHLD. */
-        ADDR,
-        /** Условный возврат: RNZ..RM — 0xC0 | cc&lt;&lt;3. */
-        RET_CC,
-        /** RST n (n = 0..7) — 0xC7 | n&lt;&lt;3. */
-        RST,
-        /** Ввод-вывод: IN/OUT n — base, imm8. */
-        PORT
-    }
-
-    /** Запись таблицы: форма операндов и базовый байт кода. */
-    static final class Op {
-        final Form fForm;
-        final  int fBase;
-
-        Op(final Form form, final int base) {
-            fForm = form;
-            fBase = base;
-        }
-    }
-
-    private static final String[] CONDS = {"NZ", "Z", "NC", "C", "PO", "PE", "P", "M"};
-
+    private static final     String[]    CONDS = {"NZ", "Z", "NC", "C", "PO", "PE", "P", "M"};
     private static final Map<String, Op> TABLE = new HashMap<>();
 
     static {
@@ -124,6 +79,10 @@ public final class AsmOpTable {
         put("LHLD", Form.ADDR, 0x2A);
     }
 
+    private AsmOpTable() {
+        throw new IllegalStateException("util class");
+    }
+
     private static void put(final String mnemonic, final Form form, final int base) {
         TABLE.put(mnemonic, new Op(form, base));
     }
@@ -136,10 +95,7 @@ public final class AsmOpTable {
      */
     @Nullable
     static Op get(final @Nullable String mnemonic) {
-        if ((mnemonic == null) || mnemonic.isEmpty()) {
-            return null;
-        }
-        return TABLE.get(mnemonic.toUpperCase());
+        return (mnemonic == null) || mnemonic.isEmpty() ? null : TABLE.get(mnemonic.toUpperCase());
     }
 
     /**
@@ -150,13 +106,49 @@ public final class AsmOpTable {
      * @return true = слово занято командой/директивой, меткой быть не может
      */
     static boolean isReservedWord(final @Nullable String word) {
-        if ((word == null) || word.isEmpty()) {
-            return false;
-        }
-        return TABLE.containsKey(word.toUpperCase());
+        return (word != null) && !word.isEmpty() && TABLE.containsKey(word.toUpperCase());
     }
 
-    private AsmOpTable() {
-        throw new IllegalStateException("util class");
+    /** Формы операндов команд процессора i8080. */
+    enum Form {
+        /** Без операндов: NOP, RLC, ..., HLT, EI, DI, XCHG, XTHL, SPHL, PCHL. */
+        NONE,
+        /** АЛУ с регистром: ADD/ADC/SUB/SBB/ANA/XRA/ORA/CMP r — base | r. */
+        ALU_R,
+        /** АЛУ с непосредственным байтом: ADI/ACI/SUI/SBI/ANI/XRI/ORI/CPI n. */
+        ALU_I,
+        /** MOV d,s — 0x40 | d&lt;&lt;3 | s. */
+        MOV,
+        /** MVI r,n — 0x06 | r&lt;&lt;3, imm8. */
+        MVI,
+        /** LXI rp,d16 — 0x01 | rp&lt;&lt;4, lo, hi. */
+        LXI,
+        /** STAX/LDAX rp(B,D) — base | rp&lt;&lt;4. */
+        RP_BD,
+        /** INX/DCX/DAD rp(B,D,H,SP) — base | rp&lt;&lt;4. */
+        RP16,
+        /** PUSH/POP rp(B,D,H,PSW) — base | rp&lt;&lt;4. */
+        RP2,
+        /** INR/DCR r(M допустим) — 0x04/0x05 | r&lt;&lt;3. */
+        INC_DEC,
+        /** Трёхбайтовая команда с адресом: JMP/CALL/Jcc/Ccc/STA/LDA/SHLD/LHLD. */
+        ADDR,
+        /** Условный возврат: RNZ..RM — 0xC0 | cc&lt;&lt;3. */
+        RET_CC,
+        /** RST n (n = 0..7) — 0xC7 | n&lt;&lt;3. */
+        RST,
+        /** Ввод-вывод: IN/OUT n — base, imm8. */
+        PORT
+    }
+
+    /** Запись таблицы: форма операндов и базовый байт кода. */
+    static final class Op {
+        final Form fForm;
+        final  int fBase;
+
+        Op(final Form form, final int base) {
+            fForm = form;
+            fBase = base;
+        }
     }
 }
