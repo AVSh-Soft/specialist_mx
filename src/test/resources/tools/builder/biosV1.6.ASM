@@ -86,7 +86,7 @@ dpbD:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
 
 banner:    DB    1Fh,0Ah,7Fh
            DB    '  56k  CP/M-80  V2.2  ',7Fh,0Dh,0Ah
-           DB    '----- Bios V1.05 -----',0Dh,0Ah
+           DB    '----- Bios V1.06 -----',0Dh,0Ah
            DB    ' Designed by Shevtsov ',0Dh,0Ah
            DB    '       *AVSh*       ',0Dh,0Ah,0h
 
@@ -128,8 +128,9 @@ seldsk:    MOV   A,C
            INR   B
            CNZ   dlogin
            POP   H
-           RZ
-;Отказ выбора: HL=0, ячейка текущего диска (0004h) обнуляется.
+           RZ    ;Успех: HL - адрес DPH (Z взведён в logok)
+;Отказ выбора: провал в selfail - HL=0 и сброс ячейки текущего диска (0004h),
+;по HL=0 BDOS даёт "Select fail". Достигается и при номере диска вне 0..3.
 selfail:   XRA   A
            MOV   H,A
            MOV   L,A
@@ -141,9 +142,10 @@ setsec:    MOV   A,C
            RET
 
 ;Логин диска: сброс кэша отложенной записи (flush), чтение первого
-;сектора системной дорожки в cache (при ошибке - повтор с другой
-;стороной: +40h к селектору). Проверка КС системного блока - sumloop,
-;при успехе - logok.
+;сектора системной дорожки в cache. При ошибке - повтор с +40h к
+;селектору: по drvsel это бит 6, то есть переход в одинарную плотность
+;(порт FFF1), а не выбор второй стороны (бит 4, порт FFF2). Проверка
+;КС системного блока - sumloop, при успехе - logok.
 dlogin:    PUSH  H
            CALL  flush
            POP   H
@@ -190,6 +192,11 @@ logcont:   LXI   H,dscptr
            LXI   H,cache
            CALL  rdsect
            JNZ   logfail
+;windsk берётся из дескриптора (selcopy): его база 10h..13h, поэтому сразу после логина
+;он не равен curdsk и первое чтение записи промахивается по окну. Правка 'LDA curdsk'
+;проверялась живым прогоном 2026-12-10 (дампы состояния и счётчик вызовов fillwin):
+;число перевыборок окна совпало с оригиналом и на старте, и при переключении дисков,
+;поэтому оставлен оригинальный адрес - менять нечего.
 logwin:    LDA   selcopy
            STA   windsk
            XRA   A
@@ -778,6 +785,7 @@ coldboot:  DI
            LXI   SP,80h
            CALL  initvar
            XRA   A
+           STA   adriobyte ;3h - сброс IOBYTE только здесь, см. initvar
            STA   adrcurdrv ;4h
            LXI   H,xtramp
            LXI   D,xpage   ;0FFC0h
@@ -897,14 +905,16 @@ setdma:    MOV   L,C
            SHLD  curdma
            RET
 
-;Сброс переменных: флаги логина всех дисков (logA, logB..logD) и
-;IOBYTE (0003h) обнуляются - при следующем SELECT будет пере-логин.
+;Сброс переменных: флаги логина всех дисков (logA, logB..logD) обнуляются -
+;при следующем SELECT будет пере-логин.
+;IOBYTE (0003h) здесь не трогается: процедуру вызывает и warmboot, а на warmboot
+;через нулевую страницу уходит каждое завершение программы (функция 0 и CTRL-C).
+;По CP/M 2.2 IOBYTE переживает тёплый старт, обнуляет его только холодный.
 initvar:   XRA   A
            STA   logA
            STA   logB
            STA   logC
            STA   logD
-           STA   adriobyte ;3h
            RET
 
 ;LISTST: опрос готовности принтера (prnin бит 6) с таймаутом
@@ -1157,9 +1167,18 @@ listexit:  POP   PSW
            RET
 
 ;SECTRAN: байт из таблицы BC+DE (xlttbl - тождественная 01h..28h).
-sectran:   XCHG
+;DE = 0000h означает 'таблицы нет': по контракту CP/M 2.2 возвращаем тождественное
+;отображение (HL = C). Без проверки прямой вызов из резидентной программы читал
+;байт нулевой страницы по адресу BC и возвращал мусор вместо номера сектора.
+sectran:   MOV   A,D
+           ORA   E
+           JZ    notran
+           XCHG
            DAD   B
            MOV   L,M
+           MVI   H,0h
+           RET
+notran:    MOV   L,C
            MVI   H,0h
            RET
 

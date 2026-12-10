@@ -30,7 +30,7 @@ import java.util.Arrays;
  *         байты за его концом не затираются - это задокументированное
  *         поведение сборщика;</li>
  *     <li>хвост биоса в резерве {@code DS} не теряется;</li>
- *     <li>сборка без явного биоса: ресурсный biosV1.5.ASM ложится дословно,
+ *     <li>сборка без явного биоса: ресурсный biosV1.6.ASM ложится дословно,
  *         отчёт называет источник;</li>
  *     <li>отказы: биос ниже читаемого окна, отсутствующий файл, ошибки
  *         трансляции; испорченный заголовок базы - нулевая зона загрузчика
@@ -295,14 +295,14 @@ public final class CpmImageBuilderSelfTest {
     }
 
     /**
-     * Сборка без явного биоса: ресурсный {@code biosV1.5.ASM} из каталога
+     * Сборка без явного биоса: ресурсный {@code biosV1.6.ASM} из каталога
      * сборщика ложится дословно, отчёт называет источник.
      */
     private static void resourceBios() throws IOException {
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-res-", ".odi");
         final String report = CpmImageBuilder.buildSystem(out.toFile());
         final byte[] image = Files.readAllBytes(out);
-        final Asm8080.Result bios = assemble(BUILDER_DIR + "/biosV1.5.ASM");
+        final Asm8080.Result bios = assemble(BUILDER_DIR + "/biosV1.6.ASM");
         final int biosOffset = bios.getOrigin() - SYSTEM_BASE;
         check(image.length == 819_200, "ресурсная сборка - полная дискета 800К");
         zoneEqualsExact(image, bios.getImage(), biosOffset,
@@ -310,7 +310,7 @@ public final class CpmImageBuilderSelfTest {
                 "ресурсный биос лёг дословно (" + Integer.toHexString(bios.getOrigin())
                         + "h.." + Integer.toHexString(
                                 bios.getOrigin() + bios.getImage().length - 1) + "h)");
-        check(report.contains("биос (biosV1.5.ASM):"), "отчёт называет источник биоса");
+        check(report.contains("биос (biosV1.6.ASM):"), "отчёт называет источник биоса");
         Files.deleteIfExists(out);
     }
 

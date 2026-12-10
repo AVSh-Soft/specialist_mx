@@ -51,8 +51,8 @@ public final class CpmImageBuilder {
     private static final String CURSOR_SOURCE = "Cursor.ASM" ;
     private static final String BOOT22_SOURCE = "boot2.2.ASM";
 
-    /** Ресурсный биос по умолчанию (SGcpm1.4; баннер внутри - Bios V1.05). */
-    private static final String BIOS_SOURCE   = "biosV1.5.ASM";
+    /** Ресурсный биос по умолчанию (SGcpm1.4; баннер внутри - Bios V1.06). */
+    private static final String BIOS_SOURCE   = "biosV1.6.ASM";
 
     /** Ключ CLI режима фрагмента: результат - только системная зона. */
     private static final String FRAGMENT_KEY = "--fragment";
