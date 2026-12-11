@@ -1,3 +1,12 @@
+кусок
+coldboot:  DI
+           LXI   SP,80h
+           CALL  initvar
+           XRA   A
+           STA   ldtries
+           XRA   A
+
+
 
 1. Критичные и потенциально опасные места в biosV1.6.ASM
 

@@ -90,7 +90,6 @@ banner:    DB    1Fh,0Ah,7Fh
            DB    ' Designed by Shevtsov ',0Dh,0Ah
            DB    '       *AVSh*       ',0Dh,0Ah,0h
 
-
 home:      MVI   C,0h
 settrk:    MOV   A,C
            STA   curtrk
@@ -131,10 +130,16 @@ seldsk:    MOV   A,C
            RZ    ;Успех: HL - адрес DPH (Z взведён в logok)
 ;Отказ выбора: провал в selfail - HL=0 и сброс ячейки текущего диска (0004h),
 ;по HL=0 BDOS даёт "Select fail". Достигается и при номере диска вне 0..3.
+;Сброс dirty - страховка: живой отказ логина идёт через dlogin, который первым
+;делом зовёт flush, а тот снимает dirty на входе. Здесь окно снимается для пути
+;"привод вне 0..3" и прямых вызовов seldsk - иначе пережившее отказ окно следующий
+;удачный flush дописал бы на другой носитель (датчика смены диска в машине нет).
+;Возврат прежний: STA не меняет ни A=0, ни HL=0.
 selfail:   XRA   A
            MOV   H,A
            MOV   L,A
-           STA   adrcurdrv ;4h
+           STA   adrcurdrv
+           STA   dirty
            RET
 
 setsec:    MOV   A,C
@@ -227,6 +232,10 @@ logok:     POP   H
            PUSH  H
            LDA   cursel
            ORI   10h
+;Бит 6 (одинарная плотность, её dlogin добирает на второй попытке) в дескриптор
+;не пишется: плотность задаёт очередной drvsel, а оставленный бит расходился бы с
+;защёлкой FFF1. Маска 3Fh сохраняет флаг логина (бит 4).
+           ANI   3Fh
            MOV   M,A
            INX   H
            MVI   M,0FFh
@@ -282,8 +291,11 @@ flush:     LDA   dirty
            SHLD  winptr
 flushlp:   LXI   H,dscptr
            CALL  seekcmd
+;Отказ записи прерывает сброс сразу: код уже в dskerr, а продолжение
+;перебора окна потеряло бы его - следующий удачный phywr записал бы туда 0.
 flushby:   LHLD  winptr
            CALL  phywr
+           RNZ
            XCHG
            SHLD  winptr
            LXI   H,reccount
@@ -297,9 +309,7 @@ flushby:   LHLD  winptr
            LDA   winptr+1h
            CPI   0EFh
            JC    flushnx
-           MVI   A,0FFh
-           STA   dskerr
-           RET
+           JMP   winderr
 
 flushnx:   LXI   H,winrec
            MOV   A,M
@@ -313,12 +323,20 @@ flushnx:   LXI   H,winrec
            STA   fdcsec
            JMP   flushby
 
+;Сброс кэша переходил через дорожку без границы вовсе: за последним
+;цилиндром ВГ93 клампит дорожку, и остаток окна дописался бы поверх него.
 flushtr:   LDA   winpos
            INR   A
            STA   winpos
            MVI   A,01h
            STA   winpos+1h
            CALL  winmath
+           LHLD  dscptr
+           LXI   D,0FFFAh
+           DAD   D
+           LDA   winbeg
+           CMP   M
+           JP    winderr
            JMP   flushlp
 
 ;Позиционирование и команда ВГ93 по дескриптору [dscptr]: равные
@@ -470,12 +488,12 @@ phyrdb:    STA   cpuhold
            MOV   A,D
            ORA   E
            JNZ   phyrdb
-           CALL  waitdrq
+           CALL  wtbusy
            RET
 
-;Запись физического сектора (400h): команда 0A4h; DRQ опрашивается
-;по статусу fdccsr, на каждый байт - строб FFF0 и перенос из памяти
-;по HL в fdctrk.
+;Запись физического сектора (400h): команда 0A4h; начало потока ждёт
+;взведения BUSY (бит 0 статуса fdccsr), на каждый байт - строб FFF0 и
+;перенос из памяти по HL в fdctrk.
 phywr:     CALL  dready
            RNZ
            DI
@@ -484,9 +502,9 @@ phywr:     CALL  dready
            LXI   D,400h
            MVI   A,0A4h
            STA   fdccsr
-wrdrq:     LDA   fdccsr
+bsygo:     LDA   fdccsr
            RRC
-           JNC   wrdrq
+           JNC   bsygo
 phywrb:    STA   cpuhold
            MOV   A,M
            STAX  B
@@ -495,7 +513,7 @@ phywrb:    STA   cpuhold
            MOV   A,D
            ORA   E
            JNZ   phywrb
-           CALL  waitdrq
+           CALL  wtbusy
            XCHG
            JMP   rdexit
 
@@ -535,20 +553,26 @@ rdydone:   MOV   H,A
 
 forceint:  MVI   A,0D0h
 fdccmd:    CALL  fdcput
-;Ожидание DRQ с таймаутом 65536 итераций (счётчик BC); при
-;истечении dskerr := 80h - зависший DRQ не должен крутить цикл вечно.
-waitdrq:   PUSH  B
+;Force Interrupt и любая команда ВГ93 по A: после записи команды - ожидание
+;завершения. Провал сюда намеренный: ВГ93 отвергает запись команды во время
+;BUSY, поэтому без ожидания следующая команда (вторая Restore из серии в
+;dlogin, Seek перед чтением сектора) была бы отброшена и потерялась.
+;Ожидание снятия BUSY (бит 0 статуса ВГ93; бит 1 - общий "индекс/DRQ", он
+;тут ни при чём) с таймаутом 65536 итераций (счётчик BC); при истечении
+;dskerr := 80h - зависший контроллер не должен крутить цикл вечно. BC
+;вызывающего сохраняется: счётчики повтора (rdretry, restser) живут в B.
+wtbusy:    PUSH  B
            LXI   B,0h
-drqlp:     LDA   fdccsr
+busylp:    LDA   fdccsr
            RRC
-           JNC   drqout
+           JNC   busydne
            DCX   B
            MOV   A,B
            ORA   C
-           JNZ   drqlp
+           JNZ   busylp
            MVI   A,80h
            STA   dskerr
-drqout:    POP   B
+busydne:   POP   B
            RET
 
 fdcput:    STA   fdccsr
@@ -580,6 +604,8 @@ movblk:    MOV   A,B
 ;пересборка окна; иначе поиск окна (findrec): попадание (Z) - копия
 ;128 байтов из кэша по DMA-адресу (cp128), промах - сброс отложенной
 ;записи (flush), заполнение окна двумя секторами (fillwin) и повтор.
+;Отказ fillwin - ошибка вызова: без проверки read крутил бы перевыборку окна
+;бесконечно (недоступная дорожка или сектор дают промах при тех же curtrk).
 read:      LDA   dskerr
            ORA   A
            JNZ   rdreload
@@ -592,6 +618,7 @@ rdreload:  LHLD  dscptr
            POP   H
            SHLD  dscptr
            CALL  fillwin
+           RNZ
            JMP   rdagain
 
 cp128:     LXI   H,cache
@@ -606,6 +633,14 @@ cp128:     LXI   H,cache
            MVI   A,40h
            CALL  cpwords
            LDA   dskerr
+           ORA   A
+           RET
+
+;Общий отказ окна кэша: код в dskerr, A ненулевое - вызывающий (read/write)
+;отдаёт это BDOS как ошибку. ORA A обязателен: входы идут после CPI/CMP, которые
+;при равенстве оставляют Z, и отказ выглядел бы успехом.
+winderr:   MVI   A,0FFh
+           STA   dskerr
            ORA   A
            RET
 
@@ -633,15 +668,16 @@ fillin:    LHLD  winptr
            LXI   H,reclimit
            LDA   recstep
            ADD   M
+;Окно собрано, когда reclimit дошёл ровно до 10h (два сектора по 8 записей):
+;RP - успех со взведённым Z, его смотрит RNZ вызывающего, поэтому recstep обязан
+;доводить сумму до 10h без перелёта.
            MOV   M,A
            CPI   10h
            RP
            LDA   winptr+1h
            CPI   0EFh
            JC    fillnx
-           MVI   A,0FFh
-           STA   dskerr
-           RET
+           JMP   winderr
 
 fillnx:    LXI   H,winrec
            MOV   A,M
@@ -666,7 +702,9 @@ filltr:    LDA   winpos
            DAD   D
            LDA   winbeg
            CMP   M
-           RP
+;Окно ушло за записями последнего цилиндра: отказ с кодом, иначе read
+;повторял бы перевыборку окна до бесконечности.
+           JP    winderr
            JMP   fillout
 
 ;Поиск записи в окне кэша: диск, дорожка, позиция записи.
@@ -729,7 +767,7 @@ cpwloop:   POP   D
 ;WRITE CP/M-записи: окно ищется поиском (findrec); попадание и промах
 ;сходятся на копию 128 байтов из DMA в кэш (wraddr/wrcopy, признак
 ;изменённости dirty := FF). Немедленный сброс кэша на диск (flush) -
-;только для записи типа 1 (каталог).
+;только для записи типа 1 (каталог). Отказ fillwin - ошибка вызова, как в read.
 write:     MOV   A,C
            STA   rectype
 wragain:   LXI   H,windsk
@@ -742,6 +780,7 @@ wragain:   LXI   H,windsk
            SHLD  windsc
            SHLD  dscptr
            CALL  fillwin
+           RNZ
            JMP   wragain
 
 wrtail:    CALL  wraddr
@@ -778,18 +817,19 @@ wrcopy:    MVI   A,0FFh
            RET
 
 ;Холодный старт: SP=80h, сброс переменных (initvar), установка
-;трамплина обмена страниц (15 байтов xtramp в 0FFC0h), начальная
+;трамплина обмена страниц (xtramp в 0FFC0h), начальная
 ;настройка таймера ВИ53 (управление в FFEF, счётчики в
 ;FFEC..FFEE) и печать баннера banner.
 coldboot:  DI
            LXI   SP,80h
            CALL  initvar
            XRA   A
-           STA   adriobyte ;3h - сброс IOBYTE только здесь, см. initvar
-           STA   adrcurdrv ;4h
+           STA   ldtries
+           STA   adriobyte          ;3h - сброс IOBYTE только здесь, см. initvar
+           STA   adrcurdrv          ;4h
            LXI   H,xtramp
-           LXI   D,xpage   ;0FFC0h
-           MVI   B,0Fh
+           LXI   D,xpage            ;0FFC0h
+           MVI   B,xtrampend-xtramp ;было 0Fh при теле в 13 байтов
 cptramp:   MOV   A,M
            STAX  D
            INX   H
@@ -838,7 +878,7 @@ sysload:   MOV   A,D
            POP   B
            POP   D
            ORA   A
-           JNZ   warmboot
+           JNZ   ldfail
            DCR   B
            JZ    sysgo
            INR   D
@@ -850,10 +890,33 @@ sysload:   MOV   A,D
            CALL  settrk
            JMP   sysload
 
+;Отказ чтения системной области: прежний JNZ warmboot давал бесконечный тёплый
+;рестарт - баннер и перечитывание по кругу без сообщения о причине. До трёх попыток
+;печатается сообщение и делается тёплый старт (диск мог ещё не разогнаться), затем
+;останов. Initvar счётчик ldtries не обнуляет - иначе тот же тёплый старт обнулил бы
+;счёт; сброс в coldboot и в sysgo.
+ldfail:    LDA   ldtries
+           INR   A
+           STA   ldtries
+           CPI   04h
+           JNC   ldstop
+           LXI   H,msgboot
+           CALL  prtstr
+           JMP   warmboot
+ldstop:    LXI   H,msgbootf
+           CALL  prtstr
+;Печать один раз, далее переход на себя: prtstr внутри цикла забивал экран
+;повторами. HLT не делается - в этом эмуляторе он открывает окно отладчика.
+ldhalt:    JMP   ldhalt
+msgboot:   DB    0Dh,0Ah,'CP/M load error - retry',0Dh,0Ah,0h
+msgbootf:  DB    0Dh,0Ah,'CP/M load failed - halted',0Dh,0Ah,0h
+
 ;Система прочитана: векторы страницы 0 (0000h - тёплый вход,
 ;0005h - вход BDOS, 0001h/0006h - их адреса), DMA по умолчанию
 ;0080h (setdma) и подготовка автозапуска SUBMIT PROFILE (chkfile).
-sysgo:     MVI   A,0C3h
+sysgo:     XRA   A
+           STA   ldtries
+           MVI   A,0C3h
            STA   vecboot   ;0h
            STA   vecbdos   ;5h
            LXI   H,wboot   ;0DA03h
@@ -952,6 +1015,9 @@ contick:   DCX   B
            JNZ   const
            CALL  curtog
            LXI   B,200h
+;CONST: 0 - символа нет, 0FFh - есть (контракт CP/M 2.2). Признак readiness
+;берётся опросом RAMFOS, а сам символ при этом забирается в кольцо kbbuf,
+;следующий CONIN берёт его оттуда - предвыбор ввода, а не потеря.
 const:     LDA   waitkey
            ORA   A
            JNZ   conget
@@ -972,7 +1038,7 @@ conpoll:   MVI   A,1h
            LDA   kbcount
            ORA   A
            RZ
-           CMA
+           MVI   A,0FFh ; не ~kbcount: сравнивающий с FFh должен пройти
            RET
 
 conget:    MVI   A,2h
@@ -1184,21 +1250,23 @@ notran:    MOV   L,C
 
 ;Трамплин обмена страниц (копируется в 0FFC0h): код операции -
 ;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.
+;Длина - xtrampend-xtramp, сейчас 13 байтов; предел 16, дальше нельзя:
+;окно обмена занимает 32 байта (FFC0h..FFDFh), но под BIOS CP/M в нём
+;выделено только 16 - с 0FFD0h данные или код других программ.
 xtramp:    STA   pagereg
            JMP   pageswp ;0D400h
            XRA   A
            STA   pageres
            JMP   ramret
+xtrampend:
 
 ;Выбор привода и стороны: FFF3 - физический привод (биты 1-2
 ;всегда 1 - так требуется доработкой контроллера, бит 0 - номер
 ;привода), FFF2 - сторона, FFF1 - плотность (D0 = 0 - двойная).
-;Тени sidshadow/drvshadow остались от удалённой подпрограммы замера оборотов Spd.
 drvsel:    PUSH  PSW
            ORI   6h
            ANI   7h
            STA   drvlatch
-           STA   drvshadow
            POP   PSW
            PUSH  PSW
            RRC
@@ -1207,7 +1275,6 @@ drvsel:    PUSH  PSW
            RRC
            CMA
            STA   sidlatch
-           STA   sidshadow
            POP   PSW
            PUSH  PSW
            RLC
@@ -1292,8 +1359,6 @@ xlttbl:    DB    01h,02h,03h,04h,05h,06h,07h,08h
            DB    19h,1Ah,1Bh,1Ch,1Dh,1Eh,1Fh,20h
            DB    21h,22h,23h,24h,25h,26h,27h,28h
 
-sidshadow: DB    0h
-drvshadow: DB    0h
 sndcoef:   DB    5h ;Коэффициент звука
 prnstat:   DB    0h ;Готовность принтера (инверсия, LISTST)
 kbcount:   DB    0h
@@ -1307,6 +1372,8 @@ spsave:    DW    0h
 kbchar:    DB    0h
 kbbuf:     DB    0h,0h,0h,0h,0h,0h,0h,0h ;Буфер клавиатуры
            DB    0h,0h,0h,0h,0h,0h,0h,0h
+;Счётчик подряд идущих неудачных загрузок системы (ldfail); сброс - coldboot и sysgo.
+ldtries:   DB    0h
 autoflg:   DB    0h
 fcbprof:   DB    0h,'PROFILE ???',0h
 fcbsubm:   DB    0h,'SUBMIT  COM',0h
