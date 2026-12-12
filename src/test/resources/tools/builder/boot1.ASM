@@ -1,5 +1,5 @@
-     ORG   0E420h
-;Загрузчик boot-сектора V1.1  *AVSh*
+;----------------------------------------------------------------------
+;Загрузчик boot-сектора V1.2  *AVSh*
 ; Первая ступень загрузки CP/M. Код лежит со смещения 20h образа диска
 ; (первые 32 байта - информационный заголовок с переходом на E420h) и
 ; исполняется из буфера E400 основной страницы: ПЗУ-загрузчик копирует
@@ -12,99 +12,122 @@
 ; Попытки: настройка и чтение по 6; при исчерпании - "Loading error !"
 ; средствами монитора основной страницы (0C818h - печать строки,
 ; 0C81Bh - ввод кода клавиши).
-     CALL  0C84Eh ;стереть экран (BIOS)
-;WE0 - настройка ВГ93: сторона 2, привод 1, SEEK на дорожку 1; после
-;команды проверка статуса (маска 10h - ошибка SEEK), неудача - er0.
-WE0: MVI   A,0E7h
-     STA   SID    ;защёлка стороны: вторая поверхность (бит 0)
-     MVI   A,04h
-     STA   0FFF3h ;привод 1 (биты 1-2 - доработка контроллера НГМД)
-     MVI   A,01h
-     STA   DAN    ;регистр данных: номер дорожки для SEEK
-     MVI   A,1Ch
-     CALL  KP0    ;команда SEEK
-     CALL  KV0
-     LDA   KOM
-     ANI   10h
-     JNZ   er0
-;WE1 - чтение записи: сектор 5h, команда 84h, буфер HL=0E800h;
-;PUSH H готовит вершину стека для выхода на следующую ступень.
-WE1: MVI   A,05h
-     STA   SEK
-     LXI   B,DAN    ;BC -> порт данных ВГ93
-     LXI   D,400h   ;длина потока - 1024 байта
-     LXI   H,0E800h ;буфер следующей ступени
-     PUSH  H
-     MVI   A,84h
-     CALL  KP0      ;команда чтения
-;LP0 - поток записи: строб 0FFF0h, байт DAN -> [HL].
-LP0: STA   0FFF0h
-     LDAX  B
-     MOV   M,A
-     INX   H
-     DCX   D
-     MOV   A,D
-     ORA   E
-     JNZ   LP0
-     CALL  KV0
-     POP   H   ;HL := E800h
-     LDA   KOM
-     ANI   18h ;ошибка чтения?
-     JNZ   er1
-     XTHL      ;вершина стека := E800h
-     RET       ;управление - следующей ступени
-;KP0 - выдать команду (A) и дождаться взведения BUSY (бит 0 статуса);
-;KV0 - дождаться окончания команды (BUSY=0).
-KP0: STA   KOM
-KP1: LDA   KOM
-     RRC
-     JNC   KP1
-     RET
-KV0: LDA   KOM
-     RRC
-     JC    KV0
-     RET
-;er0 - сбой настройки: попытка-- (DF0); при исчерпании - qut, иначе
-;RESTORE (команда 0) и повтор настройки.
-er0: LDA   DF0
-     DCR   A
-     STA   DF0
-     JZ    qut
-     XRA   A
-     CALL  KP0
-     CALL  KV0
-     JMP   WE0
-;er1 - сбой чтения: попытка-- (DF1); при исчерпании - qut, иначе повтор
-;чтения (стек за попытку подрастает на слово - неважно, следующие
-;ступени ставят свой SP).
-er1: LDA   DF1
-     DCR   A
-     STA   DF1
-     JZ    qut
-     JMP   WE1
-;qut/qu1 - попытки исчерпаны: сообщение монитором, ожидание клавиши;
-;ESC - выход в ПЗУ (RET), иная клавиша - очистка сообщения,
-;попытки:=6,6 и рестарт с настройки.
-qut: LXI   H,TXT
-     CALL  0C818h
-qu1: CALL  0C81Bh
-     CPI   0FFh
-     JZ    qu1
-     CPI   1Bh
-     RZ       ;ESC - выйти
-     LXI   H,TX1
-     CALL  0C818h
-     MVI   A,06h
-     STA   DF0
-     MVI   A,06h
-     STA   DF1
-     JMP   WE0
-TXT: DB    7h,8Ah,1Bh,59h,2Bh,37h,' Loading error ! ',8Ah,0h
-TX1: DB    1Bh,59h,2Bh,37h,'                 ',0h
-DF0: DB    6h ;остаток попыток настройки
-DF1: DB    6h ;остаток попыток чтения
+;----------------------------------------------------------------------
+                  ORG   0E420h
+
+                  CALL  C4E ;стереть экран
+
+;FdcSetup - настройка ВГ93: сторона 2, привод A, SEEK на дорожку 1; после
+;команды проверка статуса (маска 10h - ошибка SEEK), неудача - RetrySetup.
+FdcSetup:         MVI   A,04h
+                  STA   drvLatch   ;привод A и отключение SIDE2-MOTOR
+                  MVI   A,01h
+                  STA   sidLatch   ;вторая сторона диска
+                  STA   fdcData    ;и первая дорожка
+                  MVI   A,1Ch
+                  CALL  SendCom    ;команда SEEK
+                  CALL  WaitCom
+                  LDA   fdcCSR
+                  ANI   10h
+                  JNZ   RetrySetup ;ошибка установки на дорожку
+;LoadBoot21 - чтение записи загрузчика boot2.1:
+;сектор 5h, команда 84h, буфер HL=0E800h;
+LoadBoot21:       MVI   A,05h
+                  STA   fdcSec    ;пятый сектор
+                  LXI   B,fdcData ;BC -> порт данных ВГ93
+                  LXI   D,1024d   ;длина потока - 1024 байта
+                  LXI   H,Boot21  ;буфер следующей ступени (boot2.1)
+                  MVI   A,84h
+                  CALL  SendCom   ;команда чтения
+;loadLoop - поток записи: строб cpuHold, байт fdcData -> [HL].
+loadLoop:         STA   cpuHold
+                  LDAX  B
+                  MOV   M,A
+                  INX   H
+                  DCX   D
+                  MOV   A,D
+                  ORA   E
+                  JNZ   loadLoop
+                  CALL  WaitCom
+                  LDA   fdcCSR
+                  ANI   18h
+                  JNZ   RetryLoad ;ошибка чтения
+                  JMP   Boot21    ;управление - следующей ступени boot2.1
+
+;SendComm - выдать команду (A) и дождаться взведения BUSY (бит 0 статуса);
+SendCom:          STA   fdcCSR
+waitBUSY:         LDA   fdcCSR
+                  RRC
+                  JNC   waitBUSY
+                  RET
+
+;WaitCom - дождаться окончания команды (BUSY=0).
+WaitCom:          LDA   fdcCSR
+                  RRC
+                  JC    WaitCom
+                  RET
+
+;RetrySetup - сбой настройки: попытка-- (setupCnt);
+;при исчерпании - Quit, иначе RESTORE (команда 0) и повтор настройки.
+RetrySetup:       LDA   setupCnt
+                  DCR   A
+                  STA   setupCnt
+                  JZ    Quit
+                  XRA   A
+                  CALL  SendCom
+                  CALL  WaitCom
+                  JMP   FdcSetup
+
+;RetryLoad - сбой чтения: попытка-- (loadCnt);
+;при исчерпании - Quit, иначе повтор чтения.
+RetryLoad:        LDA   loadCnt
+                  DCR   A
+                  STA   loadCnt
+                  JZ    Quit
+                  JMP   LoadBoot21
+
+;Quit - попытки исчерпаны: сообщение в RAMFOS, ожидание клавиши;
+;ESC - выход в RAMFOS (RET), иная клавиша - очистка сообщения,
+;восстановление счетчиков попыток:=6,6 и рестарт с настройки.
+Quit:             LXI   H,loadErrMsg
+                  CALL  C18
+keyPressWaitLoop: CALL  C1B
+                  CPI   0FFh
+                  JZ    keyPressWaitLoop
+                  CPI   1Bh
+                  RZ          ;ESC - выйти
+                  LXI   H,clearErrMsg
+                  CALL  C18
+                  MVI   A,06h ;восстановление счетчиков попыток
+                  STA   setupCnt
+                  MVI   A,06h
+                  STA   loadCnt
+                  JMP   FdcSetup
+
+loadErrMsg:       DB    7h,8Ah,1Bh,59h,2Bh,37h,' Loading error ! ',8Ah,0h
+clearErrMsg:      DB    1Bh,59h,2Bh,37h,'                 ',0h
+
+setupCnt:         DB    6h ;остаток попыток настройки
+loadCnt:          DB    6h ;остаток попыток чтения
+
+;Адрес размещения boot2.1
+Boot21:           EQU   0E800h
+
+;HL-вывод строки символов на экран, до нулевого байта (не изм. DE, BC)
+C18:              EQU   0C818h
+;ввод кода нажатой клавиши; A = код, иначе - FFh (не из.  HL, DE, BC)
+C1B:              EQU   C81Bh
+;полное стирание экрана (не изм. HL, DE, BC, AF)
+C4E:              EQU   0C84Eh
+
 ;Порты ВГ93 и защёлок контроллера НГМД:
-KOM: EQU   0FFE8h ;команда/статус ВГ93
-SID: EQU   0FFF2h ;защёлка стороны (бит 0)
-SEK: EQU   0FFEAh ;регистр сектора
-DAN: EQU   0FFEBh ;регистр данных
+fdcCSR:           EQU   0FFE8h ;команда/статус ВГ93
+fdcTrk:           EQU   0FFE9h ;регистр дорожки
+fdcSec:           EQU   0FFEAh ;регистр сектора
+fdcData:          EQU   0FFEBh ;регистр данных
+
+;Дополнительные порты контроллера НГМД:
+cpuHold:          EQU   0FFF0h
+denLatch:         EQU   0FFF1h
+sidLatch:         EQU   0FFF2h ;защёлка стороны (бит 0)
+drvLatch:         EQU   0FFF3h
