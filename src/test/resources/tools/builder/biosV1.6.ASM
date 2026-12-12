@@ -840,12 +840,12 @@ cptramp:   MOV   A,M
            MVI   M,36h
            MVI   M,76h
            MVI   M,90h
-           DCX   H
+           DCX   H                  ;pit2 
            MVI   M,20h
-           DCX   H
+           DCX   H                  ;pit1
            MVI   M,20h
            MVI   M,4Eh
-           DCX   H
+           DCX   H                  ;pit0 
            MVI   M,0E8h
            MVI   M,3h
            LXI   H,banner
@@ -930,13 +930,13 @@ sysgo:     XRA   A
            ORA   A
            JNZ   gocpm
            MVI   M,0FFh
-           MVI   A,01h
+           MVI   A,01h     ;опрос нажатия клавиш через Cursor (код операции 1)
            STA   xopcode
            CALL  ramcall
            LDA   xdata
            ORA   A
-           JNZ   gocpm
-           MVI   C,0Dh
+           JNZ   gocpm     ;клавиша нажата, сразу уходим в CP/M
+           MVI   C,0Dh     ;иначе выполняем автозапуск, если он есть 
            CALL  vecbdos   ;5h
            LXI   D,fcbprof
            CALL  chkfile
@@ -1029,19 +1029,19 @@ const:     LDA   waitkey
            DCR   M
            CZ    curtog
            POP   H
-conpoll:   MVI   A,1h
-           STA   xopcode
+conpoll:   MVI   A,1h    ;опрос нажатия клавиш через Cursor (код операции 1)
+           STA   xopcode 
            CALL  ramcall
            LDA   xdata
            ORA   A
-           JNZ   conget
+           JNZ   conget  ;клавиша нажата
            LDA   kbcount
            ORA   A
            RZ
-           MVI   A,0FFh ; не ~kbcount: сравнивающий с FFh должен пройти
+           MVI   A,0FFh  ; не ~kbcount: сравнивающий с FFh должен пройти
            RET
 
-conget:    MVI   A,2h
+conget:    MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
            CALL  ramcall
            LDA   xdata
@@ -1063,7 +1063,7 @@ kbdelay:   PUSH  B
            XRA   A
 dlyloop:   DCR   A
            JNZ   dlyloop
-           MVI   A,2h
+           MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
            CALL  ramcall
            LDA   xdata
@@ -1116,7 +1116,7 @@ speckeys:  MOV   B,A
            CMA
            MOV   M,A
 ;    STA  pE2
-waitrel:   MVI   A,2h
+waitrel:   MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
            CALL  ramcall
            LDA   xdata
@@ -1168,7 +1168,7 @@ kbshift:   MOV   B,M
            POP   B
            RET
 
-;CONOUT: код операции (xopcode) и символ (xdata) уходят в RAMFOS
+;CONOUT: код операции (xopcode) и символ (xdata) уходят в Cursor
 ;через ramcall; для управляющих символов (< 20h) предварительно
 ;вызывается cursop (код операции 3).
 conout:    PUSH  H
@@ -1183,7 +1183,7 @@ conout:    PUSH  H
            CPI   20h
            CC    cursop
 coutgo:    PUSH  PSW
-           XRA   A
+           XRA   A ; вывод символа на экран (код операции 0)
            STA   xopcode
            MOV   A,C
            STA   xdata
@@ -1193,7 +1193,7 @@ coutgo:    PUSH  PSW
            POP   H
            RET
 
-;Обращение к RAMFOS с кодом операции 3.
+;Обращение к Cursor для перестановки псевдокурсорса (код операции 3).
 cursop:    PUSH  PSW
            MVI   A,3h
            STA   xopcode
@@ -1247,18 +1247,6 @@ sectran:   MOV   A,D
 notran:    MOV   L,C
            MVI   H,0h
            RET
-
-;Трамплин обмена страниц (копируется в 0FFC0h): код операции -
-;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.
-;Длина - xtrampend-xtramp, сейчас 13 байтов; предел 16, дальше нельзя:
-;окно обмена занимает 32 байта (FFC0h..FFDFh), но под BIOS CP/M в нём
-;выделено только 16 - с 0FFD0h данные или код других программ.
-xtramp:    STA   pagereg
-           JMP   pageswp ;0D400h
-           XRA   A
-           STA   pageres
-           JMP   ramret
-xtrampend:
 
 ;Выбор привода и стороны: FFF3 - физический привод (биты 1-2
 ;всегда 1 - так требуется доработкой контроллера, бит 0 - номер
@@ -1315,9 +1303,9 @@ ruslat:    DI
            PUSH  B
            LXI   D,pagereg
            LXI   B,pageres
-           LXI   H,5E12h  ; STAX D MOV E,M
+           LHLD  firstdw
            SHLD  xmini
-           LXI   H,0C902h ;STAX B RET
+           LHLD  seconddw
            SHLD  xmini+2h
            LXI   H,rllatch
            XRA   A
@@ -1350,6 +1338,24 @@ dlyhl:     DCX   H
 gosys:     XRA   A
            STA   ldrcorr ;0D6FFh
            JMP   osentry ;0C400h
+
+;Трамплин обмена страниц (копируется в xpage = 0FFC0h): код операции -
+;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.
+;Длина - xtrampend-xtramp, сейчас 13 байтов; предел 16, дальше нельзя:
+;окно обмена занимает 32 байта (FFC0h..FFDFh), но под BIOS CP/M в нём
+;выделено только 16 - с 0FFD0h данные или код других программ.
+xtramp:    STA   pagereg; адрес вызова xpage = 0FFC0h
+           JMP   cursor ; обращение в Cursor (0D400h)
+           XRA   A      ; сюда возвращается Cursor (retvec) = 0FFC6h
+           STA   pageres
+           JMP   ramret
+xtrampend:
+
+;4-байтовая подпрограмма, размещаемая по адресу xmini = 0FFD0h
+firstdw:   STAX  D
+           MOV   E,M
+seconddw:  STAX  B
+           RET
 
 ;Таблица трансляции записей для SECTRAN: тождественная 01h..28h
 ;(40 записей на сторону).
@@ -1413,10 +1419,10 @@ osentry:   EQU   0C400h ;Обращения к OC CP/M.
 ccpcmd:    EQU   0C407h
 bdosret:   EQU   0CC06h
 
-rllatch:   EQU   0C62Dh ;Ячейка РУС/LAT.
+rllatch:   EQU   0C62Dh ;Ячейка РУС/LAT: РУС - FFh, LAT - 00h.
 
 xstack:    EQU   0D2FFh ;Вершина стека в 0 странице ОЗУ.
-pageswp:   EQU   0D400h ;Вход в ПП связи страниц.
+cursor:    EQU   0D400h ;Вектор в ПП Cursor.
 ldrcorr:   EQU   0D6FFh ;Коррекция CP/M, из-за особенностей загрузчика RAMFOS (0 вместо 037h).
 
 sysbuf:    EQU   reclimit+1h ;Буфер системного блока (32Б; контрольная сумма в sumloop: 66h+сумма[0..30]=[31])
@@ -1437,23 +1443,32 @@ xmini:     EQU   0FFD0h ;Для опроса РУС/LAT.
 xopcode:   EQU   0FFDEh ;Код операции(0-3).
 xdata:     EQU   0FFDFh ;Входные/выходные данные.
 
-kbdreg:    EQU   0FFE1h ;Обращения к портам.
+;Порты клавиатуры (580BB55A):
+kbdreg:    EQU   0FFE1h
+;Порты принтера (580BB55A):
 prnin:     EQU   0FFE4h
 prnout:    EQU   0FFE5h
 prnstb:    EQU   0FFE6h
 prncfg:    EQU   0FFE7h
+;Порты контроллера НГМД (ВГ93):
 fdccsr:    EQU   0FFE8h
 fdctrk:    EQU   0FFE9h
 fdcsec:    EQU   0FFEAh
 fdcdata:   EQU   0FFEBh
+;Порты таймера (580ВИ53):
 pit0:      EQU   0FFECh
 pit1:      EQU   0FFEDh
+pit2:      EQU   0FFEEh
 pitctl:    EQU   0FFEFh
+;Дополнительные порты контроллера НГМД:
 cpuhold:   EQU   0FFF0h
 denlatch:  EQU   0FFF1h
 sidlatch:  EQU   0FFF2h
 drvlatch:  EQU   0FFF3h
+;Порт выключения (закрытие) страниц RAM/ROM-дисков
 pagereg:   EQU   0FFFCh
+;Порт открытия страницы RAM-диска:
+;бит D7=0, а битами D0...D2 задают номер страницы
 pageres:   EQU   0FFFDh
 
            END
