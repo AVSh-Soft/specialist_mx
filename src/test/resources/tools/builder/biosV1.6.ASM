@@ -932,7 +932,7 @@ sysgo:     XRA   A
            MVI   M,0FFh
            MVI   A,01h     ;опрос нажатия клавиш через Cursor (код операции 1)
            STA   xopcode
-           CALL  ramcall
+           CALL  curscall
            LDA   xdata
            ORA   A
            JNZ   gocpm     ;клавиша нажата, сразу уходим в CP/M
@@ -1016,7 +1016,7 @@ contick:   DCX   B
            CALL  curtog
            LXI   B,200h
 ;CONST: 0 - символа нет, 0FFh - есть (контракт CP/M 2.2). Признак readiness
-;берётся опросом RAMFOS, а сам символ при этом забирается в кольцо kbbuf,
+;берётся опросом Cursor, а сам символ при этом забирается в кольцо kbbuf,
 ;следующий CONIN берёт его оттуда - предвыбор ввода, а не потеря.
 const:     LDA   waitkey
            ORA   A
@@ -1031,7 +1031,7 @@ const:     LDA   waitkey
            POP   H
 conpoll:   MVI   A,1h    ;опрос нажатия клавиш через Cursor (код операции 1)
            STA   xopcode 
-           CALL  ramcall
+           CALL  curscall
            LDA   xdata
            ORA   A
            JNZ   conget  ;клавиша нажата
@@ -1043,7 +1043,7 @@ conpoll:   MVI   A,1h    ;опрос нажатия клавиш через Cursor (код операции 1)
 
 conget:    MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
-           CALL  ramcall
+           CALL  curscall
            LDA   xdata
            INR   A
            JNZ   kbdelay
@@ -1065,7 +1065,7 @@ dlyloop:   DCR   A
            JNZ   dlyloop
            MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
-           CALL  ramcall
+           CALL  curscall
            LDA   xdata
            CMP   B
            MVI   A,0h
@@ -1115,10 +1115,9 @@ speckeys:  MOV   B,A
            MOV   A,M
            CMA
            MOV   M,A
-;    STA  pE2
 waitrel:   MVI   A,2h    ;код клавиши через Cursor (код операции 2)
            STA   xopcode
-           CALL  ramcall
+           CALL  curscall
            LDA   xdata
            CMP   B
            JZ    waitrel
@@ -1169,7 +1168,7 @@ kbshift:   MOV   B,M
            RET
 
 ;CONOUT: код операции (xopcode) и символ (xdata) уходят в Cursor
-;через ramcall; для управляющих символов (< 20h) предварительно
+;через curscall; для управляющих символов (< 20h) предварительно
 ;вызывается cursop (код операции 3).
 conout:    PUSH  H
            PUSH  PSW
@@ -1188,7 +1187,7 @@ coutgo:    PUSH  PSW
            MOV   A,C
            STA   xdata
            POP   PSW
-           CALL  ramcall
+           CALL  curscall
            POP   PSW
            POP   H
            RET
@@ -1197,7 +1196,7 @@ coutgo:    PUSH  PSW
 cursop:    PUSH  PSW
            MVI   A,3h
            STA   xopcode
-           CALL  ramcall
+           CALL  curscall
            POP   PSW
            RET
 
@@ -1271,10 +1270,10 @@ drvsel:    PUSH  PSW
            POP   PSW
            RET
 
-;Переход в RAMFOS: DI, сохранение PSW/HL/BC/DE, прежний SP уносится
+;Переход в Cursor: DI, сохранение PSW/HL/BC/DE, прежний SP уносится
 ;в DE, новый стек - вершина области связи (xstack); вход через окно
-;обмена 0FFC0h. Возврат - ramret (SP восстанавливается из DE).
-ramcall:   DI
+;обмена 0FFC0h. Возврат - cursret (SP восстанавливается из DE).
+curscall:  DI
            PUSH  PSW
            PUSH  H
            PUSH  B
@@ -1285,8 +1284,8 @@ ramcall:   DI
            LXI   SP,xstack
            JMP   xpage
 
-;Возврат из RAMFOS: восстановление SP и всех сохранённых регистров.
-ramret:    XCHG
+;Возврат из Cursor: восстановление SP и всех сохранённых регистров.
+cursret:   XCHG
            SPHL
            POP   D
            POP   B
@@ -1297,6 +1296,7 @@ ramret:    XCHG
 ;Опрос РУС/LAT (ячейка rllatch): в окно обмена (xmini) собирается
 ;мини-код STAX D/MOV E,M/STAX B/RET, читающий байт; инверсия
 ;младшего полубайта при ненулевом sndcoef и переход на tone.
+;Вынужденное решение из-за сложившегося контракта на Cursor.
 ruslat:    DI
            PUSH  H
            PUSH  D
@@ -1340,7 +1340,7 @@ gosys:     XRA   A
            JMP   osentry ;0C400h
 
 ;Трамплин обмена страниц (копируется в xpage = 0FFC0h): код операции -
-;в 0FFFC, вход в RAMFOS (pageswp); при возврате - сброс 0FFFD и ramret.
+;в 0FFFC, вход в Cursor; при возврате - сброс 0FFFD и в cursret.
 ;Длина - xtrampend-xtramp, сейчас 13 байтов; предел 16, дальше нельзя:
 ;окно обмена занимает 32 байта (FFC0h..FFDFh), но под BIOS CP/M в нём
 ;выделено только 16 - с 0FFD0h данные или код других программ.
@@ -1348,10 +1348,11 @@ xtramp:    STA   pagereg; адрес вызова xpage = 0FFC0h
            JMP   cursor ; обращение в Cursor (0D400h)
            XRA   A      ; сюда возвращается Cursor (retvec) = 0FFC6h
            STA   pageres
-           JMP   ramret
+           JMP   cursret
 xtrampend:
 
-;4-байтовая подпрограмма, размещаемая по адресу xmini = 0FFD0h
+;4-байтовая подпрограмма, размещаемая по адресу xmini = 0FFD0h.
+;Вынужденное решение из-за сложившегося контракта на Cursor.
 firstdw:   STAX  D
            MOV   E,M
 seconddw:  STAX  B
