@@ -62,9 +62,8 @@ public final class SpecialistMX {
     private final AtomicReference<Stage>   fPrimaryStageRef;
     private final AtomicReference<CpuCore> fCPU            ;
 
-    private Stage  fModalBlocker;
-    private File   fCurRomFile  ;
-    private String fCurMonName  ;
+    private File   fCurRomFile;
+    private String fCurMonName;
 
     /**
      * Конструктор.
@@ -178,18 +177,6 @@ public final class SpecialistMX {
      */
     public Stage getPrimaryStage() {
         return fPrimaryStageRef.get();
-    }
-
-    /**
-     * Блокирует/разблокирует главное окно приложения (для имитации модальности между окном FX и Swing).
-     *
-     * @param enabled - true = окно разблокированно
-     */
-    public void setPrimaryStagePeerEnabled(final boolean enabled) {
-        final Stage primaryStage = getPrimaryStage();
-        if (primaryStage != null) {
-            primaryStage.impl_getPeer().setEnabled(enabled);
-        }
     }
 
     /**
