@@ -22,8 +22,8 @@ import ru.avsh.specialist.mx.cpm.CpmImageWriter;
 import ru.avsh.specialist.mx.cpm.DiskProfile;
 import ru.avsh.specialist.mx.cpm.DiskProfileFactory;
 import ru.avsh.specialist.mx.gui.swing.BlockSaveDialog;
-import ru.avsh.specialist.mx.gui.swing.utils.StubMainFrame;
 import ru.avsh.specialist.mx.gui.swing.utils.SwingConfig;
+import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
 import ru.avsh.specialist.mx.gui.utils.PixelatedImageView;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.Screen;
@@ -31,7 +31,6 @@ import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.FileUtils;
 import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
-import javax.swing.*;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -464,41 +463,39 @@ public class SpMxApplication extends Application {
 
         // -= Сохранение файла =-
         final EventHandler<ActionEvent> saveEventHandler = event -> {
-            // Блокируем главное окно
-            fSpMX.setPrimaryStagePeerEnabled(false);
             // Диалог сохранения реализован в Swing
-            SwingUtilities.invokeLater(() -> {
-                final AtomicBoolean result = new AtomicBoolean(true);
-                try (final StubMainFrame mainFrame = StubMainFrame.create(
-                           BlockSaveDialog.TITLE, Constants.getURL(SPMX_ICON_FILE).orElse(null))) {
-                     final BlockSaveDialog blockSaveDialog = new BlockSaveDialog(mainFrame);
-                    if (blockSaveDialog.getResult()) {
-                        final   File file     = blockSaveDialog.getFile   ();
-                        final String fileName = file.getName().toLowerCase();
-                               if (fileName.endsWith("cpu")) {
-                            result.getAndSet(fSpMX.saveFileCPU(file,
-                                    blockSaveDialog.getBeginAddress(),
-                                    blockSaveDialog.getEndAddress  (),
-                                    blockSaveDialog.getStartAddress()));
-                        } else if (fileName.endsWith("rks")) {
-                            result.getAndSet(fSpMX.saveFileRKS(file,
-                                    blockSaveDialog.getBeginAddress(),
-                                    blockSaveDialog.getEndAddress  ()));
-                        }
-                    }
-                    blockSaveDialog.getContentPane().removeAll();
-                    blockSaveDialog.dispose();
-                } finally {
-                    Platform.runLater(() -> {
-                        // Отменяем блокировку главного окна
-                        fSpMX.setPrimaryStagePeerEnabled(true);
-
-                        if (!result.get()) {
-                            setTitle(primaryStage, "(Ошибка сохранения!)");
+            FxSwingDialogLauncher.showModal(
+                    BlockSaveDialog.TITLE,
+                    Constants.getURL(SPMX_ICON_FILE).orElse(null),
+                    primaryStage,
+                    mainFrame -> {
+                        final AtomicBoolean result = new AtomicBoolean(true);
+                        try {
+                            final BlockSaveDialog blockSaveDialog = new BlockSaveDialog(primaryStage, mainFrame);
+                            if (blockSaveDialog.getResult()) {
+                                final File   file     = blockSaveDialog.getFile   ();
+                                final String fileName = file.getName().toLowerCase();
+                                if (fileName.endsWith("cpu")) {
+                                    result.getAndSet(fSpMX.saveFileCPU(
+                                            file,
+                                            blockSaveDialog.getBeginAddress(),
+                                            blockSaveDialog.getEndAddress  (),
+                                            blockSaveDialog.getStartAddress()));
+                                } else if (fileName.endsWith("rks")) {
+                                    result.getAndSet(fSpMX.saveFileRKS(
+                                            file,
+                                            blockSaveDialog.getBeginAddress(),
+                                            blockSaveDialog.getEndAddress  ()));
+                                }
+                            }
+                            blockSaveDialog.getContentPane().removeAll();
+                            blockSaveDialog.dispose       ();
+                        } finally {
+                            if (!result.get()) {
+                                setTitle(primaryStage, "(Ошибка сохранения!)");
+                            }
                         }
                     });
-                }
-            });
         };
          saveBtn.setOnAction(saveEventHandler);
         saveItem.setOnAction(saveEventHandler);

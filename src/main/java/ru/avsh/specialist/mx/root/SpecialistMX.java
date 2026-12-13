@@ -1,6 +1,5 @@
 package ru.avsh.specialist.mx.root;
 
-import javafx.application.Platform;
 import javafx.scene.control.ButtonType;
 import javafx.scene.input.KeyCode;
 import javafx.stage.Stage;
@@ -8,7 +7,7 @@ import org.ini4j.Wini;
 import org.jetbrains.annotations.Nullable;
 import ru.avsh.specialist.mx.gui.SpMxApplication;
 import ru.avsh.specialist.mx.gui.swing.debugger.DebuggerCPU;
-import ru.avsh.specialist.mx.gui.swing.utils.StubMainFrame;
+import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
 import ru.avsh.specialist.mx.units.ClockSpeedGenerator;
 import ru.avsh.specialist.mx.units.CpuI8080;
 import ru.avsh.specialist.mx.units.CpuZ80;
@@ -21,7 +20,6 @@ import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.FileFinder;
 
 import javax.sound.sampled.LineUnavailableException;
-import javax.swing.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -64,8 +62,9 @@ public final class SpecialistMX {
     private final AtomicReference<Stage>   fPrimaryStageRef;
     private final AtomicReference<CpuCore> fCPU            ;
 
-    private File   fCurRomFile;
-    private String fCurMonName;
+    private Stage  fModalBlocker;
+    private File   fCurRomFile  ;
+    private String fCurMonName  ;
 
     /**
      * Конструктор.
@@ -333,7 +332,9 @@ public final class SpecialistMX {
      * @param dev  true = устанавливать/снимать режим "Пауза" и для устройств памяти
      */
     public void pause(final boolean mode, final boolean dev) {
+        System.out.println(3);
         fGen.pause(mode, dev);
+        System.out.println(4);
     }
 
     /**
@@ -1158,27 +1159,27 @@ public final class SpecialistMX {
             // Выполняем мгновенный останов всех устройств с остановкой тактового генератора
             pause(true, true);
             // Отладчик написан под Swing
-            SwingUtilities.invokeLater(() -> {
-                // Блокируем главное окно
-                Platform.runLater(() -> setPrimaryStagePeerEnabled(false));
-                try (final StubMainFrame mainFrame = StubMainFrame.create(
-                        DebuggerCPU.getTitle(this), Constants.getURL(SPMX_ICON_FILE).orElse(null))) {
-                    // Отменяем режим "Пауза" только для CPU
-                    fCPU.get().hold(false);
-                    // Выводим окно отладчика
-                    final DebuggerCPU debug = new DebuggerCPU(mainFrame, this);
-                    // После окончания работы - убиваем отладчик
-                    debug.getContentPane().removeAll();
-                    debug.dispose();
-                } finally {
-                    // Отменяем блокировку главного окна
-                    Platform.runLater(() -> setPrimaryStagePeerEnabled(true));
-                    // Запускаем тактовый генератор и устройства памяти
-                    pause(false, true);
-                    // Разрешаем запускать отладчик
-                    fIsDebugRun.getAndSet(false);
-                }
-            });
+            FxSwingDialogLauncher.showModal(
+                    DebuggerCPU.getTitle(this),
+                      Constants.getURL  (SPMX_ICON_FILE).orElse(null),
+                         getPrimaryStage(),
+                    mainFrame -> {
+                        try {
+                            // Отменяем режим "Пауза" только для CPU
+                            fCPU.get().hold(false);
+                            // Выводим окно отладчика
+                            final DebuggerCPU debug = new DebuggerCPU(mainFrame, this);
+
+                            // После окончания работы - убиваем отладчик
+                            debug.getContentPane().removeAll();
+                            debug.dispose();
+                        } finally {
+                            // Запускаем тактовый генератор и устройства памяти
+                            pause(false, true);
+                            // Разрешаем запускать отладчик
+                            fIsDebugRun.getAndSet(false);
+                        }
+                    });
         }
     }
 
