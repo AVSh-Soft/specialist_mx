@@ -332,9 +332,7 @@ public final class SpecialistMX {
      * @param dev  true = устанавливать/снимать режим "Пауза" и для устройств памяти
      */
     public void pause(final boolean mode, final boolean dev) {
-        System.out.println(3);
         fGen.pause(mode, dev);
-        System.out.println(4);
     }
 
     /**
