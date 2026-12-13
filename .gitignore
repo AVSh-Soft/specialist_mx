@@ -1,5 +1,6 @@
 # all files in .idea directory
 .idea/
+.vscode/
 .gigacode/
 
 # target directories

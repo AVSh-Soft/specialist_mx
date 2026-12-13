@@ -1,7 +1,9 @@
 package ru.avsh.specialist.mx.gui.swing;
 
+import javafx.stage.Stage;
 import ru.avsh.specialist.mx.gui.swing.utils.JFileChooserWithApproveSelection;
 import ru.avsh.specialist.mx.gui.swing.utils.JFormattedTextFieldExt;
+import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -30,6 +32,8 @@ public final class BlockSaveDialog extends JDialog {
     public  static final String TITLE     = "Сохранить блок";
     private static final String WORD_MASK = "HHHH";
 
+    private final transient Stage fPrimartStage;
+
     private File    fFile  ;
     private boolean fResult;
 
@@ -39,10 +43,13 @@ public final class BlockSaveDialog extends JDialog {
 
     /**
      * Instantiates a new Save block dialog.
-     * @param owner the owner
+     *
+     * @param primaryStage главная сцена
+     * @param owner        the owner
      */
-    public BlockSaveDialog(Frame owner) {
+    public BlockSaveDialog(Stage primaryStage, Frame owner) {
         super(owner, true);
+        this.fPrimartStage = primaryStage;
         initComponents();
     }
 
@@ -343,8 +350,10 @@ public final class BlockSaveDialog extends JDialog {
         setMinimumSize(getSize());
         pack();
         // Выводим окно в центре главного окна программы
-        setLocationRelativeTo(getOwner());
-        setVisible(true);
+        FxSwingDialogLauncher.setCenterLocation(fPrimartStage, this);
+        // Показываем окно диалога сохранения
+        setAlwaysOnTop(true);
+        setVisible    (true);
     }
 
     /**

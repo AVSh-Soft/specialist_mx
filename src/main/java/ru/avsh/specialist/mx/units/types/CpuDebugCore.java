@@ -4,13 +4,12 @@ import javafx.application.Platform;
 import org.jetbrains.annotations.Nullable;
 import ru.avsh.specialist.mx.gui.swing.debugger.DebuggerCPU;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.DebugRegPair;
-import ru.avsh.specialist.mx.gui.swing.utils.StubMainFrame;
+import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.ClockSpeedGenerator;
 import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.Trap;
 
-import java.awt.*;
 import java.util.ArrayList;
 import java.util.SortedSet;
 import java.util.concurrent.ConcurrentSkipListSet;
@@ -29,7 +28,7 @@ import static ru.avsh.specialist.mx.utils.Constants.SPMX_ICON_FILE;
  * @author -=AVSh=-
  */
 public abstract class CpuDebugCore implements CpuCore {
-    protected final SpecialistMX fSpMX;
+    protected final SpecialistMX  fSpMX       ;
 
     private final  AtomicBoolean  fIsDebugRun ;
     private final           Trap  fCompareTrap;
@@ -79,42 +78,45 @@ public abstract class CpuDebugCore implements CpuCore {
      * Вызов возможен только для потока тактового генератора (блокирует вызов из потока FX/Swing).
      */
     public void startDebugger() {
-        if ((fSpMX != null) && !fIsDebugRun.get()
+        if ((fSpMX != null)
+                && !fIsDebugRun.get    ()
                 && Thread.currentThread().getName().equals(ClockSpeedGenerator.THREAD_NAME)) {
             // Блокируем возможность одновременного запуска нескольких копий отладчика
             fIsDebugRun.getAndSet(true);
             // Останавливаем CPU и запоминающие устройства
-                        hold(true);
-            pauseMemoryUnits(true);
-            // Далее работаем в потоке Swing
-            EventQueue.invokeLater(() -> {
-                // Останавливаем тактовый генератор (обязательно из другого потока!)
+                             hold(true);
+                 pauseMemoryUnits(true);
+            // Запускаем все в потоке JavaFX
+                Platform.runLater(() -> {
+                // Сначала останавливаем тактовый генератор (обязательно из другого потока!)
                 fSpMX.pause(true, false);
-                // Блокируем главное окно
-                Platform.runLater(() -> fSpMX.setPrimaryStagePeerEnabled(false));
-                try (final StubMainFrame mainFrame = StubMainFrame.create(
-                        DebuggerCPU.getTitle(debugIsZ80()), Constants.getURL(SPMX_ICON_FILE).orElse(null))) {
-                    // Отменяем режим "Пауза" только для CPU
-                    hold(false);
-                    // Удаляем StepOver ловушку, если она вызвала отладчик
-                    final int page    = fSpMX.getPage();
-                    final int address = debugGetValRegPair(DebugRegPair.PC);
-                    if (debugIsStepOverTrap(page, address)) {
-                               debugRemTrap(page, address);
-                    }
-                    // Выводим окно отладчика
-                    final DebuggerCPU debug = new DebuggerCPU(mainFrame, fSpMX);
-                    // После окончания работы - убиваем отладчик
-                    debug.getContentPane().removeAll();
-                    debug.dispose();
-                } finally {
-                    // Отменяем блокировку главного окна
-                    Platform.runLater(() -> fSpMX.setPrimaryStagePeerEnabled(true));
-                    // Запускаем тактовый генератор и запоминающие устройства
-                    fSpMX.pause(false, true);
-                    // Разрешаем запускать отладчик
-                    fIsDebugRun.getAndSet(false);
-                }
+                // Отладчик написан под Swing
+                FxSwingDialogLauncher.showModal(
+                        DebuggerCPU.getTitle ( debugIsZ80() ),
+                          Constants.getURL   (SPMX_ICON_FILE).orElse(null),
+                        fSpMX.getPrimaryStage(),
+                        mainFrame -> {
+                            try {
+                                // Отменяем режим "Пауза" только для CPU
+                                hold(false);
+                                // Удаляем StepOver ловушку, если она вызвала отладчик
+                                final int page    = fSpMX.getPage();
+                                final int address = debugGetValRegPair(DebugRegPair.PC);
+                                if (debugIsStepOverTrap(page, address)) {
+                                           debugRemTrap(page, address);
+                                }
+                                // Выводим окно отладчика
+                                final DebuggerCPU debug = new DebuggerCPU(mainFrame, fSpMX);
+                                // После окончания работы - убиваем отладчик
+                                debug.getContentPane().removeAll();
+                                debug.dispose();
+                            } finally {
+                                // Запускаем тактовый генератор и запоминающие устройства
+                                fSpMX.pause(false, true);
+                                // Разрешаем запускать отладчик
+                                fIsDebugRun.getAndSet(false);
+                            }
+                        });
             });
         }
     }

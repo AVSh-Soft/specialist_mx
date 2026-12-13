@@ -13,6 +13,7 @@ import ru.avsh.specialist.mx.gui.swing.debugger.types.EventType;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.MemoryPageType;
 import ru.avsh.specialist.mx.gui.swing.utils.JFileChooserWithApproveSelection;
 import ru.avsh.specialist.mx.gui.swing.utils.JFormattedTextFieldExt;
+import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.MainMemory;
 import ru.avsh.specialist.mx.utils.Trap;
@@ -839,15 +840,16 @@ public final class DebuggerCPU extends JDialog {
 
         final Point prevLocation = PrevStaticData.getPrevLocation();
         if ((prevLocation.getX() < 1.0D) && (prevLocation.getY() < 1.0D)) {
-            // Выводим окно отладчика в центре родительского окна
-            setLocationRelativeTo(getOwner());
+            // Выводим окно отладчика в центре
+            FxSwingDialogLauncher.setCenterLocation(fSpMX.getPrimaryStage(), this);
         } else {
             // Иначе выводим окно на предыдущую позицию
             setLocation(prevLocation);
         }
 
         // Показываем окно отладчика
-        setVisible(true);
+        setAlwaysOnTop(true);
+        setVisible    (true);
     }
 
     //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
