@@ -282,12 +282,25 @@ public final class DisAsmSelfTest {
         checkZ80Length(3, "JP   Z,1234",  0xCA, 0x34, 0x12);
         checkZ80Length(3, "JP   M,1234",  0xFA, 0x34, 0x12);
         checkZ80Length(3, "JP   1234",    0xC3, 0x34, 0x12);
-        checkZ80Length(2, "JR   Z,12",    0x28, 0x12);
+        checkZ80Length(2, "JR   Z,1014",  0x28, 0x12);
         checkZ80Length(3, "LD   (1234),A", 0x32, 0x34, 0x12);
         checkZ80Length(2, "ADD  A,12",    0xC6, 0x12);
         checkZ80Length(1, "RST  08H",     0xCF);
         checkZ80Length(1, "RET  Z",       0xC8);
         checkZ80Length(1, "RET",          0xC9);
+
+        // Относительные переходы: в тексте показывается вычисленный адрес перехода
+        // (знаковое смещение от конца команды), а не байт смещения - тот же адрес
+        // отдаёт getCmdAddress при переходе по двойному клику
+        checkZ80(2, "DJNZ 1000",    0x10, 0xFE);   // переход сам на себя
+        checkZ80(2, "JR   1010",    0x18, 0x0E);
+        checkZ80(2, "JR   0FF2",    0x18, 0xF0);   // назад
+        checkZ80(2, "JR   NZ,0FFE", 0x20, 0xFC);
+        checkZ80(2, "JR   Z,1014",  0x28, 0x12);
+        checkZ80(2, "JR   NC,1002", 0x30, 0x00);   // нулевое смещение - на следующую команду
+        checkZ80(2, "JR   C,0F82",  0x38, 0x80);   // наибольшее отрицательное смещение
+        // Непрочитанный байт смещения остаётся без адреса
+        checkZ80(2, "JR   ",        0x18, EMPTY_VALUE);
 
         // RET и его варианты: безусловный и по всем восьми условиям
         checkI8080(1, "RET",               0xC9);
@@ -335,6 +348,7 @@ public final class DisAsmSelfTest {
         checkZ80Addr(0x0FF2, 0x1000, 0x18, 0xF0);              // JR   -10
         checkZ80Addr(0x0FFE, 0x1000, 0x20, 0xFC);              // JR   NZ,-04
         checkZ80Addr(0x1000, 0x1000, 0x10, 0xFE);              // DJNZ сам на себя
+        checkZ80Addr(0x0000, 0xFFF0, 0x18, 0x0E);              // JR   через FFFF
         // Команды без байтов адреса адреса не дают
         checkZ80Addr(EMPTY_VALUE, 0x1000, 0xC9);               // RET
         checkZ80Addr(EMPTY_VALUE, 0x1000, 0xCF);               // RST  08H

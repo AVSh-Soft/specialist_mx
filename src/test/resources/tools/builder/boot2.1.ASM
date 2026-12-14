@@ -94,10 +94,10 @@ adrnext:  EQU   0FFD0h
 pageres:  EQU   0FFFDh
 
 ;Параметры ступени. Дефолты соответствуют текущей сборке Cursor
-;(149 байтов по адресу 0D400h) и Boot2.2 (397 байта по 0C000h).
+;(149 байтов по адресу 0D400h) и Boot2.2 (389 байта по 0C000h).
 ADRCUR:   DW    0D400h ;адрес размещения Cursor (основная страница)
 ADRBT2:   DW    0C000h ;адрес размещения Boot2.2 (дополнительная страница)
 LNCCUR:   DW    149d   ;размер Cursor
-LNCBT2:   DW    397d   ;размер Boot2.2
+LNCBT2:   DW    389d   ;размер Boot2.2
 ;За ячейками CpmImageBuilder кладёт бинарники Cursor и Boot2.2.
 blob:

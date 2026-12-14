@@ -144,7 +144,8 @@ toramfos:  LHLD  ramcold
            JMP   adrmimi ;Холодный старт RAMFOS
 
 ;4-х байтовая микропрограмма, размещаемая в окне обмена между
-;страницами памяти с адреса
+;страницами памяти с адреса adrmimi = 0FFD0h. Переносится ровно 4 байта
+;(LHLD/SHLD в toramfos) - рост выше обрезал бы микропрограмму без ошибки сборки
 ramcold:   STA   pagerom
            PCHL
 
@@ -223,7 +224,7 @@ rderr:     MOV   A,L
 cursor:    EQU   0D400h ;Вектор в ПП Cursor.
 
 xpage:     EQU   0FFC0h ;Обмен между страницами.
-adrmimi:   EQU   0FFD0h ; ;Начало размещения ramcold
+adrmimi:   EQU   0FFD0h ;Начало размещения ramcold
 xopcode:   EQU   0FFDEh ;Код операции(0-3).
 xdata:     EQU   0FFDFh ;Входные/выходные данные.
 

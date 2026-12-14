@@ -175,7 +175,7 @@ public final class CpuI8080 extends CpuDebugCore {
     public void hold(boolean mode) {
         if ((fSpMX != null) && ((fHoldPhase.get() == HOLD_IS_NOT_SET) == mode)) {
             if (mode) {
-                if (Thread.currentThread().getName().equals(ClockSpeedGenerator.THREAD_NAME)) {
+                if (ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
                     // Для потока тактового генератора останавливаем CPU сразу конечным значением HOLD_ACKNOWLEDGE,
                     // т.к. здесь вызов всегда происходит в последней фазе работы цикла CPU (из метода cmdFinish())
                     fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);

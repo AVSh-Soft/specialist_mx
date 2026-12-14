@@ -840,12 +840,12 @@ cptramp:   MOV   A,M
            MVI   M,36h
            MVI   M,76h
            MVI   M,90h
-           DCX   H                  ;pit2 
+           DCX   H                  ;pit2
            MVI   M,20h
            DCX   H                  ;pit1
            MVI   M,20h
            MVI   M,4Eh
-           DCX   H                  ;pit0 
+           DCX   H                  ;pit0
            MVI   M,0E8h
            MVI   M,3h
            LXI   H,banner
@@ -936,7 +936,7 @@ sysgo:     XRA   A
            LDA   xdata
            ORA   A
            JNZ   gocpm     ;клавиша нажата, сразу уходим в CP/M
-           MVI   C,0Dh     ;иначе выполняем автозапуск, если он есть 
+           MVI   C,0Dh     ;иначе выполняем автозапуск, если он есть
            CALL  vecbdos   ;5h
            LXI   D,fcbprof
            CALL  chkfile
@@ -1030,7 +1030,7 @@ const:     LDA   waitkey
            CZ    curtog
            POP   H
 conpoll:   MVI   A,1h    ;опрос нажатия клавиш через Cursor (код операции 1)
-           STA   xopcode 
+           STA   xopcode
            CALL  curscall
            LDA   xdata
            ORA   A

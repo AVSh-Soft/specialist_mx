@@ -1143,8 +1143,9 @@ public final class SpecialistMX {
             fIsDebugRun.getAndSet(true);
             // Выполняем мгновенный останов всех устройств с остановкой тактового генератора
             pause(true, true);
+
             // Отладчик написан под Swing
-            FxSwingDialogLauncher.showModal(
+            if (!FxSwingDialogLauncher.showModal(
                     DebuggerCPU.getTitle(this),
                       Constants.getURL  (SPMX_ICON_FILE).orElse(null),
                          getPrimaryStage(),
@@ -1164,7 +1165,12 @@ public final class SpecialistMX {
                             // Разрешаем запускать отладчик
                             fIsDebugRun.getAndSet(false);
                         }
-                    });
+                    })) {
+
+                // Без главного окна отладчик не вывести: отменяем подготовленный останов
+                pause(false, true);
+                fIsDebugRun.getAndSet(false);
+            }
         }
     }
 
