@@ -175,7 +175,7 @@ public final class FloppyDiskController implements MemoryUnit {
         }
 
         /**
-         * Возвращает номер текщей дорожки.
+         * Возвращает номер текущей дорожки.
          *
          * @return номер текущей дорожки.
          */
@@ -961,7 +961,7 @@ public final class FloppyDiskController implements MemoryUnit {
                             && getStatusFlag(F_BUSY | F_INDEX_OR_DATA_REQUEST)) {
                         // Сбрасываем флаг "Запрос данных"
                         setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
-                        // Заставляем конроллер НГМД выдать новую порцию данных
+                        // Заставляем контроллер НГМД выдать новую порцию данных
                         synchronized (fMutex) {
                             if (!fPause) {
                                 fMutex.notifyAll();
@@ -1014,7 +1014,7 @@ public final class FloppyDiskController implements MemoryUnit {
                             setStatusFlag(F_BUSY, true);
                             // На всякий случай сбрасываем флаг "Запрос данных/Индексный импульс"
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, false);
-                            // Пробуждаем ядро конроллера НГМД
+                            // Пробуждаем ядро контроллера НГМД
                             synchronized (fMutex) {
                                 fMutex.notifyAll();
                             }
