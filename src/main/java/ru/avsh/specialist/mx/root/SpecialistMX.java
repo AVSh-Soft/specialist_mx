@@ -117,6 +117,8 @@ public final class SpecialistMX {
         fGen.setActiveCpu   (cpu      );
         // Сообщаем генератору, какое устройство его наблюдает
         fGen.addObserverUnit(speaker  );
+        // Контроллеру НГМД нужна тактовая частота: по ней считается бюджет ожидания процессора
+        fGen.addObserverUnit(fFDC     );
 
         // Добавляем устройства памяти в диспетчер устройств памяти
         fMemoryManager.addMemoryUnit(0x0000, fRAM   );

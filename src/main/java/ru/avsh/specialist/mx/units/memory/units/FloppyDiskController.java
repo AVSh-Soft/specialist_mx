@@ -4,6 +4,7 @@ import org.jetbrains.annotations.NotNull;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.ClockSpeedGenerator;
 import ru.avsh.specialist.mx.units.types.MemoryUnit;
+import ru.avsh.specialist.mx.units.types.ObserverUnit;
 import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
 import java.io.File;
@@ -19,13 +20,31 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * @author -=AVSh=-
  */
-public final class FloppyDiskController implements MemoryUnit {
+public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     private static final String THREAD_NAME  = "FloppyDiskController"; // Имя потока
     private static final int    STORAGE_SIZE = 4;
 
     // Константы для формирования индексного импульса
     private static final long REVOLUTION_TIME    = 400_000L; // Время одного оборота диска = 200мс (400_000 тактов) или 300об/мин
     private static final long TIME_WITHOUT_INDEX = 399_000L; // Время одного оборота диска без времени индексного импульса
+
+    // Бюджет ожидания, пока процессор обслужит регистр данных, - миллисекунды ожидания (шаг цикла
+    // равен миллисекунде). Значение пересчитывается по смене тактовой частоты (см. update()), поэтому
+    // после смены частоты в середине передачи идущая передача подхватывает новое число, а не ждёт по
+    // значению, замороженному на момент подачи команды: понизили частоту - процессору нужно столько же
+    // тактов на байт, но они длятся дольше.
+    // Нижняя граница нужна у верхнего конца шкалы: длительность пачки тает обратно пропорционально
+    // частоте, и её округление к целым миллисекундам у потолка диалога дало бы ноль - тогда цикл
+    // ожидания не выполнился бы ни разу и байт терялся бы мгновенно. Взяли 8мс: до ~8.8МГц бюджет
+    // равен самой пачке (33мс на штатных 2МГц, 17мс на 4МГц), выше ~8.8МГц работает граница. Она же
+    // держит минимальный запас на задержку планировщика ОС, пока процессорный поток доберётся до
+    // регистра данных: меньше брать нельзя, иначе ложная "Потеря данных" начнётся там, где процессор
+    // просто не был запланирован. Если на повышенной частоте появятся ложные потери - границу поднять
+    // (32мс = бюджет штатной частоты, при нём ожидание не строже прежнего ни на одной частоте).
+    // Попытка считать ожидание в тактах генератора была сделана первой; живой прогон 2026-12-15 её
+    // отверг: диски перестали грузиться, потому что такты идут только в плотной части пачки, а
+    // процессор подбегает к порту с задержкой планировщика ОС.
+    private static final int CPU_WAIT_MILLIS_MIN = 8;
 
     // Константы под ODI-формат
     private static final int ODI_TRACKS        =   80;
@@ -65,6 +84,11 @@ public final class FloppyDiskController implements MemoryUnit {
 
     private final SpecialistMX        fSpMX;
     private final ClockSpeedGenerator fGen ;
+
+    // Бюджет ожидания процессора в миллисекундах (см. CPU_WAIT_MILLIS_MIN). Держится готовым числом,
+    // а не вычисляется в цикле ожидания: деление длительности пачки на миллион пришлось бы на каждую
+    // миллисекунду ожидания каждого байта. Значение обновляется по смене тактовой частоты в update()
+    private volatile int fCpuWaitMillis = CPU_WAIT_MILLIS_MIN;
 
     private volatile boolean         fCurSide ;
     private volatile FloppyDiskDrive fCurDrive;
@@ -239,15 +263,30 @@ public final class FloppyDiskController implements MemoryUnit {
         }
 
         /**
-         * Ожидает данные заданное количество миллисекунд с проверкой на прерывание/готовность данных.
+         * Ожидает, пока процессор обслужит регистр данных.
          *
-         * @param millis миллисекунды
+         * <p>Бюджет ожидания ({@link #fCpuWaitMillis}) готовится по текущей тактовой частоте и
+         * обновляется по её смене, а не вычисляется на момент подачи команды: если частоту сменили в
+         * середине передачи, процессору нужно столько же тактов на байт, но они длятся другое время
+         * хоста. Прежний замороженный бюджет после понижения частоты оказывался меньше нужного, и
+         * контроллер ставил «Потерю данных» посреди передачи.
+         *
+         * <p>За время одного ожидания байта бюджет имеет право только вырасти: понижение частоты
+         * применяется сразу, а повышение - со следующего байта. Иначе поднимают частоту, новое значение
+         * оказывается меньше уже отсчитанных миллисекунд, и байт теряется не потому, что процессор к
+         * порту не успел (он как раз стоял в ожидании данных), а из-за самой смены частоты. Проверка
+         * барьера не спасает: он ниже бюджета штатной частоты.
+         *
+         * <p>Шаг цикла - миллисекунда; «Пауза», как и раньше, выжидается внутри шага.
          */
-        private void waitData(long millis) {
+        private void waitData() {
+            // Бюджет на входе: за время этого ожидания он может вырасти, но не схлопнуться
+            final int enteredMillis = fCpuWaitMillis;
             // Ожидаем реакцию CPU
             synchronized (fMutex) {
                 try {
-                    for (; !fInterrupt.get() && getStatusFlag(F_INDEX_OR_DATA_REQUEST) && (millis > 0); millis--) {
+                    for (int waited = 0; !fInterrupt.get() && getStatusFlag(F_INDEX_OR_DATA_REQUEST) &&
+                            (waited < Math.max(enteredMillis, fCpuWaitMillis)); waited++) {
                         // Возобновляем работу CPU
                         continueCPU();
                         // Ожидаем 1мс (если установлен режим "Пауза", то ожидаем, пока "Пауза" не будет снята)
@@ -399,13 +438,12 @@ public final class FloppyDiskController implements MemoryUnit {
                 length = ODI_SECTOR_LENGTH * (((fRegCommand.get() & 0b1_0000) == 0) ? 1 : ((ODI_SECTORS - fRegSector.get()) + 1));
                 // Заранее вычисляем позицию данных
                 final long pos         = getPos();
-                final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
                 // Читаем данные из регистра данных в буфер
                 for (int i = 0; i < length; i++) {
                     // Устанавливаем флаг "Запрос данных"
                     setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
                     // Ожидаем, когда CPU заполнит регистр данных (время ожидания с учетом особенностей реализации CPU в классе CPUi8080)
-                    waitData(cpuWaitTime);
+                    waitData();
                     // Если было принудительное прерывание
                     if (fInterrupt.get()) {
                         // Записываем последний байт из регистра данных в буфер
@@ -465,14 +503,13 @@ public final class FloppyDiskController implements MemoryUnit {
                     setStatusFlag(F_CRC_ERROR, true);
                     return;
                 }
-                final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
                 // Выдаем данные из буфера в регистр данных
                 for (int i = 0; !fInterrupt.get() && (i < length); i++) {
                     fRegData.getAndSet(fBuf[i] & 0xFF);
                     // Устанавливаем флаг "Запрос данных"
                     setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
                     // Ожидаем, когда CPU прочитает данные из регистра данных (время ожидания с учетом особенностей реализации CPU в классе CPUi8080)
-                    waitData(cpuWaitTime);
+                    waitData();
                     // Если CPU не прочитал вовремя данные из регистра данных
                     if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
                         // Устанавливаем флаг "Потеря данных" и выходим
@@ -619,7 +656,6 @@ public final class FloppyDiskController implements MemoryUnit {
             final boolean cmpSide       = ( cmd & 0b0000_0010) != 0;
             final boolean delType       = ( cmd & 0b0000_0001) != 0;
             final int     sideExpect    = ((cmd & 0b0000_1000) == 0) ? 0 : 1;
-            final long    cpuWaitTime   = Math.round(fGen.getCyclesTime() / 1_000_000.0);
 
             // При включённом сравнении сторон физическая сторона должна совпадать с командованной
             if (cmpSide && (((cmd & 0b0000_1000) == 0) == fCurSide)) {
@@ -644,7 +680,7 @@ public final class FloppyDiskController implements MemoryUnit {
                     final byte[] buf = new byte[sector.getSize()];
                     for (int i = 0; i < buf.length; i++) {
                         setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                        waitData(cpuWaitTime);
+                        waitData();
                         if (fInterrupt.get()) {
                             return; // Прервано принудительно - недописанный сектор не сохраняем
                         }
@@ -683,7 +719,7 @@ public final class FloppyDiskController implements MemoryUnit {
                     for (final byte item : data) {
                         fRegData.getAndSet(item & 0xFF);
                         setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                        waitData(cpuWaitTime);
+                        waitData();
                         if (fInterrupt.get()) {
                             return;
                         }
@@ -764,11 +800,10 @@ public final class FloppyDiskController implements MemoryUnit {
                                   (byte) sector.number  ,
                                   (byte) sector.sizeCode,
                                   (byte) (crc >> 8), (byte) crc};
-            final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
             for (final byte item : head6) {
                 fRegData.getAndSet(item & 0xFF);
                 setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                waitData(cpuWaitTime);
+                waitData();
                 if (fInterrupt.get()) {
                     return;
                 }
@@ -793,10 +828,9 @@ public final class FloppyDiskController implements MemoryUnit {
             final byte[] raw = new byte[WRITE_TRACK_LENGTH];
             int received = 0;
             boolean forceInterrupt = false;
-            final long cpuWaitTime = Math.round(fGen.getCyclesTime() / 1_000_000.0);
             while (received < WRITE_TRACK_LENGTH) {
                 setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                waitData(cpuWaitTime);
+                waitData();
                 if (fInterrupt.get()) {
                     // Реальный ВГ93 при Force Interrupt оставляет на диске всё уже записанное:
                     // штатные утилиты завершают форматирование именно так, а не по индексному импульсу
@@ -917,8 +951,35 @@ public final class FloppyDiskController implements MemoryUnit {
 
         fCurDrive = fDriveA;
 
+        // Бюджет ожидания готов до первой команды: иначе первая передача ждала бы по границе, а не по частоте старта
+        fCpuWaitMillis = cpuWaitMillis();
+
         // Запускаем ядро контроллера
         new Thread(new CoreFDC()).start();
+    }
+
+    /**
+     * Обновляет бюджет ожидания процессора по текущей тактовой частоте.
+     *
+     * <p>Вызывается тактовым генератором после {@code setClockSpeed()}, поэтому смена частоты - в том
+     * числе в середине передачи - доходит до контроллера без деления в цикле ожидания байта.
+     */
+    @Override
+    public void update() {
+        fCpuWaitMillis = cpuWaitMillis();
+    }
+
+    /**
+     * Сколько миллисекунд ждём процессор на один байт при текущей тактовой частоте.
+     *
+     * <p>Это длительность пачки такт-генератора: она и есть то время, за которое процессор на текущей
+     * частоте успевает обслужить байт. Ниже {@link #CPU_WAIT_MILLIS_MIN} не опускается - иначе у потолка
+     * частоты округление пачки к миллисекундам дало бы ноль и ожидание байта кончалось бы, не начавшись.
+     *
+     * @return миллисекунды ожидания
+     */
+    private int cpuWaitMillis() {
+        return Math.max(CPU_WAIT_MILLIS_MIN, (int) Math.round(fGen.getCyclesTime() / 1_000_000.0));
     }
 
     @Override
