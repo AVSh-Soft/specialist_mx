@@ -119,6 +119,8 @@ public final class SpecialistMX {
         fGen.addObserverUnit(speaker  );
         // Контроллеру НГМД нужна тактовая частота: по ней считается бюджет ожидания процессора
         fGen.addObserverUnit(fFDC     );
+        // Эксперимент: применяем настройку из ini - эмулировать ли время механики головки НГМД
+        fFDC.setHeadMechanics(isFdcHeadMechanics());
 
         // Добавляем устройства памяти в диспетчер устройств памяти
         fMemoryManager.addMemoryUnit(0x0000, fRAM   );
@@ -396,6 +398,30 @@ public final class SpecialistMX {
      */
     public void ejectDisk(final boolean fdd) throws IOException {
         fFDC.ejectDisk(fdd);
+    }
+
+    /**
+     * Показывает, эмулируется ли время механики головки НГМД (экспериментальная настройка).
+     * Отсутствующее в ini-файле значение трактуется как включённая механика.
+     *
+     * @return true = время механики эмулируется / false = команды позиционирования и загрузки
+     *         головки выполняются без задержек
+     */
+    public boolean isFdcHeadMechanics() {
+        final Boolean mechanics = getIni(INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, Boolean.class);
+        return (mechanics == null) || mechanics;
+    }
+
+    /**
+     * Включает или выключает эмуляцию времени механики головки НГМД и запоминает выбор в ini-файле.
+     * Настройка действует сразу, без сброса машины; номер дорожки и флаги ошибок от неё не зависят.
+     *
+     * @param mechanics true = время механики эмулируется / false = не эмулируется
+     */
+    public void setFdcHeadMechanics(final boolean mechanics) {
+        fFDC.setHeadMechanics(mechanics);
+        putIni  (INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, mechanics);
+        storeIni();
     }
 
     /**

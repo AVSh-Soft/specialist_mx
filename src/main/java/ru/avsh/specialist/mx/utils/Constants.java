@@ -30,6 +30,9 @@ public final class Constants {
     // Опция в ini-файле для выбора процессора эмулятора "Специалист MX"
     public static final String INI_OPTION_CPU      = "Cpu";
 
+    // Экспериментальная опция в ini-файле: эмулировать ли время механики головки НГМД
+    public static final String INI_OPTION_FDC_HEAD_MECHANICS = "FdcHeadMechanics";
+
     // Значения опции выбора процессора
     public static final String CPU_I8080 = "I8080";
     public static final String CPU_Z80   = "Z80"  ;

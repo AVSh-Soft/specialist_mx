@@ -77,6 +77,12 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     private final AtomicBoolean fInterrupt;
     private final AtomicBoolean fWasDataRequest;
 
+    // Экспериментальная настройка (пункт меню "Эксперименты"): выключает время механики головки -
+    // задержку шага позиционирования и задержку загрузки головки. Позиционируем головку по-прежнему
+    // шаг за шагом, поэтому номер дорожки, сигнал TR00 и флаги ошибок от настройки не зависят:
+    // команды становятся быстрее, поведение - прежним
+    private volatile boolean fHeadMechanics = true;
+
     // Переменные
     private final Object fMutex;
     private final FloppyDiskDrive fDriveA;
@@ -359,12 +365,16 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             fRegTrack.getAndSet(curTrack);
                         }
                         // Эмулируем задержку на перемещение головки
-                        sleep(millis);
+                        if (fHeadMechanics) {
+                            sleep(millis);
+                        }
                     }
                 }
                 // Проверяем позиционирование головки с эмуляцией задержки
                 if ((fRegCommand.get() & 0b100) != 0) {
-                    sleep(30L);
+                    if (fHeadMechanics) {
+                        sleep(30L);
+                    }
                     // Устанавливаем флаги "Ошибка в контрольной сумме" и "Массив не найден"
                     setStatusFlag(F_CRC_ERROR | F_SEEK_ERROR_OR_RECORD_NOT_FOUND, !fCurDrive.isReady() || (fRegTrack.get() >= ODI_TRACKS));
                 }
@@ -413,7 +423,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 return;
             }
             // Эмулируем задержку загрузки головки
-            if ((fRegCommand.get() & 0b100) != 0) {
+            if (fHeadMechanics && ((fRegCommand.get() & 0b100) != 0)) {
                 sleep(30L);
             }
             // FDI обрабатывается собственной веткой: геометрия произвольная, секторы ищутся по заголовкам
@@ -434,9 +444,11 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     setStatusFlag(F_SEEK_ERROR_OR_RECORD_NOT_FOUND, true);
                     return;
                 }
-                // Вычисляем длину данных
-                length = ODI_SECTOR_LENGTH * (((fRegCommand.get() & 0b1_0000) == 0) ? 1 : ((ODI_SECTORS - fRegSector.get()) + 1));
-                // Заранее вычисляем позицию данных
+                // Вычисляем длину данных: m=1 - цепочка от текущего сектора до последнего на дорожке
+                final boolean multi = (fRegCommand.get() & 0b1_0000) != 0;
+                length = ODI_SECTOR_LENGTH * (multi ? ((ODI_SECTORS - fRegSector.get()) + 1) : 1);
+                // Позиция считается один раз до передачи: в цепочке Рг.Сект меняется, а смещение нужно то,
+                // с которого команда началась
                 final long pos         = getPos();
                 // Читаем данные из регистра данных в буфер
                 for (int i = 0; i < length; i++) {
@@ -472,6 +484,12 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     }
                     // Записываем байт из регистра данных в буфер
                     fBuf[i] = (byte) fRegData.get();
+                    // Даташит FD179X (стр.12, ветка m!=1): Рг.Сект увеличивается на единицу после каждого
+                    // переданного сектора, поэтому при принудительном прерывании в нём остаётся номер
+                    // следующего (непереданного) сектора, а на конце цепочки - номер последнего+1
+                    if (multi && (((i + 1) % ODI_SECTOR_LENGTH) == 0)) {
+                        fRegSector.getAndSet(fRegSector.get() + 1);
+                    }
                 }
                 // Записываем данные из буфера на диск
                 try {
@@ -480,6 +498,13 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 } catch (IOException e) {
                     // В случае ошибки записи устанавливаем флаги "Ошибка в контрольной сумме" и "Ошибка записи"
                     setStatusFlag(F_CRC_ERROR | F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT, true);
+                    return;
+                }
+                // Цепочка отработала до конца дорожки: дальше секторов нет, поэтому - "Массив не найден",
+                // как в FDI-ветке. При "Потере данных" команда уже завершена (даташит FD179X, стр.12:
+                // "INTRQ RESET BUSY SET LOST DATA"), и флаг ошибки сверху добавлять нельзя
+                if (multi && !getStatusFlag(F_TRACK_00_OR_LOST_DATA)) {
+                    finishChain();
                 }
             }
             // Блок "Чтение сектор(а/ов)"
@@ -492,8 +517,9 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 }
                 // Устанавливаем флаг "Тип адресной метки"
                 setStatusFlag(F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT, (fRegCommand.get() & 0b1) != 0);
-                // Вычисляем длину данных
-                length = ODI_SECTOR_LENGTH * ((fRegCommand.get() & 0b1_0000) == 0 ? 1 : ODI_SECTORS - fRegSector.get() + 1);
+                // Вычисляем длину данных: m=1 - цепочка от текущего сектора до последнего на дорожке
+                final boolean multi = (fRegCommand.get() & 0b1_0000) != 0;
+                length = ODI_SECTOR_LENGTH * (multi ? (ODI_SECTORS - fRegSector.get() + 1) : 1);
                 // Читаем данные с диска в буфер
                 try {
                     fCurDrive.getDisk().seek(getPos());
@@ -508,7 +534,8 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     fRegData.getAndSet(fBuf[i] & 0xFF);
                     // Устанавливаем флаг "Запрос данных"
                     setStatusFlag(F_INDEX_OR_DATA_REQUEST, true);
-                    // Ожидаем, когда CPU прочитает данные из регистра данных (время ожидания с учетом особенностей реализации CPU в классе CPUi8080)
+                    // Ожидаем, когда CPU прочитает данные из регистра данных (время ожидания с
+                    // учетом особенностей реализации CPU в классе CPUi8080)
                     waitData();
                     // Если CPU не прочитал вовремя данные из регистра данных
                     if (getStatusFlag(F_INDEX_OR_DATA_REQUEST)) {
@@ -516,6 +543,18 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                         setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
                         return;
                     }
+                    // Даташит FD179X (стр.12, ветка m!=1): Рг.Сект увеличивается на единицу после каждого
+                    // переданного сектора, поэтому при принудительном прерывании в нём остаётся номер
+                    // следующего (непереданного) сектора, а на конце цепочки - номер последнего+1
+                    if (multi && (((i + 1) % ODI_SECTOR_LENGTH) == 0)) {
+                        fRegSector.getAndSet(fRegSector.get() + 1);
+                    }
+                }
+                // Цепочка отработала до конца дорожки: дальше секторов нет, поэтому - "Массив не найден",
+                // как в FDI-ветке. Принудительное прерывание команду завершает без ошибки: finishChain
+                // в этом случае не ждёт и флаг не ставит
+                if (multi) {
+                    finishChain();
                 }
             }
         }
@@ -544,7 +583,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 return;
             }
             // Эмулируем задержку загрузки головки
-            if ((fRegCommand.get() & 0b100) != 0) {
+            if (fHeadMechanics && ((fRegCommand.get() & 0b100) != 0)) {
                 sleep(30L);
             }
             // FDI обрабатывается собственной веткой: настоящие "Чтение адреса" и "Запись дорожки"
@@ -630,12 +669,20 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
         }
 
         /**
-         * Завершает многосекторную команду на конце цепочки: реальный ВГ93 ищет очередной
-         * сектор до ближайшего индексного импульса, и программа за это время успевает прервать
-         * команду Force Interrupt без ошибки. Мгновенный RNF давал бы ложный сбой проверки
-         * сразу после последнего сектора цепочки.
+         * Завершает многосекторную команду (m=1) на конце дорожки, когда очередного сектора уже нет.
+         *
+         * <p>По даташиту FD179X (стр.11-12) цепочка идёт, пока регистр сектора не превысит число
+         * секторов на дорожке, и тогда взводится "Массив не найден"; поиск ID микросхема ведёт
+         * в пределах четырёх оборотов (на блок-схеме - пять индексных импульсов). Здесь сознательно
+         * один оборот: эмулятор в этом месте быстрее железа, а не медленнее, и программы это не
+         * задевает, зато конец цепочки не дорожает до ~0,8с. Оборот нужен и потому, что программа за
+         * это время успевает снять команду командой Force Interrupt без ошибки - мгновенный RNF давал
+         * бы ложный сбой сразу после последнего сектора цепочки.</p>
+         *
+         * <p>Используется обеими ветками - и FDI (секторы ищутся по заголовкам), и ODI (номера 1..5
+         * фиктивны, ID-записей в формате нет).</p>
          */
-        private void finishChainFdi() {
+        private void finishChain() {
             // Оборот диска - механика (300 об/мин = 200 мс), от частоты процессора не зависит
             for (int millis = 200; !fInterrupt.get() && (millis > 0); millis--) {
                 sleep(1L);
@@ -701,7 +748,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     if (sector != null) {
                         continue;
                     }
-                    finishChainFdi();
+                    finishChain();
                     return;
                 }
             }
@@ -740,7 +787,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     if (sector != null) {
                         continue;
                     }
-                    finishChainFdi();
+                    finishChain();
                     return;
                 }
             }
@@ -1322,6 +1369,20 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
      */
     void setSingleDensity(boolean single) {
         fSingleDensity = single;
+    }
+
+    /**
+     * Включает или выключает эмуляцию времени механики головки (экспериментальная настройка).
+     *
+     * <p>Выключенная механика убирает задержку шага позиционирования и задержку загрузки головки:
+     * головка перемещается по-прежнему шаг за шагом, поэтому номер дорожки, сигнал TR00 и флаги
+     * ошибок не меняются - команды выполняются быстрее. Настройка не влияет на вращение диска
+     * (индексный импульс) и на ожидание оборота в конце мультицепочки команд "TYPE II".</p>
+     *
+     * @param mechanics true = время механики эмулируется (по умолчанию), false = не эмулируется
+     */
+    public void setHeadMechanics(boolean mechanics) {
+        fHeadMechanics = mechanics;
     }
 
     /**
