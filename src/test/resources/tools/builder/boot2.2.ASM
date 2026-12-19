@@ -246,7 +246,7 @@ pagereg:   EQU   0FFFCh
 ;бит D7=0, а битами D0...D2 задают номер страницы
 pageres:   EQU   0FFFDh
 ;Порт открытия страницы ROM-диска (бит D7=1)
-pagerom:   EQU   FFFEh
+pagerom:   EQU   0FFFEh
 
 ;Связка для CpmImageBuilder: байты образа со смещения OFSLD ложатся
 ;линейно в дополнительную страницу с адреса ADLDS, поэтому смещение
