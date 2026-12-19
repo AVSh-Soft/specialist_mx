@@ -199,8 +199,14 @@ public final class CpmImageBuilderSelfTest {
     private static void dwCells(final byte[] image, final int stageLen,
                                 final byte[][] parts, final int biosOrigin) {
         final byte[] stage = Arrays.copyOfRange(image, STAGE_OFFSET, STAGE_OFFSET + stageLen);
-        check(indexOf(stage, parts[0]) == 0,
-                "ступень начинается с кода boot2.1 (дефолты ячеек совпадают с фактами)");
+        // Адреса и размеры ячеек в собранном образе пишет сборщик, дефолты исходников -
+        // формальность: чтобы ступень собиралась и сама по себе. Поэтому boot2.1
+        // сравнивается с копией, где его ячейки обнулены, а значения проверяются
+        // отдельными сверками ниже - иначе рост Cursor требовал бы править дефолт.
+        check(Arrays.equals(withoutCells(Arrays.copyOfRange(stage, 0, parts[0].length),
+                                         parts[0].length - 8, 8),
+                            withoutCells(parts[0], parts[0].length - 8, 8)),
+                "ступень начинается с кода boot2.1 (ячейки размеров заполняет сборщик)");
         // Cursor ищется в ступени своим кодом: сразу за ним лежит Boot2.2,
         // а 8 байтов перед ним - ячейки ADRCUR/ADRBT2/LNCCUR/LNCBT2.
         final int cursorAt = indexOf(stage, parts[1]);
@@ -213,9 +219,10 @@ public final class CpmImageBuilderSelfTest {
             check(word(stage, cursorAt - 2) == parts[2].length,
                     "LNCBT2 = фактическому размеру Boot2.2 (" + parts[2].length + ")");
             check(Arrays.equals(
-                            Arrays.copyOfRange(stage, cursorAt + parts[1].length, stage.length),
-                            parts[2]),
-                    "Boot2.2 лежит за Cursor без сдвигов");
+                            withoutCells(Arrays.copyOfRange(stage, cursorAt + parts[1].length, stage.length),
+                                         parts[2].length - 6, 2),
+                            withoutCells(parts[2], parts[2].length - 6, 2)),
+                    "Boot2.2 лежит за Cursor без сдвигов (ADBIO заполняет сборщик)");
             final int tail = parts[2].length - 6;
             check(word(parts[2], tail) == biosOrigin, "ADBIO в Boot2.2 = адресу входа биоса");
             check(word(parts[2], tail + 2) == 0xCB00, "ADLDS = CB00h");
@@ -504,6 +511,22 @@ public final class CpmImageBuilderSelfTest {
             }
         }
         return -1;
+    }
+
+    /**
+     * Копия байтов с обнулённым участком: им выравнивают ячейки, значения которых в
+     * собранном образе ставит {@code CpmImageBuilder}, чтобы сравнение кода не
+     * зависело от дефолта в исходнике ступени.
+     *
+     * @param data   исходные байты (не изменяются)
+     * @param from   первый байт участка
+     * @param length длина участка
+     * @return копия с нулями на месте участка
+     */
+    private static byte[] withoutCells(final byte[] data, final int from, final int length) {
+        final byte[] copy = data.clone();
+        Arrays.fill(copy, from, from + length, (byte) 0);
+        return copy;
     }
 
     /**

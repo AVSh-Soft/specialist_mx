@@ -84,8 +84,8 @@ dpbD:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
 
            DB    'Copyright (C) 1995, A.V.Shevtsov Apsheronsk'
 
-banner:    DB    1Fh,0Ah,7Fh
-           DB    '  56k  CP/M-80  V2.2  ',7Fh,0Dh,0Ah
+banner:    DB    1Fh,0Ah,8Ah
+           DB    '  56k  CP/M-80  V2.2  ',8Ah,0Dh,0Ah
            DB    '----- Bios V1.06 -----',0Dh,0Ah
            DB    ' Designed by Shevtsov ',0Dh,0Ah
            DB    '       *AVSh*       ',0Dh,0Ah,0h
