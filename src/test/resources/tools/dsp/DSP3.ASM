@@ -461,9 +461,9 @@ cr1:          CALL  C09
 ; --- Коррекция последовательностей Ctrl+..(^..) ---
 Nor:          POP   PSW
               PUSH  PSW
-              CPI   7Fh
+              CPI   80h ;код < 80h отдать как есть (7Fh теперь пропускаем)
               JC    No1
-              CPI   87h
+              CPI   87h ;код >= 87h отдать как есть
               JNC   No1
               SHLD  Krr
               POP   H
