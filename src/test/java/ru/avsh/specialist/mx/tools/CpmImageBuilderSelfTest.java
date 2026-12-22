@@ -1,5 +1,7 @@
 package ru.avsh.specialist.mx.tools;
 
+import org.junit.jupiter.api.Test;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -8,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Самопроверка сборщика загрузочного образа CP/M {@link CpmImageBuilder}.
@@ -69,12 +73,11 @@ public final class CpmImageBuilderSelfTest {
     }
 
     /**
-     * Точка входа самопроверки.
+     * Вся последовательность проверок сборщика: общая для main() и прогона под JUnit.
      *
-     * @param args не используются
      * @throws Exception если эталон или ресурсы не читаются
      */
-    public static void main(final String[] args) throws Exception {
+    private static void runChecks() throws Exception {
         offsetMapping();
         final byte[] reference = Files.readAllBytes(Paths.get(REFERENCE));
         e2eBuild(reference);
@@ -86,10 +89,31 @@ public final class CpmImageBuilderSelfTest {
         badSource();
         dsTailKept();
         foreignEncodingRejected();
+    }
+
+    /**
+     * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
+     *
+     * @param args не используются
+     * @throws Exception если эталон или ресурсы не читаются
+     */
+    public static void main(final String[] args) throws Exception {
+        runChecks();
         System.out.printf("passed=%d failed=%d%n", passed, failed);
         if (failed != 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * Прогон под JUnit: те же проверки, любая неудача даёт AssertionError.
+     *
+     * @throws Exception если эталон или ресурсы не читаются
+     */
+    @Test
+    void selfChecksPass() throws Exception {
+        runChecks();
+        assertEquals(0, failed);
     }
 
     /**

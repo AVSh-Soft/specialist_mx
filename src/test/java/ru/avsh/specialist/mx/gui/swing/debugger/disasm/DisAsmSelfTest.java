@@ -1,5 +1,8 @@
 package ru.avsh.specialist.mx.gui.swing.debugger.disasm;
 
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static ru.avsh.specialist.mx.gui.swing.debugger.DebuggerCPU.EMPTY_VALUE;
 import static ru.avsh.specialist.mx.gui.swing.debugger.DebuggerCPU.WRONG_VALUE;
 
@@ -146,7 +149,10 @@ public final class DisAsmSelfTest {
         fPassed++;
     }
 
-    public static void main(final String[] args) {
+    /**
+     * Вся последовательность проверок дизассемблеров: общая для main() и прогона под JUnit.
+     */
+    private static void runChecks() {
         // Длины команд обоих процессоров: перебираются все коды операций
         final DisAsmI8080 disAsmI8080 = new DisAsmI8080();
         final DisAsmZ80   disAsmZ80   = new DisAsmZ80  ();
@@ -375,9 +381,25 @@ public final class DisAsmSelfTest {
         checkFillBuffer("I8080", disAsmI8080, mem);
         checkFillBuffer("Z80"  , disAsmZ80,   mem);
 
+    }
+
+    /**
+     * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
+     */
+    public static void main(final String[] args) {
+        runChecks();
         System.out.printf("%nИТОГ: passed=%d failed=%d%n", fPassed, fFailed);
         if (fFailed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * Прогон под JUnit: те же проверки, любая неудача даёт AssertionError.
+     */
+    @Test
+    void selfChecksPass() {
+        runChecks();
+        assertEquals(0, fFailed);
     }
 }

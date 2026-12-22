@@ -1,5 +1,6 @@
 package ru.avsh.specialist.mx.utils;
 
+import org.junit.jupiter.api.Test;
 import ru.avsh.specialist.mx.utils.FloppyDiskImage.Sector;
 
 import java.io.ByteArrayOutputStream;
@@ -10,12 +11,12 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * Самопроверка модели образа FDI ({@link FloppyDiskImage}) без GUI и процессора:
  * создание пустого образа, разбор потока "Запись дорожки", переформатирование геометрии,
  * сериализация и загрузка круглым обходом, признаки секторов.
- *
- * <p>Запуск: {@code bash .gigacode/tmp/runtests.sh ru.avsh.specialist.mx.utils.FdcImageSelfTest}</p>
  *
  * @author GigaCode
  */
@@ -131,7 +132,12 @@ public final class FdcImageSelfTest {
         }
     }
 
-    public static void main(final String[] args) throws Exception {
+    /**
+     * Вся последовательность проверок модели FDI: общая для main() и прогона под JUnit.
+     *
+     * @throws Exception если временный каталог или образ не создаются
+     */
+    private static void runChecks() throws Exception {
         final Path dir = Files.createTempDirectory("spmx_fdi_test");
 
         try {
@@ -292,5 +298,26 @@ public final class FdcImageSelfTest {
         }
 
         System.out.println(String.format("passed=%d failed=%d", passed, failed));
+    }
+
+    /**
+     * Точка входа: тот же прогон, что и прежде.
+     *
+     * @param args не используются
+     * @throws Exception если проверка не прошла
+     */
+    public static void main(final String[] args) throws Exception {
+        runChecks();
+    }
+
+    /**
+     * Прогон под JUnit: те же проверки, любая неудача даёт AssertionError.
+     *
+     * @throws Exception если проверка не прошла
+     */
+    @Test
+    void selfChecksPass() throws Exception {
+        runChecks();
+        assertEquals(0, failed);
     }
 }

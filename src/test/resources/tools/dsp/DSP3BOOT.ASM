@@ -158,7 +158,7 @@ C12:        EQU   0C812h ;Опрос нажатия клавиатуры; A=00(FF) - нет (да), F=нуль 
 dsp3xxCall: EQU   0D40Fh ;Адрес CALL у программы DSP3xx (3.14 и ниже)
 
 bodyOrg:    EQU   0D3FDh                 ;Размещение модуля DSP в основной странице RAM
-bodyLen:    EQU   5175d                  ;Длина модуля DSP (её печатает Dsp3SelfTest).
+bodyLen:    EQU   5462d                  ;Длина модуля DSP (её печатает Dsp3SelfTest).
 sigOrg:     EQU   bodyOrg+bodyLen-sigLen ;Адрес признака в основной странице.
 
 exchWinAdr: EQU   0FFD0h ;Начало размещения микропрограмм в окне обмена страниц памяти

@@ -233,6 +233,7 @@ class Asm8080Test {
                 "ORG 100h\nL:\tDB 1\n\tDB 2\n\tORG L\n\tDB 3\n", StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertArrayEquals(bytes("03 02"), result.getImage());
+        assertEquals(1, result.getOverwritten());
 
         final String overwriteLine = result.getListing().stream()
                 .filter(s -> s.contains("DB 3")).findFirst()
@@ -249,6 +250,7 @@ class Asm8080Test {
                 "ORG 100h\nNOP\nORG 101h\nRET\n", StandardCharsets.ISO_8859_1);
         assertTrue(chained.getListing().stream().noneMatch(s -> s.contains("перезапись")),
                 chained.getListing()::toString);
+        assertEquals(0, chained.getOverwritten());
     }
 
     @Test
@@ -337,8 +339,105 @@ class Asm8080Test {
         assertTrue(errorsOf("DB 12b\n").stream().anyMatch(s -> s.contains("неизвестный символ")));
     }
 
+    /**
+     * Метка без двоеточия читается только из первой колонки. Пока колонка не проверялась, любое
+     * неизвестное слово с отступом становилось меткой и команда исчезала молча: {@code RRA}
+     * (формы Zilog у нашего набора нет) не дал ни байтов, ни ошибки.
+     */
+    @Test
+    void test_label_without_colon_only_in_first_column() {
+        assertTrue(errorsOf("loop:\n  RRA\n  RET\n").stream()
+                .anyMatch(s -> s.contains("неизвестная команда 'RRA'")));
+        // известная команда с отступом по-прежнему собирается, метка берётся из первой колонки
+        final Asm8080.Result code = Asm8080.assemble(
+                "ORG 100h\nloop:  RAR\n  JMP loop\n", StandardCharsets.ISO_8859_1);
+        assertTrue(code.isOk(), () -> code.getErrors().toString());
+        assertArrayEquals(bytes("1F C3 00 01"), code.getImage());
+
+        // метка без двоеточия из первой колонки работает как раньше
+        final Asm8080.Result bare = Asm8080.assemble(
+                "ORG 100h\nloop NOP\nJMP loop\n", StandardCharsets.ISO_8859_1);
+        assertTrue(bare.isOk(), () -> bare.getErrors().toString());
+        assertArrayEquals(bytes("00 C3 00 01"), bare.getImage());
+    }
+
     private static List<String> errorsOf(final String source) {
         return Asm8080.assemble(source, StandardCharsets.ISO_8859_1).getErrors();
+    }
+
+    // ------------------------------------------------------------------ аудит 2026-12-22
+
+    /** Ссылка вперёд в EQU законна: ошибки промежуточных раундов в итог не попадают. */
+    @Test
+    void test_forward_equ_settles() {
+        final Asm8080.Result equToEqu = Asm8080.assemble(
+                "ORG 100h\nVAL EQU BASE+1\nDB VAL\nBASE EQU 5\n", StandardCharsets.ISO_8859_1);
+        assertTrue(equToEqu.isOk(), () -> equToEqu.getErrors().toString());
+        assertArrayEquals(bytes("06"), equToEqu.getImage());
+
+        // ссылка вперёд на метку: адрес помещается в слово
+        final Asm8080.Result equToLabel = Asm8080.assemble(
+                "ORG 100h\nPTR EQU TBL\nDW PTR\nTBL: DB 2\n", StandardCharsets.ISO_8859_1);
+        assertTrue(equToLabel.isOk(), () -> equToLabel.getErrors().toString());
+        assertArrayEquals(bytes("02 01 02"), equToLabel.getImage());
+    }
+
+    /** Настоящий цикл EQU по-прежнему не собирается. */
+    @Test
+    void test_equ_cycle_still_fails() {
+        final List<String> errors = errorsOf("X EQU Y\nY EQU X\n");
+        assertFalse(errors.isEmpty());
+        assertTrue(errors.stream().anyMatch(s -> s.contains("символ") || s.contains("цикл")),
+                errors::toString);
+    }
+
+    /** DB/DW без операндов — ошибка, а не молча исчезнувшая строка. */
+    @Test
+    void test_bare_db_dw_error() {
+        assertTrue(errorsOf("ORG 100h\nDB\nDW\n").stream().anyMatch(s -> s.contains("операнд")));
+        expectBytes("01", "ORG 100h\nDB 1");
+    }
+
+    /** Пустые элементы списков и висячая запятая без продолжения — ошибки. */
+    @Test
+    void test_empty_list_items_error() {
+        assertTrue(errorsOf("DB ,2\n").stream().anyMatch(s -> s.contains("пустой элемент")));
+        assertTrue(errorsOf("DB 1,,3\n").stream().anyMatch(s -> s.contains("пустой элемент")));
+        assertTrue(errorsOf("DW ,1\n").stream().anyMatch(s -> s.contains("пустой элемент")));
+        assertTrue(errorsOf("DB 7,\n").stream().anyMatch(s -> s.contains("запятая")));
+        // легальное продолжение по-прежнему работает
+        expectBytes("04 05", "DB 4,\nDB 5");
+    }
+
+    /** Литерал сверх int32 — ассемблерная диагностика, а не NumberFormatException. */
+    @Test
+    void test_literal_overflow_diagnostics() {
+        assertTrue(errorsOf("DB 99999999999\n").stream().anyMatch(s -> s.contains("не помещается")));
+        assertTrue(errorsOf("DB FFFFFFFFFFFFh\n").stream().anyMatch(s -> s.contains("не помещается")));
+        assertTrue(errorsOf("DW -2147483648\n").stream().anyMatch(s -> s.contains("не помещается")));
+        assertTrue(errorsOf("DB 80000000h\n").stream().anyMatch(s -> s.contains("не помещается")));
+        // граница int32 разбирается; диапазон байта отсекает её обычной диагностикой
+        assertTrue(errorsOf("DB 7FFFFFFFh\n").stream().anyMatch(s -> s.contains("не байт")));
+    }
+
+    /** Окна значений как у макроассемблеров Microsoft: байт -128..255, слово -32768..65535. */
+    @Test
+    void test_negative_value_windows() {
+        expectBytes("FF", "DB -1");
+        expectBytes("80", "DB -128");
+        expectBytes("3E FF", "MVI A,-1");
+        assertTrue(errorsOf("DB -129\n").stream().anyMatch(s -> s.contains("не байт")));
+        assertTrue(errorsOf("DB -256\n").stream().anyMatch(s -> s.contains("не байт")));
+        expectBytes("00 80", "DW -32768");
+        expectBytes("FF FF", "DW -1");
+        assertTrue(errorsOf("DW -32769\n").stream().anyMatch(s -> s.contains("не слово")));
+        assertTrue(errorsOf("DW -65536\n").stream().anyMatch(s -> s.contains("не слово")));
+    }
+
+    /** Ошибка в поле метки попадает в общий список, а не выходит исключением из main. */
+    @Test
+    void test_bad_label_reported_not_thrown() {
+        assertTrue(errorsOf("1bad: NOP\n").stream().anyMatch(s -> s.contains("плохое имя")));
     }
 
     // ------------------------------------------------------------------ кодировка исходника

@@ -1,6 +1,7 @@
 package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Самопроверка сборки пробника «Синхронизация CPU и ВГ93 при смене частоты»
@@ -30,17 +33,13 @@ import java.util.Map;
  * {@code fSpMX} (при {@code fSpMX == null} {@code waitDataRequest()} и {@code continueCPU()}
  * ничего не делают), а без HOLD пробник мерил бы не контроллер.</p>
  *
- * <p>Прогон: {@code bash .gigacode/tmp/testbuild.sh}, затем</p>
- * <pre>java -cp "target/classes:target/test-classes:$(cat .gigacode/tmp/testcp.txt)" \
- *     ru.avsh.specialist.mx.tools.FreqSyncSelfTest</pre>
- *
  * @author GigaCode
  */
 public final class FreqSyncSelfTest {
     /** Исходник пробника; читается из дерева ресурсов, а не из classpath. */
     private static final Path SOURCE      = Paths.get("src/test/resources/tools/freqtst/FREQTST.ASM");
     /** Куда выгружается собранный бинарь для живого прогона. */
-    private static final Path DELIVERABLE = Paths.get(".gigacode/tmp/FREQTST.COM");
+    private static final Path DELIVERABLE = Paths.get(".tmp/FREQTST.COM");
 
     /** Адрес загрузки .COM: от него считаются все метки исходника. */
     private static final int ORG         = 0x0100;
@@ -100,7 +99,12 @@ public final class FreqSyncSelfTest {
         //
     }
 
-    public static void main(final @NotNull String[] args) throws IOException {
+    /**
+     * Вся последовательность проверок пробника синхронизации: общая для main() и прогона под JUnit.
+     *
+     * @throws IOException если исходник не читается
+     */
+    private static void runChecks() throws IOException {
         final String source = Asm8080.readSource(Files.readAllBytes(SOURCE), StandardCharsets.UTF_8, SOURCE.toString());
         final Asm8080.Result result = Asm8080.assemble(source, StandardCharsets.UTF_8);
 
@@ -136,9 +140,30 @@ public final class FreqSyncSelfTest {
         }
 
         System.out.printf("passed=%d failed=%d%n", passed, failed);
+    }
+
+    /**
+     * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
+     *
+     * @param args не используются
+     * @throws IOException если исходник не читается
+     */
+    public static void main(final @NotNull String[] args) throws IOException {
+        runChecks();
         if (failed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * Прогон под JUnit: те же проверки, любая неудача даёт AssertionError.
+     *
+     * @throws IOException если исходник не читается
+     */
+    @Test
+    void selfChecksPass() throws IOException {
+        runChecks();
+        assertEquals(0, failed);
     }
 
     /**

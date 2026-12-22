@@ -1,16 +1,19 @@
-# all files in .idea directory
+# all files in .ide directory
 .idea/
 .vscode/
 .gigacode/
 
 # target directories
 **/target/
-**/logs/
+
+# log directories
 **log/
+**/logs/
+
+# other
+.tmp/
+*.ini
 
 # IntelliJ
 out/
 *.iml
-
-# other
-*.ini
