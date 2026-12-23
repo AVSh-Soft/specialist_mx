@@ -3,7 +3,7 @@ package ru.avsh.specialist.mx.tools;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Ошибка трансляции ассемблера i8080 с привязкой к строке исходника.
+ * Ошибка трансляции ассемблера с привязкой к строке исходника.
  *
  * @author AVSh
  */

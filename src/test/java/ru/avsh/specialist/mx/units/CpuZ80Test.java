@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static ru.avsh.specialist.mx.units.TestHelper.loadAndExecuteCpmProg;
+import static ru.avsh.specialist.mx.cpm.TestHelper.loadAndExecuteCpmProg;
 
 /**
  * zexdoc и zexall — «Z80 instruction exerciser» Фрэнка Крингла: прогоняют десятки тысяч
