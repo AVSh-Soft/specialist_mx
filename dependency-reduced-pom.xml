@@ -229,6 +229,7 @@
     <product.name>The emulator "${project.name}"</product.name>
     <resources.dir>resources</resources.dir>
     <company.name>"AVSh Software" (Alexander Shevtsov)</company.name>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <lib.dir>lib</lib.dir>
   </properties>
 </project>
