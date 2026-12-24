@@ -2,6 +2,8 @@
 
 package ru.avsh.specialist.mx.cpm;
 
+import org.junit.jupiter.api.Test;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -46,12 +48,11 @@ public final class CpmAppendSelfTest {
     private static final int LAST_LIVE_SLOT = 39;
 
     /**
-     * Точка входа.
+     * Вся последовательность сценариев дозаписи: общая для main() и прогона под JUnit.
      *
-     * @param args аргументы командной строки (не используются)
      * @throws Exception если проверка не прошла
      */
-    public static void main(final String[] args) throws Exception {
+    private static void runAll() throws Exception {
         final Path tempDir = Files.createTempDirectory("spmx_cpm_append_");
         int passed = 0;
         try {
@@ -73,6 +74,26 @@ public final class CpmAppendSelfTest {
             deleteRecursively(tempDir);
         }
         System.out.println(String.format("CpmAppendSelfTest: OK (passed=%d failed=0)", passed));
+    }
+
+    /**
+     * Точка входа: тот же прогон, что и прежде.
+     *
+     * @param args аргументы командной строки (не используются)
+     * @throws Exception если проверка не прошла
+     */
+    public static void main(final String[] args) throws Exception {
+        runAll();
+    }
+
+    /**
+     * Прогон под JUnit: неудача любого сценария даёт AssertionError.
+     *
+     * @throws Exception если проверка не прошла
+     */
+    @Test
+    void selfChecksPass() throws Exception {
+        runAll();
     }
 
     /**

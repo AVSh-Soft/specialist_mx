@@ -112,6 +112,9 @@ public class Screen extends WritableImage implements MemoryUnit {
         if (clear) {
             Arrays.fill(fImageBuffer, (byte) 0);
             Arrays.fill(fColorBuffer, (byte) DEFAULT_COLOR);
+            // Сброс снял отложенную перерисовку — без этой пометки очищенный буфер
+            // попал бы на экран только после следующей записи процессора в видеопамять.
+            fChanges.set(true);
         }
     }
 

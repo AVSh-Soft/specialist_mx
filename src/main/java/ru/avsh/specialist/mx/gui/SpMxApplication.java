@@ -154,17 +154,25 @@ public class SpMxApplication extends Application {
         final CheckMenuItem        size11Item = new CheckMenuItem("Размер 1:1");
         final CheckMenuItem        size21Item = new CheckMenuItem("Размер 2:1");
         final CheckMenuItem        size31Item = new CheckMenuItem("Размер 3:1");
+
         final RadioMenuItem        modeMXItem = new RadioMenuItem("Клавиатура \"".concat(SPMX_NAME).concat("\""));
         final RadioMenuItem        modeSTItem = new RadioMenuItem("Клавиатура \"Специалист\"");
+
         final RadioMenuItem      cpuI8080Item = new RadioMenuItem("Intel 8080A (КР580ВМ80А)");
         final RadioMenuItem        cpuZ80Item = new RadioMenuItem("Zilog Z80" );
         final          Menu           cpuMenu = new          Menu("Процессор (CPU)", null, cpuI8080Item, cpuZ80Item);
+
         final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частота CPU");
-        final          Menu          viewMenu = new          Menu("Просмотр" , null,
+
+        final CheckMenuItem  fdcMechanicsItem = new CheckMenuItem("Реальная механика головок НГМД");
+        final          Menu           expMenu = new          Menu("Экспериментальное", null, fdcMechanicsItem);
+
+        final          Menu        miscelMenu = new          Menu("Разное" , null,
                 infoItem,  debugItem,
-                new SeparatorMenuItem(), size11Item, size21Item, size31Item,
-                new SeparatorMenuItem(), modeMXItem, modeSTItem,
-                new SeparatorMenuItem(), cpuMenu, cpuFrequencyItem);
+                new SeparatorMenuItem(), size11Item,       size21Item, size31Item,
+                new SeparatorMenuItem(), modeMXItem,       modeSTItem,
+                new SeparatorMenuItem(),    cpuMenu, cpuFrequencyItem,
+                new SeparatorMenuItem(),    expMenu);
 
         final ToggleGroup group = new ToggleGroup();
         modeMXItem.setToggleGroup(group);
@@ -178,10 +186,13 @@ public class SpMxApplication extends Application {
         cpuI8080Item.setSelected(!fSpMX.isZ80());
         cpuZ80Item  .setSelected( fSpMX.isZ80());
 
+        // -= Экспериментальные настройки: время механики головки НГМД =-
+        fdcMechanicsItem.setSelected(fSpMX.isFdcHeadMechanics());
+
         final MenuItem aboutItem = new MenuItem("О программе...");
         final Menu     aboutMenu = new Menu    ("О программе", null, aboutItem);
 
-        final MenuBar menuBar = new MenuBar(fileMenu, viewMenu, aboutMenu);
+        final MenuBar menuBar = new MenuBar(fileMenu, miscelMenu, aboutMenu);
 
         final ImageView imageView = new PixelatedImageView(fSpMX.getScreen());
         imageView.setPreserveRatio(true );
@@ -563,6 +574,9 @@ public class SpMxApplication extends Application {
             dialog.initOwner(primaryStage);
             dialog.showAndWait().ifPresent(fSpMX.getGen()::setClockSpeed);
         });
+
+        // -= Эксперименты: время механики головки НГМД =-
+        fdcMechanicsItem.setOnAction(event -> fSpMX.setFdcHeadMechanics(fdcMechanicsItem.isSelected()));
 
         // -= О программе =-
         aboutItem.setOnAction(event -> {

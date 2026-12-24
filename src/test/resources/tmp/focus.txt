@@ -1,0 +1,36 @@
+В Linux (X11 / Wayland) такое поведение возникает из-за защиты оконного менеджера от «кражи фокуса» (Focus Stealing Prevention) и особенностей закрытия StageStyle.UTILITY + StubMainFrame: когда Swing-окно закрывается в потоке EDT, а Platform.runLater срабатывает в потоке JavaFX несколькими миллисекундами позже, оконный менеджер Linux (Mutter, KWin, Xfwm и др.) уже успевает передать системный фокус в «пустоту» (root-окну) или соседнему окну и игнорирует программный requestFocus() без пользовательского события.
+
+Рабочие приёмы для возврата фокуса в Linux
+
+
+1. Возврат фокуса внутрь корневого узла Scene + небольшая задержка PauseTransition
+
+В Linux primaryStage.requestFocus() часто активирует само окно на уровне рамки, но клавиатурный фокус внутри JavaFX остаётся потерянным, пока не запросить фокус у активного элемента сцены (scene.getRoot().requestFocus() или конкретного Canvas/панели эмулятора) после того, как X11/Wayland полностью уничтожит нативные пиры StubMainFrame и modalBlocker:
+java
+Platform.runLater(() -> {
+    unlockStage(primaryStage, modalBlocker);
+
+    // Даём оконному менеджеру Linux завершить закрытие нативных пиров Swing и blocker
+    PauseTransition delay = new PauseTransition(Duration.millis(40));
+    delay.setOnFinished(e -> {
+        primaryStage.toFront();
+        primaryStage.requestFocus();
+        if (primaryStage.getScene() != null && primaryStage.getScene().getRoot() != null) {
+            primaryStage.getScene().getRoot().requestFocus();
+        }
+    });
+    delay.play();
+});
+Используйте код с осторожностью.
+
+2. Замена StageStyle.UTILITY на StageStyle.TRANSPARENT (или UNDECORATED) в Linux
+
+Многие оконные менеджеры в Linux (особенно GNOME Mutter и KDE KWin) по-особому обрабатывают закрытие окон с типом _NET_WM_WINDOW_TYPE_UTILITY (который выставляет StageStyle.UTILITY) и после их закрытия не возвращают фокус родительскому окну, даже если задан initOwner. Замена стиля блокировщика на StageStyle.TRANSPARENT часто снимает эту проблему в Linux без ущерба для Windows (на панели задач окно всё равно не появляется благодаря initOwner(primaryStage)):
+java
+final Stage blocker = new Stage(StageStyle.TRANSPARENT);
+Используйте код с осторожностью.
+
+3. Явное скрытие StubMainFrame перед dispose()
+
+В Linux AWT/Swing иногда оставляет невидимый пир JFrame активным на долю секунды при выходе из try-with-resources, если закрывается только JDialog. Вызов stub.setVisible(false) перед stub.dispose() внутри StubMainFrame.close() ускоряет освобождение X11-фокуса.
+(Примечание: если в вашем главном окне JavaFX клавиши эмулятора перехватываются на Scene или Canvas, убедитесь, что после возврата фокуса вы вызываете .requestFocus() именно на том узле — например, на экране эмулятора — на котором висит setOnKeyPressed, иначе фокус может остаться на верхней панели меню MenuBar).

@@ -78,20 +78,20 @@ public abstract class CpuDebugCore implements CpuCore {
      * Вызов возможен только для потока тактового генератора (блокирует вызов из потока FX/Swing).
      */
     public void startDebugger() {
-        if ((fSpMX != null)
-                && !fIsDebugRun.get    ()
-                && Thread.currentThread().getName().equals(ClockSpeedGenerator.THREAD_NAME)) {
+        if ((fSpMX != null) && !fIsDebugRun.get() && ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
+
             // Блокируем возможность одновременного запуска нескольких копий отладчика
             fIsDebugRun.getAndSet(true);
             // Останавливаем CPU и запоминающие устройства
-                             hold(true);
-                 pauseMemoryUnits(true);
+            hold(true);
+            pauseMemoryUnits(true);
+
             // Запускаем все в потоке JavaFX
-                Platform.runLater(() -> {
+            Platform.runLater(() -> {
                 // Сначала останавливаем тактовый генератор (обязательно из другого потока!)
                 fSpMX.pause(true, false);
                 // Отладчик написан под Swing
-                FxSwingDialogLauncher.showModal(
+                if (!FxSwingDialogLauncher.showModal(
                         DebuggerCPU.getTitle ( debugIsZ80() ),
                           Constants.getURL   (SPMX_ICON_FILE).orElse(null),
                         fSpMX.getPrimaryStage(),
@@ -116,7 +116,13 @@ public abstract class CpuDebugCore implements CpuCore {
                                 // Разрешаем запускать отладчик
                                 fIsDebugRun.getAndSet(false);
                             }
-                        });
+                        })) {
+
+                    // Без главного окна отладчик не вывести: отменяем подготовленные остановки
+                    hold(false);
+                    fSpMX.pause(false, true);
+                    fIsDebugRun.getAndSet(false);
+                }
             });
         }
     }

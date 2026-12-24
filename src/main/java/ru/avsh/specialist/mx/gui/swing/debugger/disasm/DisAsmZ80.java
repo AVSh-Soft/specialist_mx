@@ -10,6 +10,8 @@ import static ru.avsh.specialist.mx.gui.swing.debugger.disasm.DisAsmResult.*;
  * Класс "Дизассемблер процессора Zilog Z80".
  * Поддерживает основной набор команд, префиксы CB, ED, DD, FD
  * и составные команды DD CB d op / FD CB d op.
+ * Относительные переходы ({@code JR}, {@code DJNZ}) показываются с вычисленным
+ * адресом перехода, а не с байтом смещения.
  */
 public final class DisAsmZ80 implements DisAsm {
     // Максимальная длина команды Z80 (DD CB d op / FD CB d op)
@@ -42,8 +44,10 @@ public final class DisAsmZ80 implements DisAsm {
     private static final String[] CB_BIT_OPS = { "BIT  ", "RES  ", "SET  " };
     // Имена регистров специального назначения для команд ED (IN/OUT)
     private static final String[] ED_REGS = { "B", "C", "D", "E", "H", "L", null, "A" };
-    // Блочные команды ED A0..BB: индекс — код со снятым битом 3 (шаг вперёд/назад)
-    private static final String[] ED_BLOCK = { "LDI", "CPI", "INI", "OUTI", "LDD", "CPD", "IND", "OUTD" };
+    // Блочные команды ED A0..BB: тип в битах 1-0, шаг назад — бит 3 (индекс +4),
+    // повтор — бит 4 (отдельная таблица имён: каноничное «OTIR», а не «OUTIR»)
+    private static final String[] ED_BLOCK   = { "LDI", "CPI", "INI", "OUTI", "LDD", "CPD", "IND", "OUTD" };
+    private static final String[] ED_BLOCK_R = { "LDIR", "CPIR", "INIR", "OTIR", "LDDR", "CPDR", "INDR", "OTDR" };
     // Режимы прерываний ED 46..7E. Бит 4 (пара) и бит 3 (RETN/RETI) на режим не влияют,
     // поэтому IM повторяется в обеих половинах диапазона: 46 и 66 — IM 0, 4E и 6E — IM 0/1,
     // 56 и 76 — IM 1, 5E и 7E — IM 2
@@ -61,7 +65,8 @@ public final class DisAsmZ80 implements DisAsm {
      * @return длина команды в байтах
      */
     public static int getCmdLength(final int[] bytes) {
-        return lengthOf(bytes[0] & 0xFF, byteAt(bytes, 1));
+        final int code = byteAt(bytes, 0);
+        return (code < 0) ? 1 : lengthOf(code, byteAt(bytes, 1));
     }
 
     /**
@@ -86,36 +91,38 @@ public final class DisAsmZ80 implements DisAsm {
         switch (code) {
             case 0x10: case 0x18: case 0x20: case 0x28: case 0x30: case 0x38:
                 // JR/DJNZ: байт после кода операции - знаковое смещение
-                return (address + 2 + (byte) bt1) & 0xFFFF;
+                return relTarget(address, 2, bt1);
             case PREFIX_CB:
                 return -1;
             case PREFIX_ED:
                 // ED xx nn nn: адрес есть только у команд LD rr,(nn) / LD (nn),rr,
-                // остальные коды ED занимают два байта и адреса не содержат
-                return hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
+                // остальные коды ED занимают два байта — байты 2-3 принадлежат
+                // уже следующей команде и адресом не считаются
+                return isEdMemOp(bt1) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
             case PREFIX_DD:
             case PREFIX_FD:
-                // LD IX,nn / LD (nn),IX / LD IX,(nn); из DD CB / FD CB адрес взят не может,
-                // так как байт 1 - код операции CB, а не код с 16-битным операндом
-                return ((bt1 == 0x21) || (bt1 == 0x22) || (bt1 == 0x2A)) && hasWord(bytes, 2, 3)
-                        ? wordAt(bytes, 2, 3)
-                        : -1;
+                if (bt1 == PREFIX_CB) {
+                    // DD CB d op / FD CB d op: адреса нет — байт 1 это код операции CB
+                    return -1;
+                }
+                if ((bt1 == 0x10) || (bt1 == 0x18) || (bt1 == 0x20)
+                        || (bt1 == 0x28) || (bt1 == 0x30) || (bt1 == 0x38)) {
+                    // DJNZ/JR после «прозрачного» префикса: смещение стоит за байтом
+                    // префикса, цель считается от конца всей команды. Без прочитанного
+                    // смещения (команда обрезана по PC) адреса нет
+                    final int disp = byteAt(bytes, 2);
+                    return (disp >= 0) ? relTarget(address + 1, 2, disp) : -1;
+                }
+                // LD IX,nn / LD (nn),IX / LD IX,(nn), а также JP/CALL и пересылки через
+                // (nn) после префикса, на который команда не реагирует: 16-битный операнд
+                // сдвинут на байт префикса. Лишний префикс DD/FD/ED сюда не попадает:
+                // ни одна из проверок выше его не пропускает
+                return hasMainWordOperand(bt1) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
             default:
                 break;
         }
         // Основной набор: все команды, где в байтах 1 и 2 записан 16-битный операнд
-        switch (code) {
-            case 0x01: case 0x11: case 0x21: case 0x31: // LD rr,nn
-            case 0x22: case 0x2A: case 0x32: case 0x3A: // LD (nn),HL / LD HL,(nn) / LD (nn),A / LD A,(nn)
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA: // JP cc,nn
-            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC: // CALL cc,nn
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-            case 0xC3: case 0xCD:                       // JP nn / CALL nn
-                return hasWord(bytes, 1, 2) ? wordAt(bytes, 1, 2) : -1;
-            default:
-                return -1;
-        }
+        return hasMainWordOperand(code) && hasWord(bytes, 1, 2) ? wordAt(bytes, 1, 2) : -1;
     }
 
     /**
@@ -141,6 +148,35 @@ public final class DisAsmZ80 implements DisAsm {
      */
     private static int wordAt(final int[] bytes, final int lowIdx, final int highIdx) {
         return (byteAt(bytes, lowIdx) & 0xFF) | ((byteAt(bytes, highIdx) & 0xFF) << 8);
+    }
+
+    /**
+     * Возвращает адрес перехода по знаковому смещению, записанному в команде.
+     * Смещение считается от адреса следующей команды, то есть от конца этой.
+     *
+     * @param address адрес команды
+     * @param length  длина команды в байтах
+     * @param offset  байт знакового смещения
+     * @return адрес перехода или отрицательное значение, если байт не прочитан
+     */
+    private static int relTarget(final int address, final int length, final int offset) {
+        return (offset < 0) ? -1 : (address + length + (byte) offset) & 0xFFFF;
+    }
+
+    /**
+     * Формирует адрес перехода для текста команды. Дизассемблер показывает адрес
+     * в памяти, а не байт смещения: тот же адрес отдаёт {@link #getCmdAddress} при
+     * переходе по двойному клику, его же печатают дизассемблеры CP/M.
+     *
+     * @param address адрес команды
+     * @param length  длина команды в байтах
+     * @param offset  байт знакового смещения
+     * @return четыре hex-символа или пустая строка, если байт не прочитан
+     */
+    @NotNull
+    private static String hexRel(final int address, final int length, final int offset) {
+        final int target = relTarget(address, length, offset);
+        return (target >= 0) ? String.format("%04X", target) : "";
     }
 
     /**
@@ -174,9 +210,21 @@ public final class DisAsmZ80 implements DisAsm {
      * @return длина команды в байтах
      */
     private static int lengthOfIndex(final int bt1) {
+        if (bt1 < 0) {
+            // Байта за префиксом нет: в окне отладчика команда обрезана по PC,
+            // непрочитанные байты приходят как EMPTY_VALUE/WRONG_VALUE. Видимый
+            // одиночный префикс занимает один байт — как и лишний байт цепочки
+            return 1;
+        }
         switch (bt1) {
             case PREFIX_CB: // DD CB d op / FD CB d op
                 return INDEX_CB_LENGTH;
+            // Лишний префикс: реальный Z80 перезаписывает предыдущий, поэтому
+            // байт занимает один байт, а операция после цепочки декодируется отдельно
+            case PREFIX_DD:
+            case PREFIX_FD:
+            case PREFIX_ED:
+                return 1;
             case 0x21: case 0x22: case 0x2A: // LD IX,nn / LD (nn),IX / LD IX,(nn)
             case 0x36:                       // LD (IX+d),n
                 return 4;
@@ -186,13 +234,16 @@ public final class DisAsmZ80 implements DisAsm {
             case 0x76:
                 return INDEX_LENGTH;
             default:
-                return usesIndexDisplacement(bt1) ? 3 : INDEX_LENGTH;
+                // Команда, на которую префикс не влияет, исполняется целиком:
+                // длина обычной команды плюс байт префикса
+                return usesIndexDisplacement(bt1) ? 3 : MAIN_LENGTH[bt1] + 1;
         }
     }
 
     /**
      * Дизассемблирует команду.
      *
+     * @param address адрес команды (нужен для относительных переходов)
      * @param code код операции
      * @param bt1  байт 1
      * @param bt2  байт 2
@@ -200,7 +251,8 @@ public final class DisAsmZ80 implements DisAsm {
      * @return результат дизассемблирования
      */
     @NotNull
-    private static DisAsmResult disAsmCmd(final int code,
+    private static DisAsmResult disAsmCmd(final int address,
+                                          final int code,
                                           final int bt1,
                                           final int bt2,
                                           final int bt3) {
@@ -210,27 +262,32 @@ public final class DisAsmZ80 implements DisAsm {
             case PREFIX_CB:
                 return disAsmCB(len, bt1);
             case PREFIX_DD:
-                return disAsmIndex(len, bt1, bt2, bt3, true );
+                return disAsmIndex(address, len, bt1, bt2, bt3, true );
             case PREFIX_FD:
-                return disAsmIndex(len, bt1, bt2, bt3, false);
+                return disAsmIndex(address, len, bt1, bt2, bt3, false);
             case PREFIX_ED:
                 return disAsmED(len, bt1, bt2, bt3);
             default:
-                return disAsmMain(code, bt1, bt2);
+                return disAsmMain(address, len, code, bt1, bt2);
         }
     }
 
     /**
      * Дизассемблирует команду основного набора Z80.
      *
+     * @param address адрес команды (нужен для относительных переходов)
+     * @param len  длина команды в байтах
      * @param code код операции
      * @param bt1  байт 1
      * @param bt2  байт 2
      * @return результат дизассемблирования
      */
     @NotNull
-    private static DisAsmResult disAsmMain(final int code, final int bt1, final int bt2) {
-        final int    len  = MAIN_LENGTH[code];
+    private static DisAsmResult disAsmMain(final int address,
+                                           final int len,
+                                           final int code,
+                                           final int bt1,
+                                           final int bt2) {
         final String cond = CONDS[(code >> 3) & 7];
         // Байт данных идущий после кода операции
         final String data = hex8(bt1);
@@ -281,12 +338,12 @@ public final class DisAsmZ80 implements DisAsm {
             case 0x37: text = "SCF";  break;
             case 0x3F: text = "CCF";  break;
             case 0x08: text = "EX   AF,AF'"; break;
-            case 0x10: text = "DJNZ " + data; break;
-            case 0x18: text = "JR   " + data; break;
-            case 0x20: text = "JR   NZ," + data; break;
-            case 0x28: text = "JR   Z,"  + data; break;
-            case 0x30: text = "JR   NC," + data; break;
-            case 0x38: text = "JR   C,"  + data; break;
+            case 0x10: text = "DJNZ " + hexRel(address, len, bt1); break;
+            case 0x18: text = "JR   " + hexRel(address, len, bt1); break;
+            case 0x20: text = "JR   NZ," + hexRel(address, len, bt1); break;
+            case 0x28: text = "JR   Z,"  + hexRel(address, len, bt1); break;
+            case 0x30: text = "JR   NC," + hexRel(address, len, bt1); break;
+            case 0x38: text = "JR   C,"  + hexRel(address, len, bt1); break;
 
             case 0x76: text = "HALT"; break;
             // LD r,r'
@@ -379,6 +436,7 @@ public final class DisAsmZ80 implements DisAsm {
     /**
      * Дизассемблирует команды с префиксом DD/FD.
      *
+     * @param address адрес команды (нужен для относительных переходов после префикса)
      * @param len  длина команды по префиксу
      * @param bt1  байт 1 (код операции после префикса)
      * @param bt2  байт 2 (смещение или младший байт адреса)
@@ -387,7 +445,8 @@ public final class DisAsmZ80 implements DisAsm {
      * @return результат дизассемблирования
      */
     @NotNull
-    private static DisAsmResult disAsmIndex(final int len,
+    private static DisAsmResult disAsmIndex(final int address,
+                                            final int len,
                                             final int bt1,
                                             final int bt2,
                                             final int bt3,
@@ -400,6 +459,13 @@ public final class DisAsmZ80 implements DisAsm {
         }
         if (bt1 == PREFIX_CB) {
             return disAsmIndexCB(INDEX_CB_LENGTH, bt2, bt3, pair);
+        }
+        if ((bt1 == PREFIX_DD) || (bt1 == PREFIX_FD) || (bt1 == PREFIX_ED)) {
+            // Лишний префикс подряд: реальный Z80 перезаписывает предыдущий префикс,
+            // а операция после цепочки исполняется с последним из них. Поэтому каждый
+            // лишний байт печатается однобайтовым NOP, и следующая команда
+            // декодируется со своего смещения
+            return new DisAsmResult(len, "NOP", false, false);
         }
         final String text;
         // Смещение (IX+d)/(IY+d) - знаковый байт
@@ -430,11 +496,8 @@ public final class DisAsmZ80 implements DisAsm {
             case 0x74: case 0x75: case 0x77:
                 text = "LD   (" + pair + disp + ")," + REGS[bt1 & 7];
                 break;
-            // ED после префикса DD/FD выполняется как NOP, префикс не действует
-            case PREFIX_ED: text = "ED"; break;
             default:
-                text = disAsmIndexReg(bt1, bt2, bt3, isIX);
-                break;
+                return disAsmIndexReg(address, cmdLen, bt1, bt2, bt3, isIX);
         }
         return new DisAsmResult(cmdLen, text, bt1 == 0xE9, false);
     }
@@ -475,7 +538,30 @@ public final class DisAsmZ80 implements DisAsm {
      * @return true = команда содержит 16-битный адрес
      */
     private static boolean isEdMemOp(final int bt1) {
-        return ((bt1 >= 0x43) && (bt1 <= 0x73) && ((bt1 & 0x07) == 3));
+        // 43/53/63/73 — LD (nn),BC/DE/HL/SP, 4B/5B/6B/7B — LD BC/DE/HL/SP,(nn)
+        return (bt1 >= 0x43) && (bt1 <= 0x7B) && ((bt1 & 0x07) == 3);
+    }
+
+    /**
+     * Проверяет, содержит ли команда основного набора 16-битный операнд сразу за кодом
+     * операции: {@code LD rr,nn}, пересылки через {@code (nn)}, {@code JP}/{@code CALL}.
+     *
+     * @param code код операции
+     * @return true = в байтах за кодом операции записано 16-битное значение
+     */
+    private static boolean hasMainWordOperand(final int code) {
+        switch (code) {
+            case 0x01: case 0x11: case 0x21: case 0x31: // LD rr,nn
+            case 0x22: case 0x2A: case 0x32: case 0x3A: // LD (nn),HL / LD HL,(nn) / LD (nn),A / LD A,(nn)
+            case 0xC2: case 0xCA: case 0xD2: case 0xDA: // JP cc,nn
+            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
+            case 0xC4: case 0xCC: case 0xD4: case 0xDC: // CALL cc,nn
+            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
+            case 0xC3: case 0xCD:                       // JP nn / CALL nn
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**
@@ -483,37 +569,56 @@ public final class DisAsmZ80 implements DisAsm {
      * IXH/IXL/IYH/IYL или с ячейкой (IX+d)/(IY+d), а также команды, на которые
      * индексный префикс не влияет (они выполняются как обычные).
      *
+     * @param address адрес команды (префикс занимает её первый байт)
+     * @param len  длина команды с учётом префикса
      * @param bt1  код операции после префикса
      * @param bt2  байт смещения
      * @param bt3  байт за смещением (для команд, на которые префикс не влияет)
      * @param isIX true = префикс DD (IX), false = префикс FD (IY)
-     * @return текст команды
+     * @return результат дизассемблирования
      */
     @NotNull
-    private static String disAsmIndexReg(final int bt1, final int bt2, final int bt3, final boolean isIX) {
+    private static DisAsmResult disAsmIndexReg(final int address,
+                                               final int len,
+                                               final int bt1,
+                                               final int bt2,
+                                               final int bt3,
+                                               final boolean isIX) {
         final String[] regs = isIX ? REGS_IX : REGS_IY;
         if (bt1 == 0x76) { // HALT — префикс на него не влияет
-            return "HALT";
+            return new DisAsmResult(len, "HALT", false, false);
+        }
+        if ((bt1 == 0x24) || (bt1 == 0x25) || (bt1 == 0x2C) || (bt1 == 0x2D)) {
+            // INC/DEC половин индексного регистра: недокументированные INC/DEC IXH/IXL/IYH/IYL
+            final String text = (((bt1 & 1) == 0) ? "INC  " : "DEC  ") + halfName(isIX, bt1 >> 3);
+            return new DisAsmResult(len, text, false, false);
+        }
+        if ((bt1 == 0x26) || (bt1 == 0x2E)) {
+            // LD IXH,n / LD IXL,n — байт данных стоит на месте смещения
+            return new DisAsmResult(len, "LD   " + regs[(bt1 >> 3) & 7] + "," + hex8(bt2), false, false);
         }
         if ((bt1 >= 0x40) && (bt1 < 0x80)) {
             if ((bt1 & 7) == 6) {
                 // LD r,(IX+d): записывается обычный регистр, включая H и L
                 // (IXH/IXL сюда не попадают — так же работает и эмулятор)
-                return "LD   " + REGS[(bt1 >> 3) & 7] + "," + cell(isIX, bt2);
+                return new DisAsmResult(len,
+                        "LD   " + REGS[(bt1 >> 3) & 7] + "," + cell(isIX, bt2), false, false);
             }
             // LD r,r': подменяется только сторона, кодирующая H или L
-            return "LD   " + halfName(isIX, bt1 >> 3) + "," + halfName(isIX, bt1);
+            return new DisAsmResult(len,
+                    "LD   " + halfName(isIX, bt1 >> 3) + "," + halfName(isIX, bt1), false, false);
         }
         if ((bt1 >= 0x80) && (bt1 < 0xC0)) {
-            return ALU[(bt1 >> 3) & 7] + halfName(isIX, bt1);
+            // АЛУ с ячейкой (IX+d)/(IY+d) или с регистром (половины включительно)
+            final String operand = ((bt1 & 7) == 6) ? cell(isIX, bt2) : halfName(isIX, bt1);
+            return new DisAsmResult(len, ALU[(bt1 >> 3) & 7] + operand, false, false);
         }
-        if ((bt1 == 0x26) || (bt1 == 0x2E)) {
-            // LD IXH,n / LD IXL,n — байт данных стоит на месте смещения
-            return "LD   " + regs[(bt1 >> 3) & 7] + "," + hex8(bt2);
-        }
-        // Остальные команды не используют индексный регистр: префикс для них — NOP,
-        // но операнды (байт данных или 16-битный адрес) остаются у команды
-        return disAsmMain(bt1, bt2, bt3).getText();
+        // Остальные команды не используют индексный регистр: префикс для них прозрачен,
+        // операнды (байт данных или 16-битный адрес) остаются у команды.
+        // Сама команда начинается за байтом префикса, поэтому и относительные переходы
+        // считаются от address + 1; признаки перехода/вызова наследуются от обычной команды
+        final DisAsmResult main = disAsmMain(address + 1, MAIN_LENGTH[bt1], bt1, bt2, bt3);
+        return new DisAsmResult(len, main.getText(), main.isJmpCmd(), main.isCallCmd());
     }
 
     /**
@@ -618,13 +723,15 @@ public final class DisAsmZ80 implements DisAsm {
                 isJmp = false;
                 break;
 
-            // RETN (ED 45/4D/55/5D) и RETI (ED 65/6D/75/7D — те же коды с установленным битом 3)
-            case 0x45: case 0x4D: case 0x55: case 0x5D:
+            // RETN: документированный код ED 45 и его зеркала (55/5D/65/6D/75/7D),
+            // исполняемые так же; RETI — единственный код ED 4D
+            case 0x45: case 0x55: case 0x5D: case 0x65:
+            case 0x6D: case 0x75: case 0x7D:
                 text  = "RETN";
                 isJmp = true;
                 break;
 
-            case 0x65: case 0x6D: case 0x75: case 0x7D:
+            case 0x4D:
                 text  = "RETI";
                 isJmp = true;
                 break;
@@ -715,9 +822,12 @@ public final class DisAsmZ80 implements DisAsm {
             default:
                 break;
         }
-        if ((bt1 >= 0xA0) && (bt1 <= 0xBB)) {
-            final String block = ED_BLOCK[bt1 & 7];
-            return ((bt1 & 8) == 0) ? block : block.concat("R");
+        if ((bt1 >= 0xA0) && (bt1 <= 0xBF) && ((bt1 & 0x07) <= 3)) {
+            // Тип в битах 1-0, шаг назад — бит 3 (индекс +4), повтор — бит 4.
+            // Столбцы 4..7 (A4..A7, AC..AF, B4..B7, BC..BF) пустые: реальный Z80
+            // исполняет их как NOP длиной два байта
+            final int idx = (((bt1 & 8) == 0) ? 0 : 4) + (bt1 & 3);
+            return ((bt1 & 0x10) == 0) ? ED_BLOCK[idx] : ED_BLOCK_R[idx];
         }
         // ED 77 и ED 7F — недокументированные дубликаты NEG
         if ((bt1 == 0x77) || (bt1 == 0x7F)) {
@@ -835,7 +945,7 @@ public final class DisAsmZ80 implements DisAsm {
         final int bt2  = byteAt(bytes, 2);
         final int bt3  = byteAt(bytes, 3);
 
-        return disAsmCmd(code, bt1, bt2, bt3);
+        return disAsmCmd(address, code, bt1, bt2, bt3);
     }
 }
 

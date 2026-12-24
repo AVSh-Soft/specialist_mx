@@ -32,7 +32,7 @@ public final class BlockSaveDialog extends JDialog {
     public  static final String TITLE     = "Сохранить блок";
     private static final String WORD_MASK = "HHHH";
 
-    private final transient Stage fPrimartStage;
+    private final transient Stage fPrimaryStage;
 
     private File    fFile  ;
     private boolean fResult;
@@ -49,7 +49,7 @@ public final class BlockSaveDialog extends JDialog {
      */
     public BlockSaveDialog(Stage primaryStage, Frame owner) {
         super(owner, true);
-        this.fPrimartStage = primaryStage;
+        this.fPrimaryStage = primaryStage;
         initComponents();
     }
 
@@ -350,7 +350,7 @@ public final class BlockSaveDialog extends JDialog {
         setMinimumSize(getSize());
         pack();
         // Выводим окно в центре главного окна программы
-        FxSwingDialogLauncher.setCenterLocation(fPrimartStage, this);
+        FxSwingDialogLauncher.setCenterLocation(fPrimaryStage, this);
         // Показываем окно диалога сохранения
         setAlwaysOnTop(true);
         setVisible    (true);

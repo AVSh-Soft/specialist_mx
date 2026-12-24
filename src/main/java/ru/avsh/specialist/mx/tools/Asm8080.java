@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * @author AVSh
  */
 public final class Asm8080 {
-    
+
     /** Максимум раундов разрешения зависимостей EQU/DS. */
     private static final int    MAX_ROUNDS    = 32;
     /** Наибольшее число байтов в одной строке листинга. */
@@ -61,11 +61,13 @@ public final class Asm8080 {
     private final              Set <String> fEquLabels = new LinkedHashSet<>();
     private final              List<String> fListing   = new ArrayList    <>();
     private final     LinkedHashSet<String> fErrors    = new LinkedHashSet<>();
-    
+
     /** Последнее выражение опиралось на неизвестное имя (ему подставлен ноль). */
     private boolean fUnresolved ;
     /** Начало образа: минимальный адрес участка, в том числе резерва DS. */
     private int     fOrigin = -1;
+    /** Число адресов, записанных повторно за текущий проход (выводится в строке OK). */
+    private int     fOverwritten;
 
     private int     fPc    ;
     private boolean fStrict;
@@ -90,6 +92,10 @@ public final class Asm8080 {
 
         String signature = asm.signature();
         for (int round = 0; round < MAX_ROUNDS; round++) {
+            // Ошибки промежуточного раунда не итоговые: символы ещё сходятся, и
+            // легальная ссылка вперёд в EQU давала здесь вечный ложный отказ.
+            // Настоящий цикл не пропадёт — строгие проходы сообщат его сами.
+            asm.fErrors.clear();
             asm.runPass(false, false);
             if (signature.equals(asm.signature())) {
                 break;
@@ -110,7 +116,8 @@ public final class Asm8080 {
                          (image.length == 0) ? 0 : asm.fOrigin,
                           new TreeMap  <>(asm.fSymbols),
                           new ArrayList<>(asm.fListing),
-                          new ArrayList<>(asm.fErrors));
+                          new ArrayList<>(asm.fErrors),
+                          asm.fOverwritten);
     }
 
     /**
@@ -202,7 +209,8 @@ public final class Asm8080 {
         System.out.println("OK origin=" + fmtHex(result.getOrigin())
                 + " size=" + result.getImage().length
                 + " end=" + fmtHex(result.getOrigin() + result.getImage().length - 1)
-                + " symbols=" + result.getSymbols().size() + " -> " + out);
+                + " symbols=" + result.getSymbols().size()
+                + " overwritten=" + result.getOverwritten() + " -> " + out);
 
         if (lstPath != null) {
             final List<String> lines = new ArrayList<>();
@@ -439,11 +447,14 @@ public final class Asm8080 {
                 .replace("не закрыт символьный литерал", "unterminated character literal")
                 .replace("не байт", "not a byte")
                 .replace("не слово", "not a 16-bit word")
-                .replace("двоичное число не помещается", "binary number too long")
+                .replace("двоичное число не помещается в 32 бита", "binary number too long")
+                .replace("число не помещается в 32 бита", "number does not fit in 32 bits")
                 .replace("адрес", "address")
                 .replace("некорректен", "out of range")
                 .replace("некорректный размер", "bad size")
                 .replace("пустой элемент списка", "empty item of list")
+                .replace("висячая запятая без продолжения списка", "dangling comma with no continuation")
+                .replace("нет операндов", "no operands")
                 .replace("лишние операнды", "extra operands")
                 .replace("ждал", "expected")
                 .replace("операндов", "operands")
@@ -494,24 +505,57 @@ public final class Asm8080 {
         for (int i = 0; i < rawLines.length; i++) {
             String line = rawLines[i];
             if (contDirective != null) {
+                if (stripComment(line).trim().isEmpty()) {
+                    // Продолжение обещано, а следующая строка пуста: список не
+                    // продолжился. Ошибка падает на строку с запятой, пустую
+                    // строку разбираем как обычную пустую.
+                    result.get(result.size() - 1).fParseError =
+                            new AsmError(i, "висячая запятая без продолжения списка");
+                    contDirective = null;
+                    continue;
+                }
                 line = applyContinuation(line, contDirective);
                 contDirective = null;
             }
             final String      stripped = stripComment(line).trim();
-            final StatementParts parts = statement(stripped, i + 1);
+            // Поле метки - начало строки. Без этого признака разбор не способен
+            // отличить метку без двоеточия от мнемоники, и любое неизвестное слово
+            // с отступом становилось меткой: команда исчезала молча.
+            final boolean    labelField = !startsWithBlank(line);
             final Stmt stmt = new Stmt(i + 1, stripped);
-            stmt.fLabel  = parts.fLabel ;
-            stmt.fOpcode = parts.fOpcode;
-            stmt.fArgs.addAll(parts.fArgs);
+            try {
+                final StatementParts parts = statement(stripped, i + 1, labelField);
+                stmt.fLabel  = parts.fLabel ;
+                stmt.fOpcode = parts.fOpcode;
+                stmt.fArgs.addAll(parts.fArgs);
+                if ("END".equals(parts.fOpcodeUpper)) {
+                    result.add(stmt);
+                    break;
+                }
+                if (parts.fContDirective != null) {
+                    contDirective = parts.fContDirective;
+                }
+            } catch (final AsmError e) {
+                // Разбор идёт до пассов: без перехвата ошибка поля метки ушла бы
+                // из main исключением мимо общего списка ошибок и строки FAIL.
+                stmt.fParseError = e;
+            }
             result.add(stmt);
-            if ("END".equals(parts.fOpcodeUpper)) {
-                break;
-            }
-            if (parts.fContDirective != null) {
-                contDirective = parts.fContDirective;
-            }
+        }
+        if (contDirective != null) {
+            // То же обещание продолжения без новой строки (файл кончился).
+            result.get(result.size() - 1).fParseError =
+                    new AsmError(result.get(result.size() - 1).fLine,
+                                 "висячая запятая без продолжения списка");
         }
         return result;
+    }
+
+    /** Пустая ли строка или начинающаяся с пробела либо табуляции (то есть не из поля метки). */
+    private static boolean startsWithBlank(final @NotNull String line) {
+        // Продолжение списка DB/DW после висячей запятой снабжается отступом
+        // намеренно: оно относится к предыдущей директиве и меткой быть не может.
+        return line.isEmpty() || Character.isWhitespace(line.charAt(0));
     }
 
     /** Обрезает комментарий с учётом строковых литералов. */
@@ -555,9 +599,17 @@ public final class Asm8080 {
 
     //=-= Разбор =-=
 
-    /** Разбирает очищенную строку на метку, мнемонику и операнды. */
+    /**
+     * Разбирает очищенную строку на метку, мнемонику и операнды.
+     *
+     * @param labelField true, если содержательная часть строки начинается с её начала -
+     *                   только тогда одиночное имя без двоеточия читается меткой. Иначе
+     *                   оно остаётся мнемоникой, и неизвестная мнемоника становится
+     *                   ошибкой, а не молча исчезнувшей командой.
+     */
     @NotNull
-    private static StatementParts statement(final @NotNull String line, final int lineNo) {
+    private static StatementParts statement(final @NotNull String line, final int lineNo,
+                                           final boolean labelField) {
         final StatementParts parts = new StatementParts();
         final   List<String> words = splitWords(line);
         if (words.isEmpty()) {
@@ -581,7 +633,7 @@ public final class Asm8080 {
                 } else {
                     words.set(0, rest);
                 }
-            } else if (!isKeyword(first) && looksLikeName(first)) {
+            } else if (labelField && !isKeyword(first) && looksLikeName(first)) {
                 parts.fLabel = first;
                 checkName(parts.fLabel, lineNo);
                 words.remove(0);
@@ -607,6 +659,11 @@ public final class Asm8080 {
                 if (current != null) {
                     args.add(current.toString());
                     current = null;
+                } else {
+                    // Запятая без элемента перед ней (начало списка или две
+                    // подряд): пустой элемент дойдёт до DB/DW и даст ошибку.
+                    // Раньше он выбрасывался здесь молча, сдвигая данные.
+                    args.add("");
                 }
                 sawComma = true;
             } else {
@@ -787,6 +844,7 @@ public final class Asm8080 {
             fImage.clear();
          fReserved.clear();
         fEquLabels.clear();
+     fOverwritten = 0;
 
         if (emit) {
             fListing.clear();
@@ -809,6 +867,9 @@ public final class Asm8080 {
      * @return true = встречен END, проход завершается
      */
     private boolean visit(final @NotNull Stmt stmt) {
+        if (stmt.fParseError != null) {
+            throw stmt.fParseError;
+        }
         if (stmt.fLabel != null) {
             if ("EQU".equals(stmt.opcodeUpper())) {
                 defineEqu(stmt.fLabel, stmt);
@@ -917,6 +978,10 @@ public final class Asm8080 {
     }
 
     private void doDb(final @NotNull Stmt stmt) {
+        // Без проверки строка без операндов исчезала молча: ни байтов, ни листинга.
+        if (stmt.fArgs.isEmpty()) {
+            throw new AsmError(stmt.fLine, stmt.fOpcode + ": нет операндов");
+        }
         final List<Integer> bytes = new ArrayList<>();
         for (final String raw : stmt.fArgs) {
             if (raw.isEmpty()) {
@@ -928,6 +993,10 @@ public final class Asm8080 {
     }
 
     private void doDw(final @NotNull Stmt stmt) {
+        // Без проверки строка без операндов исчезала молча: ни байтов, ни листинга.
+        if (stmt.fArgs.isEmpty()) {
+            throw new AsmError(stmt.fLine, stmt.fOpcode + ": нет операндов");
+        }
         final List<Integer> bytes = new ArrayList<>();
         for (final String raw : stmt.fArgs) {
             if (raw.isEmpty()) {
@@ -941,10 +1010,19 @@ public final class Asm8080 {
         write(stmt, bytes);
     }
 
-    /** Добавляет элемент DB (строку или выражение). */
+    /**
+     * Добавляет элемент DB (строку или выражение).
+     *
+     * <p>Элемент, начинающийся с кавычки, считается строкой, только когда
+     * закрывающая кавычка стоит в конце элемента (хвост из пробелов не в
+     * счёт; удвоение {@code ''} внутри строку не заканчивает). Если после
+     * закрывающей кавычки есть продолжение ({@code DB 'A'+80h} — штатная
+     * форма диалекта Zilog), элемент вычисляется как выражение: символьный
+     * литерал даёт свой код, многосимвольная строка — первый байт.</p>
+     */
     private void appendDbItem(final @NotNull String raw, final int lineNo, final @NotNull List<Integer> bytes) {
         final char head = raw.charAt(0);
-        if ((head == '\'') || (head == '\"')) {
+        if (((head == '\'') || (head == '\"')) && isWholeString(raw)) {
             final byte[] data = unquote(raw, lineNo).getBytes(fCharset);
             for (final byte b : data) {
                 bytes.add(b & 0xFF);
@@ -952,6 +1030,25 @@ public final class Asm8080 {
         } else {
             bytes.add(evalByte(raw, lineNo));
         }
+    }
+
+    /** true, если элемент целиком является строковым литералом: первая
+     * кавычка парная, закрывающая — последний значащий символ. */
+    private static boolean isWholeString(final @NotNull String token) {
+        final char quote = token.charAt(0);
+        int i = 1;
+        while (i < token.length()) {
+            if (token.charAt(i) != quote) {
+                i++;
+                continue;
+            }
+            if (((i + 1) < token.length()) && (token.charAt(i + 1) == quote)) {
+                i += 2;
+                continue;
+            }
+            return token.substring(i + 1).trim().isEmpty();
+        }
+        return false;
     }
 
     //=-= Команды =-=
@@ -1171,7 +1268,9 @@ public final class Asm8080 {
 
     private int evalByte(final @NotNull String expression, final int lineNo) {
         final int value = eval(expression, lineNo);
-        if ((value < -256) || (value > 255)) {
+        // Окно байта как у макроассемблеров Microsoft: -128..255. Более ранний
+        // период (-256..-129) заворачивался в FFh..01h молча и маскировал опечатку.
+        if ((value < -128) || (value > 255)) {
             throw new AsmError(lineNo, value + " не байт");
         }
         return value & 0xFF;
@@ -1179,7 +1278,8 @@ public final class Asm8080 {
 
     private int evalWord(final @NotNull String expression, final int lineNo) {
         final int value = eval(expression, lineNo);
-        if ((value < -65536) || (value > 0xFFFF)) {
+        // Окно слова: -32768..65535; период ниже (-65536..-32769) заворачивался молча.
+        if ((value < -32768) || (value > 0xFFFF)) {
             throw new AsmError(lineNo, value + " не слово");
         }
         return value & 0xFFFF;
@@ -1209,7 +1309,9 @@ public final class Asm8080 {
      * <p>Повторная запись уже занятого адреса (вернулись {@code ORG} на метку,
      * написанную выше) не отвергается — так собираются исходники с обратным
      * {@code ORG} на начало, — но в листинге строка помечается предупреждением:
-     * молча затирать байты нельзя, иначе ошибка исходника не видна вовсе.</p>
+     * молча затирать байты нельзя, иначе ошибка исходника не видна вовсе. Общее
+     * число перезаписанных адресов попадает в строку {@code OK}
+     * ({@code overwritten=}) и в {@link Result#getOverwritten()}.</p>
      */
     private void write(final @NotNull Stmt stmt, final @NotNull List<Integer> bytes) {
         final int start = fPc;
@@ -1221,28 +1323,20 @@ public final class Asm8080 {
              fOrigin = start;
         }
         if (fEmit) {
-            final int overwritten = firstOverwritten(start, bytes.size());
+            int overwritten = -1;
+            for (int i = 0; i < bytes.size(); i++) {
+                if (fImage.containsKey(start + i)) {
+                    if (overwritten < 0) {
+                        overwritten = start + i;
+                    }
+                    fOverwritten++;
+                }
+            }
             for (int i = 0; i < bytes.size(); i++) {
                 fImage.put(start + i, bytes.get(i) & 0xFF);
             }
             addListing(start, bytes, stmt, overwritten);
         }
-    }
-
-    /**
-     * Первый адрес из диапазона, уже занятый байтом прошлой записи.
-     *
-     * @param start начало диапазона
-     * @param count длина диапазона
-     * @return адрес перезаписи или -1, если диапазон свободен
-     */
-    private int firstOverwritten(final int start, final int count) {
-        for (int address = start; address < start + count; address++) {
-            if (fImage.containsKey(address)) {
-                return address;
-            }
-        }
-        return -1;
     }
 
     /** Добавляет строку листинга. Адрес {@code -1} означает «адреса нет». */
@@ -1319,18 +1413,21 @@ public final class Asm8080 {
         private final Map<String, Integer> fSymbols;
         private final List<String> fListing;
         private final List<String> fErrors;
+        private final int   fOverwritten;
 
         Result(final byte[] image ,
                final  int   origin,
                final  Map<String, Integer> symbols,
                final List<String> listing,
-               final List<String> errors) {
+               final List<String> errors,
+               final  int   overwritten) {
 
-            fImage   = image  ;
-            fOrigin  = origin ;
-            fSymbols = symbols;
-            fListing = listing;
-            fErrors  = errors ;
+            fImage       = image      ;
+            fOrigin      = origin     ;
+            fSymbols     = symbols    ;
+            fListing     = listing    ;
+            fErrors      = errors     ;
+            fOverwritten = overwritten;
         }
 
         /**
@@ -1376,6 +1473,17 @@ public final class Asm8080 {
          */
         public List<String> getErrors() {
             return fErrors;
+        }
+
+        /**
+         * Число адресов, записанных повторно при сборке образа; у каждой
+         * перезаписи в листинге стоит пометка «;!!! перезапись», итоговая
+         * сумма дублируется в строке {@code OK}.
+         *
+         * @return число перезаписанных адресов (0 — их нет)
+         */
+        public int getOverwritten() {
+            return fOverwritten;
         }
 
         /**
@@ -1480,6 +1588,8 @@ public final class Asm8080 {
 
         @Nullable  String  fLabel ;
         @Nullable  String  fOpcode;
+        /** Ошибка этапа разбора: бросается заново в каждом пассе, чтобы попасть в общий список. */
+        @Nullable  AsmError fParseError;
 
         Stmt(final int line, @Nullable final String text) {
             fLine = line;
@@ -1632,7 +1742,7 @@ public final class Asm8080 {
             }
             final char last = word.charAt(word.length() - 1);
             if (((last == 'h') || (last == 'H')) && (word.length() >= 2) && isHexDigits(word.substring(0, word.length() - 1))) {
-                return Integer.parseInt(word.substring(0, word.length() - 1), 16);
+                return parseLiteral(word.substring(0, word.length() - 1), 16, word);
             }
             if (((last == 'b') || (last == 'B')) && (word.length() >= 2)) {
                 final String digits = word.substring(0, word.length() - 1);
@@ -1644,10 +1754,10 @@ public final class Asm8080 {
                 }
             }
             if (((last == 'd') || (last == 'D')) && isDecimalDigits(word.substring(0, word.length() - 1))) {
-                return Integer.parseInt(word.substring(0, word.length() - 1), 10);
+                return parseLiteral(word.substring(0, word.length() - 1), 10, word);
             }
             if (isDecimalDigits(word)) {
-                return Integer.parseInt(word, 10);
+                return parseLiteral(word, 10, word);
             }
             final String upper = word.toUpperCase();
             if ("AND".equals(upper) || "OR".equals(upper) || "XOR".equals(upper) || "MOD".equals(upper)) {
@@ -1670,6 +1780,24 @@ public final class Asm8080 {
                 return 0;
             }
             return symbol;
+        }
+
+        /**
+         * Числовой литерал без учёта суффикса. Переполнение int даёт
+         * ассемблерную диагностику, а не NumberFormatException сквозь все
+         * проходы (у двоичной формы своя проверка длины выше).
+         */
+        private int parseLiteral(final @NotNull String digits, final int radix, final @NotNull String word) {
+            final long parsed;
+            try {
+                parsed = Long.parseLong(digits, radix);
+            } catch (final NumberFormatException e) {
+                throw error("число не помещается в 32 бита '" + word + "'");
+            }
+            if ((parsed < Integer.MIN_VALUE) || (parsed > Integer.MAX_VALUE)) {
+                throw error("число не помещается в 32 бита '" + word + "'");
+            }
+            return (int) parsed;
         }
 
         /**

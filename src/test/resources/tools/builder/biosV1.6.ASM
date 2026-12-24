@@ -84,8 +84,8 @@ dpbD:      DB    28h,0h,4h,0Fh,0h,84h,1h,7Fh,0h
 
            DB    'Copyright (C) 1995, A.V.Shevtsov Apsheronsk'
 
-banner:    DB    1Fh,0Ah,7Fh
-           DB    '  56k  CP/M-80  V2.2  ',7Fh,0Dh,0Ah
+banner:    DB    1Fh,0Ah,8Ah
+           DB    '  56k  CP/M-80  V2.2  ',8Ah,0Dh,0Ah
            DB    '----- Bios V1.06 -----',0Dh,0Ah
            DB    ' Designed by Shevtsov ',0Dh,0Ah
            DB    '       *AVSh*       ',0Dh,0Ah,0h
@@ -209,7 +209,13 @@ logwin:    LDA   selcopy
            INR   A
            STA   winsav+1h
 ;Контрольная сумма системного блока: 66h + сумма байтов 0..30 == байт 31.
-;Механика CSV у BDOS не сверялась (исходника BDOS нет) - вопрос вынесен владельцу.
+;CSV BDOS ведёт, но ни с чем не сверяет (замерено дампами памяти 2026-12-16):
+;байт N вектора = сумма mod 100h четырёх записей каталога группы N; пересчёт на логине
+;dlogin и при записи в каталог. Шаг 20h = (DRM+1)/8 слов при DRM=7Fh. Защите от подмены
+;диска верить нельзя: вне логина ALV и CSV не пересчитываются, DIR на подменённом
+;диске каталог не перечитывает, а SAVE пишет на новый диск каталог прежнего из буфера.
+;Сменив носитель, нужен тёплый старт (CTRL-C) или сброс - только он строит ALV и CSV
+;по каталогу нового диска.
            LXI   H,cache
            MVI   A,66h
            MVI   B,1Fh
@@ -840,12 +846,12 @@ cptramp:   MOV   A,M
            MVI   M,36h
            MVI   M,76h
            MVI   M,90h
-           DCX   H                  ;pit2 
+           DCX   H                  ;pit2
            MVI   M,20h
            DCX   H                  ;pit1
            MVI   M,20h
            MVI   M,4Eh
-           DCX   H                  ;pit0 
+           DCX   H                  ;pit0
            MVI   M,0E8h
            MVI   M,3h
            LXI   H,banner
@@ -936,7 +942,7 @@ sysgo:     XRA   A
            LDA   xdata
            ORA   A
            JNZ   gocpm     ;клавиша нажата, сразу уходим в CP/M
-           MVI   C,0Dh     ;иначе выполняем автозапуск, если он есть 
+           MVI   C,0Dh     ;иначе выполняем автозапуск, если он есть
            CALL  vecbdos   ;5h
            LXI   D,fcbprof
            CALL  chkfile
@@ -1030,7 +1036,7 @@ const:     LDA   waitkey
            CZ    curtog
            POP   H
 conpoll:   MVI   A,1h    ;опрос нажатия клавиш через Cursor (код операции 1)
-           STA   xopcode 
+           STA   xopcode
            CALL  curscall
            LDA   xdata
            ORA   A

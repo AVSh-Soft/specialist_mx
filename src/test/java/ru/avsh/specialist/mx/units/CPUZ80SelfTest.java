@@ -1,10 +1,13 @@
 package ru.avsh.specialist.mx.units;
 
+import org.junit.jupiter.api.Test;
 import ru.avsh.specialist.mx.gui.swing.debugger.types.DebugRegPair;
 import ru.avsh.specialist.mx.units.memory.MemoryManager;
 import ru.avsh.specialist.mx.units.types.MemoryUnit;
 
 import java.lang.reflect.Field;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Офлайн-проверка реализации CpuZ80 (без JavaFX и без GUI).
@@ -79,7 +82,10 @@ public final class CPUZ80SelfTest {
         }
     }
 
-    public static void main(final String[] args) {
+    /**
+     * Вся последовательность точечных проверок: общая для main() и прогона под JUnit.
+     */
+    private static void runChecks() {
         final FlatRam ram = new FlatRam();
         final MemoryManager memManager = new MemoryManager();
         memManager.addMemoryUnit(0x0000, ram);
@@ -569,10 +575,26 @@ public final class CPUZ80SelfTest {
         check("I8080->Z80 AF", 0x00D7, srcZ80.getCommonRegPair(6));
         check("I8080->Z80 F маскируется I8080", 0xD7, reg(cpu, 6));
 
+    }
+
+    /**
+     * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
+     */
+    public static void main(final String[] args) {
+        runChecks();
         System.out.printf("%nИТОГ: passed=%d failed=%d%n", fPassed, fFailed);
         if (fFailed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * Прогон под JUnit: те же проверки, любая неудача даёт AssertionError.
+     */
+    @Test
+    void selfChecksPass() {
+        runChecks();
+        assertEquals(0, fFailed);
     }
 
     /**

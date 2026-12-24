@@ -264,7 +264,7 @@ public final class CpuZ80 extends CpuDebugCore {
     public void hold(final boolean mode) {
         if ((fSpMX != null) && ((fHoldPhase.get() == HOLD_IS_NOT_SET) == mode)) {
             if (mode) {
-                if (Thread.currentThread().getName().equals(ClockSpeedGenerator.THREAD_NAME)) {
+                if (ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
                     fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
                 } else {
                     fHoldPhase.getAndSet(HOLD_IN_PROCESS);

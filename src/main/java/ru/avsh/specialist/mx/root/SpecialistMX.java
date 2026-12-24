@@ -62,9 +62,8 @@ public final class SpecialistMX {
     private final AtomicReference<Stage>   fPrimaryStageRef;
     private final AtomicReference<CpuCore> fCPU            ;
 
-    private Stage  fModalBlocker;
-    private File   fCurRomFile  ;
-    private String fCurMonName  ;
+    private File   fCurRomFile;
+    private String fCurMonName;
 
     /**
      * Конструктор.
@@ -118,6 +117,10 @@ public final class SpecialistMX {
         fGen.setActiveCpu   (cpu      );
         // Сообщаем генератору, какое устройство его наблюдает
         fGen.addObserverUnit(speaker  );
+        // Контроллеру НГМД нужна тактовая частота: по ней считается бюджет ожидания процессора
+        fGen.addObserverUnit(fFDC     );
+        // Эксперимент: применяем настройку из ini - эмулировать ли время механики головки НГМД
+        fFDC.setHeadMechanics(isFdcHeadMechanics());
 
         // Добавляем устройства памяти в диспетчер устройств памяти
         fMemoryManager.addMemoryUnit(0x0000, fRAM   );
@@ -178,18 +181,6 @@ public final class SpecialistMX {
      */
     public Stage getPrimaryStage() {
         return fPrimaryStageRef.get();
-    }
-
-    /**
-     * Блокирует/разблокирует главное окно приложения (для имитации модальности между окном FX и Swing).
-     *
-     * @param enabled - true = окно разблокированно
-     */
-    public void setPrimaryStagePeerEnabled(final boolean enabled) {
-        final Stage primaryStage = getPrimaryStage();
-        if (primaryStage != null) {
-            primaryStage.impl_getPeer().setEnabled(enabled);
-        }
     }
 
     /**
@@ -407,6 +398,30 @@ public final class SpecialistMX {
      */
     public void ejectDisk(final boolean fdd) throws IOException {
         fFDC.ejectDisk(fdd);
+    }
+
+    /**
+     * Показывает, эмулируется ли время механики головки НГМД (экспериментальная настройка).
+     * Отсутствующее в ini-файле значение трактуется как включённая механика.
+     *
+     * @return true = время механики эмулируется / false = команды позиционирования и загрузки
+     *         головки выполняются без задержек
+     */
+    public boolean isFdcHeadMechanics() {
+        final Boolean mechanics = getIni(INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, Boolean.class);
+        return (mechanics == null) || mechanics;
+    }
+
+    /**
+     * Включает или выключает эмуляцию времени механики головки НГМД и запоминает выбор в ini-файле.
+     * Настройка действует сразу, без сброса машины; номер дорожки и флаги ошибок от неё не зависят.
+     *
+     * @param mechanics true = время механики эмулируется / false = не эмулируется
+     */
+    public void setFdcHeadMechanics(final boolean mechanics) {
+        fFDC.setHeadMechanics(mechanics);
+        putIni  (INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, mechanics);
+        storeIni();
     }
 
     /**
@@ -1156,8 +1171,9 @@ public final class SpecialistMX {
             fIsDebugRun.getAndSet(true);
             // Выполняем мгновенный останов всех устройств с остановкой тактового генератора
             pause(true, true);
+
             // Отладчик написан под Swing
-            FxSwingDialogLauncher.showModal(
+            if (!FxSwingDialogLauncher.showModal(
                     DebuggerCPU.getTitle(this),
                       Constants.getURL  (SPMX_ICON_FILE).orElse(null),
                          getPrimaryStage(),
@@ -1177,7 +1193,12 @@ public final class SpecialistMX {
                             // Разрешаем запускать отладчик
                             fIsDebugRun.getAndSet(false);
                         }
-                    });
+                    })) {
+
+                // Без главного окна отладчик не вывести: отменяем подготовленный останов
+                pause(false, true);
+                fIsDebugRun.getAndSet(false);
+            }
         }
     }
 
