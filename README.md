@@ -14,13 +14,17 @@
 
 1. Скачайте архив: `release_package/SPMX_java_*.zip` в этом репозитории или раздел
    [Releases](https://github.com/AVSh-Soft/specialist_mx/releases) на GitHub. Внутри —
-   `specialist_mx.exe`, `specialist_mx.ini`, ПЗУ в `files_rom`, мониторы в `mon`, набор игр,
-   утилит и образов дисков в `files_cpu` и `emu_tests`.
-2. Распакуйте архив целиком в любой каталог. Важно, чтобы `specialist_mx.ini` и `files_rom`
-   лежали рядом с `specialist_mx.exe`: ini читается из каталога приложения (в Windows — из
-   каталога, откуда запущена программа).
-3. Запустите `specialist_mx.exe`. Собранный из исходников JAR на Linux запускается так:
-   `java -jar specialist_mx.jar`. Если внешний ПЗУ из `files_rom` не найден, эмулятор берёт
+   `specialist_mx.exe`, `specialist_mx.ini`, ПЗУ в `files_rom`, мониторы в `mon`,
+   набор игр, утилит и образов дисков в `files_cpu` и `emu_tests` (JavaFX вшита в jar
+   приложения; каталог `lib` в архиве есть, но для запуска не нужен).
+2. Распакуйте архив целиком в любой каталог. Важно, чтобы `specialist_mx.ini` и
+   `files_rom` лежали рядом с `specialist_mx.exe`: ini читается из каталога приложения
+   (в Windows — из каталога, откуда запущена программа).
+3. Запустите `specialist_mx.exe` (требуется Java 25: рядом с exe может лежать каталог
+   `jre`). Собранный из исходников JAR на Linux запускается так:
+   `java --enable-native-access=ALL-UNNAMED -jar specialist_mx-<версия>.jar` — JDK 25,
+   JavaFX уже вшита в jar, а ключ подавляет предупреждение JDK 24+ о restricted method
+   при загрузке её нативов. Если внешний ПЗУ из `files_rom` не найден, эмулятор берёт
    встроенный `spmx.rom`.
 4. Откройте программу: кнопка «Открыть» или «Файл → Открыть…». Подойдут `.cpu`, `.rks`,
    `.rom`, `.mon`, а образ дискеты `.odi` или `.fdi` эмулятор спросит, в какой дисковод
@@ -664,20 +668,24 @@ java -cp specialist_mx-<версия>.jar ru.avsh.specialist.mx.tools.AsmZ80 ф�
 
 ## Сборка из исходников
 
-Требуется JDK 8 (под Linux — с JavaFX) и Maven:
+Требуется JDK 25 (JavaFX в состав JDK не входит — поставляется Maven-зависимостями
+`org.openjfx`, платформенный вариант подставляется сам) и Maven:
 
 ```bash
-mvn -DskipTests clean package
+mvn -o -DskipTests clean package
 ```
 
-Готовый JAR — `target/specialist_mx-<версия>.jar`; shade-plugin вкладывает зависимости внутрь,
-поэтому JAR запускается сам по себе. Под Windows сборка дополнительно создаёт
-`target/specialist_mx.exe` через launch4j. Каталог приложения — текущий рабочий каталог:
-из него читается `specialist_mx.ini` и в нём ищется каталог `mon` с MON-файлами.
+Готовый JAR — `target/specialist_mx-<версия>.jar`; shade-plugin вкладывает в него все
+зависимости вместе с JavaFX (нативы грузятся изнутри jar'а), поэтому запускается простой
+командой `java --enable-native-access=ALL-UNNAMED -jar specialist_mx-<версия>.jar`
+(см. «Как начать»). Под Windows сборка дополнительно создаёт
+`target/specialist_mx.exe` через launch4j: exe упаковывает этот же jar и требует Java 25 —
+рядом лежит каталог `jre` либо системная Java. Каталог приложения — текущий рабочий
+каталог: из него читается `specialist_mx.ini` и в нём ищется каталог `mon` с MON-файлами.
 
-`-DskipTests` указан намеренно: в `pom.xml` нет surefire, Maven подключает его по умолчанию
-и падает в офлайне; тестовые классы при этом компилируются. Структура исходников, соглашения
-кода и порядок проверок (эталонные прогоны процессоров, self-test классы) — в `GIGACODE.md`.
+`-DskipTests` — быстрая сборка: тесты встроены в `pom.xml` (surefire + JUnit 5), без
+флага они гоняются целиком, включая эталонные прогоны процессоров, которые идут десятками
+минут. Структура исходников, соглашения кода и порядок проверок — в `GIGACODE.md`.
 
 ## Лицензия и авторы
 

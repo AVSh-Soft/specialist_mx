@@ -7,7 +7,7 @@
     <groupId>ru.avsh.specialist.mx</groupId>
     <artifactId>specialist_mx</artifactId>
     <!-- Major.Minor.Release -->
-    <version>2.2.1</version>
+    <version>3.0.0</version>
     <name>Specialist MX</name>
     <description>The emulator of the computer "${project.name}"</description>
     <organization>
@@ -17,7 +17,9 @@
     <packaging>jar</packaging>
 
     <properties>
-        <jdkVersion>1.8</jdkVersion>
+        <jdkVersion>25</jdkVersion>
+        <!-- JavaFX 25 в JDK не входит — поставляется артефактами org.openjfx -->
+        <javafx.version>25.0.5.1</javafx.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- Название -->
         <product.name>The emulator "${project.name}"</product.name>
@@ -58,7 +60,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>buildnumber-maven-plugin</artifactId>
-                <version>3.4.0</version>
+                <version>3.4.1</version>
                 <executions>
                     <execution>
                         <phase>validate</phase>
@@ -87,15 +89,14 @@
                 <version>3.16.0</version>
                 <configuration>
                     <encoding>${project.build.sourceEncoding}</encoding>
-                    <source>${jdkVersion}</source>
-                    <target>${jdkVersion}</target>
+                    <release>${jdkVersion}</release>
                 </configuration>
             </plugin>
 
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.6</version>
+                <version>3.7.0</version>
             </plugin>
 
             <plugin>
@@ -153,11 +154,22 @@
                             <goal>shade</goal>
                         </goals>
                         <configuration>
+                            <!-- JavaFX вшивается в толстый jar обычными классами:
+                                 module-info.class модульных jar'ов отфильтрован,
+                                 нативы (.dll/.so в /bin) JavaFX достаёт изнутри
+                                 jar'а своим NativeLibLoader'ом -->
                             <filters>
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <excludes>
                                         <exclude>META-INF/MANIFEST.MF</exclude>
+                                        <!-- module-info JavaFX живёт и в корне jar'а, и
+                                             в секции multi-release (versions/9) -->
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/versions/*/module-info.class</exclude>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
                                     </excludes>
                                 </filter>
                             </filters>
@@ -174,7 +186,7 @@
             <plugin>
                 <groupId>com.akathist.maven.plugins.launch4j</groupId>
                 <artifactId>launch4j-maven-plugin</artifactId>
-                <version>2.6.0</version>
+                <version>2.7.0</version>
                 <executions>
                     <execution>
                         <id>l4j-clui</id>
@@ -187,17 +199,23 @@
                             <outfile>${project.build.directory}/${project.artifactId}.exe</outfile>
                             <jar>${project.build.directory}/${project.artifactId}-${project.version}.jar</jar>
                             <errTitle>${product.name}</errTitle>
-                            <downloadUrl>https://java.com/download/</downloadUrl>
+                            <downloadUrl>https://adoptium.net/temurin/releases/?package=jre&amp;arch=x64</downloadUrl>
                             <priority>normal</priority>
                             <icon>${project.artifactId}.ico</icon>
                             <classPath>
                                 <mainClass>${project.groupId}.Main</mainClass>
                                 <addDependencies>false</addDependencies>
-                                <preCp>anything</preCp>
+                                <!-- JavaFX вшита шейдером в толстый jar вместе с
+                                     нативами, отдельный classpath в exe не нужен -->
                             </classPath>
                             <jre>
                                 <path>./jre</path>
-                                <minVersion>${jdkVersion}.0</minVersion>
+                                <minVersion>${jdkVersion}.0.0</minVersion>
+                                <!-- Загрузка нативных библиотек JavaFX под JDK 24+
+                                     без этого ключа помечена как restricted method -->
+                                <opts>
+                                    <opt>--enable-native-access=ALL-UNNAMED</opt>
+                                </opts>
                             </jre>
                             <messages>
                                 <startupErr>An error occurred while launching the application.</startupErr>
@@ -248,6 +266,23 @@
     </build>
 
     <dependencies>
+        <!-- JavaFX 25 отдельной зависимостью; платформенный классификатор подставляет
+             сам POM артефакта (os-профили), в локальном офлайн-.m2 лежат linux-jar'ы -->
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-base</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-graphics</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-controls</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.jetbrains</groupId>
             <artifactId>annotations</artifactId>

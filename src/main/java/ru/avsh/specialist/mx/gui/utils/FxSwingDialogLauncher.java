@@ -1,6 +1,10 @@
 package ru.avsh.specialist.mx.gui.utils;
 
 import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.layout.Background;
+import javafx.scene.layout.Region;
+import javafx.scene.paint.Color;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
@@ -74,11 +78,10 @@ public final class FxSwingDialogLauncher {
         if (swingDialog != null) {
             if (primaryStage != null) {
                 // Центрируем относительно того экрана, на котором стоит главное окно
-                final double centerX = primaryStage.getX() + (primaryStage.getWidth () / 2.0D);
-                final double centerY = primaryStage.getY() + (primaryStage.getHeight() / 2.0D);
+                final Point centralPoint = getCenterOfPrimaryStage(primaryStage);
                 swingDialog.setLocation(
-                        (int) (centerX - (swingDialog.getWidth()  / 2.0D)),
-                        (int) (centerY - (swingDialog.getHeight() / 2.0D)));
+                        (int) (centralPoint.getX() - (swingDialog.getWidth()  / 2.0D)),
+                        (int) (centralPoint.getY() - (swingDialog.getHeight() / 2.0D)));
             } else {
                 swingDialog.setLocationRelativeTo(null);
             }
@@ -108,17 +111,25 @@ public final class FxSwingDialogLauncher {
                                final @NotNull Consumer<Frame> factory) {
 
         final Runnable launchTask = () -> {
+            // Центр главного окна: стаб и блокиратор должны жить на его мониторе.
+            // setLocationRelativeTo(null) уводит на дефолтный экран Java, который
+            // в двухмониторной раскладке может оказаться другим монитором
+            // координаты за пределами рабочего стола Mutter при маппинге
+            // возвращает в рабочую область - окно вылезало на соседнем мониторе
+            final Point centralPoint = getCenterOfPrimaryStage(primaryStage);
             final AtomicReference<Window> ownerRef = new AtomicReference<>();
-            final Stage modalBlocker = createBlocker(primaryStage, ownerRef);
+            final Stage modalBlocker = createBlocker(primaryStage, centralPoint, ownerRef);
+
             primaryStage.getScene().getRoot().setDisable(true);
             modalBlocker.show    ();
 
             SwingUtilities.invokeLater(() -> {
                 try (final StubMainFrame stub = StubMainFrame.create(title, imageLocation)) {
-                    ownerRef.set  (stub);
-                    factory.accept(stub);
+                    stub.setLocation(centralPoint);
+                    ownerRef.set    (stub);
+                    factory.accept  (stub);
                 } finally {
-                    ownerRef.set  (null);
+                    ownerRef.set    (null);
                     Platform.runLater(() -> {
                         modalBlocker.close   ();
                         primaryStage.getScene().getRoot().setDisable(false);
@@ -140,28 +151,48 @@ public final class FxSwingDialogLauncher {
      * Создаёт невидимое окно-блокиратор модальности главного окна.
      *
      * @param primaryStage главная сцена JavaFX
+     * @param centralPoint центральная точка главного окна
      * @param ownerRef     ссылка на открытый диалог (непустая, пока диалог показан)
      * @return окно-блокиратор, ещё не показанное
      */
-    private static Stage createBlocker(final @NotNull Stage primaryStage, final @NotNull AtomicReference<Window> ownerRef) {
-        final Stage modalBlocker = new Stage  (StageStyle.UTILITY   );
-                    modalBlocker.initOwner    (primaryStage         );
-                    modalBlocker.initModality (Modality.WINDOW_MODAL);
-                    modalBlocker.setOpacity   (0.0D);
-                    modalBlocker.setWidth     (1.0D);
-                    modalBlocker.setHeight    (1.0D);
-                    modalBlocker.setX         (-10000.0D);
-                    modalBlocker.setY         (-10000.0D);
-                    modalBlocker.focusedProperty().addListener((observable, wasFocused, isFocused) ->
-                    {
-                        final Window owner = ownerRef.get();
-                        if (Boolean.TRUE.equals(isFocused) && (owner != null)) {
-                            SwingUtilities.invokeLater(() -> {
-                                owner.toFront     ();
-                                owner.requestFocus();
-                            });
-                        }
-                    });
+    private static Stage createBlocker(final @NotNull Stage primaryStage,
+                                       final @NotNull Point centralPoint,
+                                       final @NotNull AtomicReference<Window> ownerRef) {
+
+        // Сцена обязательна: у стейджа без сцены Glass держит дефолтный размер GTK
+        // (200x200), потому что однопиксельный размер после вычитания декораций
+        // выходит неположительным и отбрасывается ('gtk_window_resize: height > 0')
+        // - на повторных открытиях блокиратор был виден чёрным прямоугольником
+        final Region emptyRoot   =   new Region();
+        emptyRoot.setBackground(Background.EMPTY);
+
+        final Scene scene = new Scene(emptyRoot, 1.0D, 1.0D);
+        scene.setFill(Color.TRANSPARENT);
+
+        final Stage modalBlocker = new Stage (StageStyle.UTILITY   );
+                    modalBlocker.initOwner   (primaryStage         );
+                    modalBlocker.initModality(Modality.WINDOW_MODAL);
+                    modalBlocker.setOpacity  (0.0D );
+                    modalBlocker.setScene    (scene);
+                    modalBlocker.setX(centralPoint.getX());
+                    modalBlocker.setY(centralPoint.getY());
+                    modalBlocker.focusedProperty().addListener((_, _, isFocused) ->
+        {
+            final Window owner = ownerRef.get();
+            if (Boolean.TRUE.equals(isFocused) && (owner != null)) {
+                SwingUtilities.invokeLater(() -> {
+                    owner.toFront     ();
+                    owner.requestFocus();
+                });
+            }
+        });
         return modalBlocker;
+    }
+
+    @NotNull
+    private static Point getCenterOfPrimaryStage(final @NotNull Stage primaryStage) {
+        return new Point(
+                (int) (primaryStage.getX() + (primaryStage.getWidth () / 2.0D)),
+                (int) (primaryStage.getY() + (primaryStage.getHeight() / 2.0D)));
     }
 }

@@ -4,7 +4,7 @@
   <groupId>ru.avsh.specialist.mx</groupId>
   <artifactId>specialist_mx</artifactId>
   <name>Specialist MX</name>
-  <version>2.2.1</version>
+  <version>3.0.0</version>
   <description>The emulator of the computer "${project.name}"</description>
   <inceptionYear>2017</inceptionYear>
   <scm>
@@ -42,7 +42,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>buildnumber-maven-plugin</artifactId>
-        <version>3.4.0</version>
+        <version>3.4.1</version>
         <executions>
           <execution>
             <phase>validate</phase>
@@ -66,13 +66,12 @@
         <version>3.16.0</version>
         <configuration>
           <encoding>${project.build.sourceEncoding}</encoding>
-          <source>${jdkVersion}</source>
-          <target>${jdkVersion}</target>
+          <release>${jdkVersion}</release>
         </configuration>
       </plugin>
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.5.6</version>
+        <version>3.7.0</version>
       </plugin>
       <plugin>
         <artifactId>maven-jar-plugin</artifactId>
@@ -125,6 +124,11 @@
                   <artifact>*:*</artifact>
                   <excludes>
                     <exclude>META-INF/MANIFEST.MF</exclude>
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
                   </excludes>
                 </filter>
               </filters>
@@ -140,7 +144,7 @@
       <plugin>
         <groupId>com.akathist.maven.plugins.launch4j</groupId>
         <artifactId>launch4j-maven-plugin</artifactId>
-        <version>2.6.0</version>
+        <version>2.7.0</version>
         <executions>
           <execution>
             <id>l4j-clui</id>
@@ -153,17 +157,19 @@
               <outfile>${project.build.directory}/${project.artifactId}.exe</outfile>
               <jar>${project.build.directory}/${project.artifactId}-${project.version}.jar</jar>
               <errTitle>${product.name}</errTitle>
-              <downloadUrl>https://java.com/download/</downloadUrl>
+              <downloadUrl>https://adoptium.net/temurin/releases/?package=jre&amp;arch=x64</downloadUrl>
               <priority>normal</priority>
               <icon>${project.artifactId}.ico</icon>
               <classPath>
                 <mainClass>${project.groupId}.Main</mainClass>
                 <addDependencies>false</addDependencies>
-                <preCp>anything</preCp>
               </classPath>
               <jre>
                 <path>./jre</path>
-                <minVersion>${jdkVersion}.0</minVersion>
+                <minVersion>${jdkVersion}.0.0</minVersion>
+                <opts>
+                  <opt>--enable-native-access=ALL-UNNAMED</opt>
+                </opts>
               </jre>
               <messages>
                 <startupErr>An error occurred while launching the application.</startupErr>
@@ -215,13 +221,14 @@
     </dependency>
   </dependencies>
   <properties>
+    <GitHub.username>AVSh-Soft</GitHub.username>
+    <copyright>Copyright © 2026 ${company.name}</copyright>
+    <jdkVersion>25</jdkVersion>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <javafx.version>25.0.5.1</javafx.version>
+    <product.name>The emulator "${project.name}"</product.name>
     <resources.dir>resources</resources.dir>
     <company.name>"AVSh Software" (Alexander Shevtsov)</company.name>
-    <copyright>Copyright © 2026 ${company.name}</copyright>
     <lib.dir>lib</lib.dir>
-    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <jdkVersion>1.8</jdkVersion>
-    <GitHub.username>AVSh-Soft</GitHub.username>
-    <product.name>The emulator "${project.name}"</product.name>
   </properties>
 </project>

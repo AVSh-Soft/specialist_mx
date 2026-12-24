@@ -8,7 +8,6 @@ import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
@@ -24,7 +23,7 @@ import ru.avsh.specialist.mx.cpm.DiskProfileFactory;
 import ru.avsh.specialist.mx.gui.swing.BlockSaveDialog;
 import ru.avsh.specialist.mx.gui.swing.utils.SwingConfig;
 import ru.avsh.specialist.mx.gui.utils.FxSwingDialogLauncher;
-import ru.avsh.specialist.mx.gui.utils.PixelatedImageView;
+import ru.avsh.specialist.mx.gui.utils.PixelatedCanvas;
 import ru.avsh.specialist.mx.root.SpecialistMX;
 import ru.avsh.specialist.mx.units.memory.units.Screen;
 import ru.avsh.specialist.mx.utils.Constants;
@@ -107,6 +106,9 @@ public class SpMxApplication extends Application {
     // из-под открытого FloppyDiskController (он держит свой RandomAccessFile).
     private File fDiskAFile;
     private File fDiskBFile;
+
+    // Нода экрана машины: её таймер перерисовки останавливается в stop()
+    private PixelatedCanvas fScreenCanvas;
 
     /**
      * Конструктор.
@@ -194,10 +196,13 @@ public class SpMxApplication extends Application {
 
         final MenuBar menuBar = new MenuBar(fileMenu, miscelMenu, aboutMenu);
 
-        final ImageView imageView = new PixelatedImageView(fSpMX.getScreen());
-        imageView.setPreserveRatio(true );
-        imageView.setSmooth       (false);
-        imageView.setCache        (true );
+        final PixelatedCanvas imageView = new PixelatedCanvas(fSpMX.getScreen());
+        fScreenCanvas = imageView;
+        // Размеры — до создания сцены: иначе окно на show() считается без экрана
+        // (канва 0x0), и от этого размера меряются минимумы и дельты хромов.
+        // На Java 8 pref-размер незаметно давал сам ImageView с загруженной картинкой.
+        imageView.setWidth (IMAGE_WIDTH );
+        imageView.setHeight(IMAGE_HEIGHT);
 
         final Button   openBtn = new Button("Открыть"  );
         final Button   saveBtn = new Button("Сохранить");
@@ -230,9 +235,6 @@ public class SpMxApplication extends Application {
         primaryStage.show();
         //--------------------------------------------------------------------------------------------------------------
 
-        imageView.setFitWidth (IMAGE_WIDTH );
-        imageView.setFitHeight(IMAGE_HEIGHT);
-
         primaryStage.setMinWidth (primaryStage.getWidth ());
         primaryStage.setMinHeight(primaryStage.getHeight());
 
@@ -247,15 +249,17 @@ public class SpMxApplication extends Application {
         size31Item.setSelected(false);
 
         // -= Обработчик отображения галки на пунктах меню: "Размер 1:1"/"Размер 2:1" =-
-        imageView.fitWidthProperty().addListener((obs, oldValue, newValue) -> {
+        imageView.widthProperty().addListener((obs, oldValue, newValue) -> {
             size11Item.setSelected(Math.round((double) newValue) == IMAGE_WIDTH       );
             size21Item.setSelected(Math.round((double) newValue) == IMAGE_DOUBLE_WIDTH);
             size31Item.setSelected(Math.round((double) newValue) == IMAGE_TRIPLE_WIDTH);
         });
 
         // -= Обработчик изменения размеров главного окна =-
-        primaryStage.widthProperty ().addListener((obs, oldValue, newValue) -> imageView.setFitWidth ((Double) newValue - deltaW));
-        primaryStage.heightProperty().addListener((obs, oldValue, newValue) -> imageView.setFitHeight((Double) newValue - deltaH));
+        primaryStage.widthProperty ().addListener((obs, oldValue, newValue) ->
+                setScreenSize((Double) newValue - deltaW, primaryStage.getHeight() - deltaH));
+        primaryStage.heightProperty().addListener((obs, oldValue, newValue) ->
+                setScreenSize(primaryStage.getWidth() - deltaW, (Double) newValue - deltaH));
 
         // Восстанавливаем размеры главного окна из ini-файла
         final Double iniWidth  = fSpMX.getIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , Double.class);
@@ -664,12 +668,28 @@ public class SpMxApplication extends Application {
     @Override
     public void stop() throws Exception {
         super.stop();
+        // Останавливаем таймер перерисовки экрана
+        fScreenCanvas.dispose();
         // Останавливаем компьютер
         fSpMX.pause(true, true);
         // Закрываем открытые ресурсы запоминающих устройств
         fSpMX.getMemoryManager().close();
         // Завершаем приложение
         System.exit(0);
+    }
+
+    /**
+     * Выставляет размер ноды экрана по доступному месту с сохранением пропорции.
+     * Пропорцию раньше держал внутренний letterbox {@code ImageView} с
+     * {@code preserveRatio}; у жёсткой канвы он вычисляется явно.
+     *
+     * @param availW доступная ширина  (ширина окна минус элементы интерфейса)
+     * @param availH доступная высота (высота окна минус элементы интерфейса)
+     */
+    private void setScreenSize(final double availW, final double availH) {
+        final double scale = Math.min(availW / IMAGE_WIDTH, availH / IMAGE_HEIGHT);
+        fScreenCanvas.setWidth (IMAGE_WIDTH  * scale);
+        fScreenCanvas.setHeight(IMAGE_HEIGHT * scale);
     }
 
     /**
