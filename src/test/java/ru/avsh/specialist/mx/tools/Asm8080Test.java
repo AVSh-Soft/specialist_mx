@@ -263,6 +263,12 @@ class Asm8080Test {
         expectBytes("F0", "DB 0F0h AND 0FFh");
         expectBytes("00", "DB 0F0h XOR 0F0h");
         expectBytes("41", "DB 'A'");
+        // элемент DB, у которого после закрывающей кавычки есть продолжение,
+        // вычисляется как выражение: 'A'+80h — штатная форма диалекта Zilog
+        // (бит-маски клавиш); многосимвольный литерал в выражении даёт первый байт
+        expectBytes("C1", "DB 'A'+80h");
+        expectBytes("52", "DB \"Q\"+1");
+        expectBytes("42", "DB 'AB'+1");
         expectBytes("3E FF", "MVI A,-1");
         // $ = адрес начала текущей команды
         expectBytes("C3 00 00", "JMP $");
@@ -297,6 +303,13 @@ class Asm8080Test {
                 "DB 1Fh,\nDB 0Ah,7Fh\n", StandardCharsets.ISO_8859_1);
         assertTrue(two.isOk(), () -> two.getErrors().toString());
         assertArrayEquals(bytes("1F 0A 7F"), two.getImage());
+
+        // смешанный список: элемент с продолжением после кавычки — выражение,
+        // чистая строка — как была
+        final Asm8080.Result mix = Asm8080.assemble(
+                "DB 'E'+80H,'ND',0Dh\n", StandardCharsets.ISO_8859_1);
+        assertTrue(mix.isOk(), () -> mix.getErrors().toString());
+        assertArrayEquals(bytes("C5 4E 44 0D"), mix.getImage());
 
         // кириллица через выбранную кодировку исходника
         final Asm8080.Result rus = Asm8080.assemble("DB 'юа'\n", KOI8);

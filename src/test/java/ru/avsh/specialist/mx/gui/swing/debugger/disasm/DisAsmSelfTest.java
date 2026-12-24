@@ -107,6 +107,20 @@ public final class DisAsmSelfTest {
     }
 
     /**
+     * Проверяет признаки перехода/вызова у команды Z80: по ним отладчик подсвечивает
+     * команды передачи управления и делает переход по двойному клику.
+     */
+    private static void checkZ80Flags(final boolean isJmp, final boolean isCall, final int... bytes) {
+        final DisAsmResult result = new DisAsmZ80().disAsm(0x1000, bytes);
+        if ((result.isJmpCmd() != isJmp) || (result.isCallCmd() != isCall)) {
+            fail("Z80 %s: признаки %s/%s, ожидалось %s/%s",
+                    result.getText(), result.isJmpCmd(), result.isCallCmd(), isJmp, isCall);
+        } else {
+            fPassed++;
+        }
+    }
+
+    /**
      * Заполняет буфер таблицы дизассемблера так же, как это делает отладчик,
      * и проверяет, что ни одна запись не выходит за границы массива.
      */
@@ -143,6 +157,17 @@ public final class DisAsmSelfTest {
                     record[indCmd + k] = collide ? ((pc == address + k) ? WRONG_VALUE : EMPTY_VALUE)
                                                  : ((k < cmdLen) ? mem[(address + k) & 0xFFFF] : EMPTY_VALUE);
                 }
+                // Отладчик отдаёт дизассемблеру только прочитанные байты записи
+                // (DebuggerCPU.getRecordLength): обрезанная по PC команда, в том
+                // числе с префиксом DD/FD/ED/CB, обязана декодироваться без
+                // выхода за границы массива
+                int recLen = 1;
+                while ((recLen <= numData) && (record[indCmd + recLen] >= 0)) {
+                    recLen++;
+                }
+                final int[] shown = new int[recLen];
+                System.arraycopy(record, indCmd, shown, 0, recLen);
+                disAsm.disAsm(address, shown);
                 address = (address + (collide ? pc - address : cmdLen)) & 0xFFFF;
             }
         }
@@ -203,13 +228,35 @@ public final class DisAsmSelfTest {
             checkZ80(2, "SBC  HL," + pairs[k], 0xED, 0x42 + (k << 4));
         }
 
-        // ED: возвраты и режимы прерываний
-        for (final int b : new int[] { 0x45, 0x4D, 0x55, 0x5D }) {
+        // ED: блочные команды — тип в битах 1-0, шаг назад бит 3, повтор бит 4;
+        // столбцы 4..7 пустые и исполняются как NOP
+        checkZ80(2, "LDI",                  0xED, 0xA0);
+        checkZ80(2, "CPI",                  0xED, 0xA1);
+        checkZ80(2, "INI",                  0xED, 0xA2);
+        checkZ80(2, "OUTI",                 0xED, 0xA3);
+        checkZ80(2, "LDD",                  0xED, 0xA8);
+        checkZ80(2, "CPD",                  0xED, 0xA9);
+        checkZ80(2, "IND",                  0xED, 0xAA);
+        checkZ80(2, "OUTD",                 0xED, 0xAB);
+        checkZ80(2, "LDIR",                 0xED, 0xB0);
+        checkZ80(2, "CPIR",                 0xED, 0xB1);
+        checkZ80(2, "INIR",                 0xED, 0xB2);
+        checkZ80(2, "OTIR",                 0xED, 0xB3);
+        checkZ80(2, "LDDR",                 0xED, 0xB8);
+        checkZ80(2, "CPDR",                 0xED, 0xB9);
+        checkZ80(2, "INDR",                 0xED, 0xBA);
+        checkZ80(2, "OTDR",                 0xED, 0xBB);
+        checkZ80(2, "NOP",                  0xED, 0xA4);
+        checkZ80(2, "NOP",                  0xED, 0xAC);
+        checkZ80(2, "NOP",                  0xED, 0xB4);
+        checkZ80(2, "NOP",                  0xED, 0xBC);
+
+        // ED: возвраты и режимы прерываний; RETI — единственный код 4D,
+        // остальные зеркала этой группы исполняются как RETN
+        for (final int b : new int[] { 0x45, 0x55, 0x5D, 0x65, 0x6D, 0x75, 0x7D }) {
             checkZ80(2, "RETN",             0xED, b);
         }
-        for (final int b : new int[] { 0x65, 0x6D, 0x75, 0x7D }) {
-            checkZ80(2, "RETI",             0xED, b);
-        }
+        checkZ80(2, "RETI",                 0xED, 0x4D);
         checkZ80(2, "IM   0",               0xED, 0x46);
         checkZ80(2, "IM   0",               0xED, 0x66);
         checkZ80(2, "IM   0/1",             0xED, 0x4E);
@@ -228,16 +275,51 @@ public final class DisAsmSelfTest {
         checkZ80Length(3, "LD   IXL,34",    0xDD, 0x2E, 0x34);
         checkZ80Length(3, "LD   IYH,56",    0xFD, 0x26, 0x56);
 
-        // DD/FD: HALT и команды, на которые префикс не влияет
+        // DD/FD: INC/DEC половин индексного регистра (недокументированные, длина 2)
+        checkZ80(2, "INC  IXH",             0xDD, 0x24);
+        checkZ80(2, "DEC  IXH",             0xDD, 0x25);
+        checkZ80(2, "INC  IXL",             0xDD, 0x2C);
+        checkZ80(2, "DEC  IXL",             0xDD, 0x2D);
+        checkZ80(2, "INC  IYH",             0xFD, 0x24);
+        checkZ80(2, "DEC  IYL",             0xFD, 0x2D);
+
+        // DD/FD: АЛУ с ячейкой (IX+d)/(IY+d) — смещение обязательно, длина 3;
+        // и с регистром, включая половины индексного регистра
+        checkZ80(3, "ADD  A,(IX+05)",       0xDD, 0x86, 0x05);
+        checkZ80(3, "ADC  A,(IX-02)",       0xDD, 0x8E, 0xFE);
+        checkZ80(3, "SUB  (IY+05)",         0xFD, 0x96, 0x05);
+        checkZ80(3, "AND  (IX-02)",         0xDD, 0xA6, 0xFE);
+        checkZ80(3, "XOR  (IY+05)",         0xFD, 0xAE, 0x05);
+        checkZ80(3, "OR   (IX-02)",         0xDD, 0xB6, 0xFE);
+        checkZ80(3, "CP   (IY-02)",         0xFD, 0xBE, 0xFE);
+        checkZ80(2, "ADD  A,IXH",           0xDD, 0x84);
+        checkZ80(2, "CP   IYL",             0xFD, 0xBD);
+
+        // DD/FD: HALT и команды, на которые префикс не влияет; их длина —
+        // длина обычной команды плюс байт префикса
         checkZ80(2, "HALT",                 0xDD, 0x76);
         checkZ80(2, "NOP",                  0xDD, 0x00);
-        checkZ80(2, "LD   A,12",            0xDD, 0x3E, 0x12);
-        checkZ80(2, "JP   1234",            0xDD, 0xC3, 0x34, 0x12);
+        checkZ80(3, "LD   A,12",            0xDD, 0x3E, 0x12);
+        checkZ80(4, "JP   1234",            0xDD, 0xC3, 0x34, 0x12);
         checkZ80(2, "DI",                   0xDD, 0xF3);
-        checkZ80(2, "OUT  (12),A",          0xDD, 0xD3, 0x12);
-        checkZ80(2, "ED",                   0xDD, 0xED);
-        checkZ80(2, "NOP",                  0xDD, 0xDD);
-        checkZ80(2, "NOP",                  0xDD, 0xFD);
+        checkZ80(3, "OUT  (12),A",          0xDD, 0xD3, 0x12);
+        // Лишний префикс подряд — однобайтовый NOP: операция после цепочки
+        // исполняется с последним префиксом и декодируется со своего смещения
+        checkZ80(1, "NOP",                  0xDD, 0xED);
+        checkZ80(1, "NOP",                  0xDD, 0xDD);
+        checkZ80(1, "NOP",                  0xDD, 0xFD);
+        checkZ80(1, "NOP",                  0xFD, 0xDD);
+
+        // Обрезанная команда: отладчик отдаёт только прочитанные байты записи
+        // (остаток заполнен EMPTY_VALUE/WRONG_VALUE). Одиночный префикс в такой
+        // строке занимает один байт и не должен ронять расчёт длины на таблице
+        // массивов (AIOOBE: -1 давал MAIN_LENGTH[-1] в lengthOfIndex)
+        checkZ80Length(1, "DD",             0xDD);
+        checkZ80Length(1, "FD",             0xFD);
+        checkZ80Length(2, "ED",             0xED);
+        checkZ80Length(2, "CB",             0xCB);
+        checkZ80Length(4, "LD   IX,",       0xDD, 0x21);
+        checkZ80Addr(EMPTY_VALUE, 0x1000,   0xDD, 0x18);
 
         // DD/FD: LD (IX+d),H/L пишет обычные H/L, а не IXH/IXL;
         // LD H/L,(IX+d) читает в обычные H/L — так же работает и эмулятор
@@ -294,6 +376,14 @@ public final class DisAsmSelfTest {
         checkZ80Length(1, "RST  08H",     0xCF);
         checkZ80Length(1, "RET  Z",       0xC8);
         checkZ80Length(1, "RET",          0xC9);
+
+        // Прозрачный префикс DD/FD сохраняет длину обычной команды плюс свой байт;
+        // ED 7B — LD SP,(nn), четырёхбайтовая команда с адресом
+        checkZ80Length(3, "LD   B,12",    0xDD, 0x06, 0x12);
+        checkZ80Length(3, "ADD  A,12",    0xDD, 0xC6, 0x12);
+        checkZ80Length(4, "CALL 1234",    0xDD, 0xCD, 0x34, 0x12);
+        checkZ80Length(3, "JR   1011",    0xDD, 0x18, 0x0E);
+        checkZ80Length(4, "LD   SP,(1234)", 0xED, 0x7B, 0x34, 0x12);
 
         // Относительные переходы: в тексте показывается вычисленный адрес перехода
         // (знаковое смещение от конца команды), а не байт смещения - тот же адрес
@@ -372,6 +462,33 @@ public final class DisAsmSelfTest {
         checkZ80Addr(EMPTY_VALUE, 0x1000, 0xC3, 0x34, EMPTY_VALUE);
         checkZ80Addr(EMPTY_VALUE, 0x1000, 0xED, 0x4B, 0x34, WRONG_VALUE);
         checkZ80Addr(EMPTY_VALUE, 0x1000, 0x18, EMPTY_VALUE);
+
+        // ED без адресного операнда: байты 2-3 принадлежат следующей команде
+        // и не выдаются за адрес; ED 7B — LD SP,(nn), адрес есть
+        checkZ80Addr(EMPTY_VALUE, 0x1000, 0xED, 0x44, 0x34, 0x12);
+        checkZ80Addr(0x1234, 0x1000, 0xED, 0x7B, 0x34, 0x12);
+
+        // «Прозрачный» префикс DD/FD: JP/CALL берут слово из байтов 2-3,
+        // JR/DJNZ считают цель от конца всей команды, лишний префикс адреса не даёт
+        checkZ80Addr(0x1234, 0x1000, 0xDD, 0xC3, 0x34, 0x12);
+        checkZ80Addr(0x1234, 0x1000, 0xDD, 0xCD, 0x34, 0x12);
+        checkZ80Addr(0x1234, 0x1000, 0xFD, 0xDA, 0x34, 0x12);
+        checkZ80Addr(0x1011, 0x1000, 0xDD, 0x18, 0x0E);
+        checkZ80Addr(EMPTY_VALUE, 0x1000, 0xDD, 0xDD, 0x21, 0x34);
+        checkZ80Addr(EMPTY_VALUE, 0x1000, 0xDD, 0xED, 0x44, 0x12);
+
+        // Признаки перехода/вызова наследуются от обычной команды, когда префикс DD/FD
+        // на неё не влияет; у ED-возвратов они заданы явно
+        checkZ80Flags(true,  false, 0xC3);
+        checkZ80Flags(false, false, 0xDD, 0x00);
+        checkZ80Flags(true,  false, 0xDD, 0xC3, 0x34, 0x12);
+        checkZ80Flags(false, true,  0xDD, 0xCD, 0x34, 0x12);
+        checkZ80Flags(false, true,  0xDD, 0xC4, 0x34, 0x12);
+        checkZ80Flags(false, true,  0xDD, 0xCF);
+        checkZ80Flags(true,  false, 0xDD, 0xE9);
+        checkZ80Flags(true,  false, 0xDD, 0xC0);
+        checkZ80Flags(true,  false, 0xED, 0x45);
+        checkZ80Flags(true,  false, 0xED, 0x4D);
 
         // Заполнение буфера отладчика на реальном коде дизассемблеров
         final int[] mem = new int[0x10000];

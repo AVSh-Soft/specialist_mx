@@ -1047,10 +1047,19 @@ public final class AsmZ80 {
         write(stmt, bytes);
     }
 
-    /** Добавляет элемент DB (строку или выражение). */
+    /**
+     * Добавляет элемент DB (строку или выражение).
+     *
+     * <p>Элемент, начинающийся с кавычки, считается строкой, только когда
+     * закрывающая кавычка стоит в конце элемента (хвост из пробелов не в
+     * счёт; удвоение {@code ''} внутри строку не заканчивает). Если после
+     * закрывающей кавычки есть продолжение ({@code DB 'A'+80h} — штатная
+     * форма диалекта Zilog), элемент вычисляется как выражение: символьный
+     * литерал даёт свой код, многосимвольная строка — первый байт.</p>
+     */
     private void appendDbItem(final @NotNull String raw, final int lineNo, final @NotNull List<Integer> bytes) {
         final char head = raw.charAt(0);
-        if ((head == '\'') || (head == '\"')) {
+        if (((head == '\'') || (head == '\"')) && isWholeString(raw)) {
             final byte[] data = unquote(raw, lineNo).getBytes(fCharset);
             for (final byte b : data) {
                 bytes.add(b & 0xFF);
@@ -1058,6 +1067,25 @@ public final class AsmZ80 {
         } else {
             bytes.add(evalByte(raw, lineNo));
         }
+    }
+
+    /** true, если элемент целиком является строковым литералом: первая
+     * кавычка парная, закрывающая — последний значащий символ. */
+    private static boolean isWholeString(final @NotNull String token) {
+        final char quote = token.charAt(0);
+        int i = 1;
+        while (i < token.length()) {
+            if (token.charAt(i) != quote) {
+                i++;
+                continue;
+            }
+            if (((i + 1) < token.length()) && (token.charAt(i + 1) == quote)) {
+                i += 2;
+                continue;
+            }
+            return token.substring(i + 1).trim().isEmpty();
+        }
+        return false;
     }
 
     //=-= Команды Z80 =-=
