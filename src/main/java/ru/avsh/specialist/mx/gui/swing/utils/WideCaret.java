@@ -66,7 +66,7 @@ public class WideCaret extends DefaultCaret {
                 height = rh;
             }
 
-            graphics.setColor(component.getCaretColor());
+            graphics.setColor  (component.getCaretColor());
             graphics.setXORMode(component.getBackground());
             width = (dotChar == '\n') ? 1 : graphics.getFontMetrics().charWidth(dotChar);
             if (isVisible()) {

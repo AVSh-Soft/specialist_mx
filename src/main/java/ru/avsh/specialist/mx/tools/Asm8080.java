@@ -139,7 +139,6 @@ public final class Asm8080 {
     }
 
     // -= API =-
-
     private static void runMain(final @NotNull String[] args) throws IOException {
         String srcPath = null;
         String outPath = null;
@@ -203,7 +202,7 @@ public final class Asm8080 {
             final int    dot     = name.lastIndexOf('.');
                          outPath = (dot > 0 ? name.substring(0, dot) : name) + ".bin";
         }
-        final Path out = outputPath(path, outPath);
+        final Path  out = outputPath(path, outPath);
         Files.write(out, result.getImage());
         System.out.println("OK origin=" + fmtHex(result.getOrigin())
                 + " size=" + result.getImage().length
@@ -342,9 +341,9 @@ public final class Asm8080 {
     private static boolean decodesStrictly(final byte @NotNull [] data, final @NotNull Charset charset) {
         try {
             charset.newDecoder()
-                    .onMalformedInput      (CodingErrorAction.REPORT)
-                    .onUnmappableCharacter (CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(data));
+                   .onMalformedInput      (CodingErrorAction.REPORT)
+                   .onUnmappableCharacter (CodingErrorAction.REPORT)
+                   .decode(ByteBuffer.wrap(data));
             return true;
         } catch (final CharacterCodingException _) {
             return false;
@@ -515,12 +514,12 @@ public final class Asm8080 {
                 line = applyContinuation(line, contDirective);
                 contDirective = null;
             }
-            final String      stripped = stripComment(line).trim();
+            final String stripped = stripComment(line).trim();
             // Поле метки - начало строки. Без этого признака разбор не способен
             // отличить метку без двоеточия от мнемоники, и любое неизвестное слово
             // с отступом становилось меткой: команда исчезала молча.
-            final boolean    labelField = !startsWithBlank(line);
-            final Stmt stmt = new Stmt(i + 1, stripped);
+            final boolean labelField = !startsWithBlank(line);
+            final Stmt stmt =  new Stmt(i + 1, stripped);
             try {
                 final StatementParts parts = statement(stripped, i + 1, labelField);
                 stmt.fLabel  = parts.fLabel ;
@@ -594,7 +593,6 @@ public final class Asm8080 {
     }
 
     // -= Разбор =-
-
     /**
      * Разбирает очищенную строку на метку, мнемонику и операнды.
      *
@@ -832,7 +830,6 @@ public final class Asm8080 {
     }
 
     // -= Пассы =-
-
     /** Отпечаток состояния для проверки стабилизации между раундами. */
     @NotNull
     private String signature() {
@@ -1054,7 +1051,6 @@ public final class Asm8080 {
     }
 
     // -= Команды =-
-
     private void doInstruction(final @NotNull Stmt stmt) {
         final AsmOpTable.Op op = AsmOpTable.get(stmt.fOpcode);
         if (op == null) {
@@ -1063,26 +1059,26 @@ public final class Asm8080 {
         final List<String > args  = stmt.fArgs;
         final List<Integer> bytes = new ArrayList<>();
 
-        switch (op.fForm) {
+        switch (op.fForm()) {
             case NONE, RET_CC -> {
                 expectArgs(stmt, 0);
-                 bytes.add(op.fBase);
+                 bytes.add(op.fBase());
             }
             case ALU_R -> {
                 if ((args.size() == 2) && "A".equalsIgnoreCase(args.get(0)) && !isRegisterName(args.get(1))) {
                     // полная форма немедленной команды: ADD A,34h == ADI 34h
-                    bytes.add(op.fBase + 0x46);
+                    bytes.add(op.fBase() + 0x46);
                     bytes.add(evalByte(args.get(1), stmt.fLine));
                 } else if ((args.size() == 1) && !isRegisterName(args.get(0))) {
                     // сокращённая немедленная форма дизассемблера: SUB 34h == SUI 34h
-                    bytes.add(op.fBase + 0x46);
+                    bytes.add(op.fBase() + 0x46);
                     bytes.add(evalByte(args.getFirst(), stmt.fLine));
                 } else {
-                    bytes.add(op.fBase | reg(aluOperand(stmt, args), stmt.fLine));
+                    bytes.add(op.fBase() | reg(aluOperand(stmt, args), stmt.fLine));
                 }
             }
             case ALU_I -> {
-                bytes.add(op.fBase);
+                bytes.add(op.fBase());
                 bytes.add(evalByte(aluOperand(stmt, args), stmt.fLine));
             }
             case MOV -> {
@@ -1096,34 +1092,34 @@ public final class Asm8080 {
             }
             case MVI -> {
                 expectArgs(stmt, 2);
-                bytes.add(0x06 | reg(args.get(0), stmt.fLine) << 3);
-                bytes.add(  evalByte(args.get(1), stmt.fLine));
+                bytes.add (0x06 | reg(args.get(0), stmt.fLine) << 3);
+                bytes.add (  evalByte(args.get(1), stmt.fLine));
             }
             case LXI -> {
                 expectArgs(stmt, 2);
-                bytes.add(0x01 |     rp(args.get(0), stmt.fLine) << 4);
-                putWord(bytes, evalWord(args.get(1), stmt.fLine));
+                bytes.add (0x01 |       rp(args.get(0), stmt.fLine) << 4);
+                putWord   (bytes, evalWord(args.get(1), stmt.fLine));
             }
             case RP_BD -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase | rpBd(args.getFirst(), stmt.fLine) << 4);
+                bytes.add (op.fBase() | rpBd(args.getFirst(), stmt.fLine) << 4);
             }
             case RP16 -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase | rp(args.getFirst(), stmt.fLine) << 4);
+                bytes.add (op.fBase() | rp(args.getFirst(), stmt.fLine) << 4);
             }
             case RP2 -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase | rp2(args.getFirst(), stmt.fLine) << 4);
+                bytes.add (op.fBase() | rp2(args.getFirst(), stmt.fLine) << 4);
             }
             case INC_DEC -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase | reg(args.getFirst(), stmt.fLine) << 3);
+                bytes.add (op.fBase() | reg(args.getFirst(), stmt.fLine) << 3);
             }
             case ADDR -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase);
-                putWord(bytes, evalAddress(noString(args.getFirst(), stmt), stmt.fLine));
+                bytes.add (op.fBase());
+                putWord   (bytes, evalAddress(noString(args.getFirst(), stmt), stmt.fLine));
             }
             case RST -> {
                 expectArgs(stmt, 1);
@@ -1135,8 +1131,8 @@ public final class Asm8080 {
             }
             case PORT -> {
                 expectArgs(stmt, 1);
-                bytes.add(op.fBase);
-                bytes.add(evalByte(noString(args.getFirst(), stmt), stmt.fLine));
+                bytes.add (op.fBase());
+                bytes.add (evalByte(noString(args.getFirst(), stmt), stmt.fLine));
             }
             default -> throw new AsmError(stmt.fLine, "неподдержанная форма команды " + stmt.fOpcode);
         }
@@ -1179,7 +1175,6 @@ public final class Asm8080 {
     }
 
     // -= Регистры =-
-
     private int reg(final @NotNull String token, final int lineNo) {
         return switch (token.toUpperCase()) {
             case "B" -> 0;
@@ -1190,7 +1185,7 @@ public final class Asm8080 {
             case "L" -> 5;
             case "M" -> 6;
             case "A" -> 7;
-            default -> throw new AsmError(lineNo, "не регистр '" + token + "'");
+            default  -> throw new AsmError(lineNo, "не регистр '" + token + "'");
         };
     }
 
@@ -1211,7 +1206,7 @@ public final class Asm8080 {
             case "D"  -> 1;
             case "H"  -> 2;
             case "SP" -> 3;
-            default -> throw new AsmError(lineNo, "не регистровая пара '" + token + "'");
+            default   -> throw new AsmError(lineNo, "не регистровая пара '" + token + "'");
         };
     }
 
@@ -1219,7 +1214,7 @@ public final class Asm8080 {
         return switch (token.toUpperCase()) {
             case "B" -> 0;
             case "D" -> 1;
-            default -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + token + "'");
+            default  -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + token + "'");
         };
     }
 
@@ -1229,12 +1224,11 @@ public final class Asm8080 {
             case "D"   -> 1;
             case "H"   -> 2;
             case "PSW" -> 3;
-            default -> throw new AsmError(lineNo, "не пара PUSH/POP '" + token + "'");
+            default    -> throw new AsmError(lineNo, "не пара PUSH/POP '" + token + "'");
         };
     }
 
     // -= Выражения =-
-
     /**
      * Вычисляет выражение с текущими символами. Значения — знаковый int;
      * диапазоны проверяют потребители ({@code DB}, адреса).
@@ -1283,7 +1277,6 @@ public final class Asm8080 {
     }
 
     // -= Вывод =-
-
     /**
      * Записывает байты инструкции в образ (emit) или двигает счётчик.
      *
@@ -1375,7 +1368,6 @@ public final class Asm8080 {
     }
 
     // -= Символы и образ =-
-
     /** Добавляет символ; повтор с другим значением в строгом проходе — ошибка. */
     private void define(final @NotNull String name, final int value, final int lineNo) {
         final Integer old = fSymbols.get(name);

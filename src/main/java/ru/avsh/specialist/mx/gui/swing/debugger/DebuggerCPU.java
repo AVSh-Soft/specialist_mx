@@ -68,10 +68,10 @@ public final class DebuggerCPU extends JDialog {
           // 0123456789ABCDEF0123456789ABCDEF01 23456789ABCDEF0123456789ABCDEF
             "·········☺·↑··→↓·············←↖· !\"#$%&'()*+,-./0123456789:;<=>?" +
           // 0123456789ABCDEF0123456789AB CDEF0123456789ABCDEF0123456789ABCDEF
-            "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·" +
+            "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·"  +
           // 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
-            "································································"  +
-            "юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"  ;
+            "································································"   +
+            "юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"   ;
 
     // Символ, который игнорируется в таблице знаков -=КОИ8=-
     private static final char SKIP_CHAR = '·';
@@ -3433,7 +3433,7 @@ public final class DebuggerCPU extends JDialog {
         }
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         final InputDataPanel inputDataPanel = new InputDataPanel();
-        final int result = showConfirmDialog(DebuggerCPU.this, inputDataPanel,
+        final int result = showConfirmDialog(this, inputDataPanel,
                 String.format("Поиск в странице: [%s]", fEmulatorLayer.getPageName(fEmulatorLayer.getDataPage())),
                 OK_CANCEL_OPTION, QUESTION_MESSAGE);
 

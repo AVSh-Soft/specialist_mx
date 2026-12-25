@@ -2,12 +2,15 @@ package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.io.Serial;
+
 /**
  * Ошибка трансляции ассемблера с привязкой к строке исходника.
  *
  * @author AVSh
  */
 public final class AsmError extends RuntimeException {
+    @Serial
     private static final long serialVersionUID = 1L;
 
     /** Вид ошибки: неразрешённая ссылка на ещё не определённый символ. */

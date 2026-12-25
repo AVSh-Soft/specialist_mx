@@ -2,10 +2,7 @@ package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 /**
  * Таблица кодирования команд процессора Zilog NMOS Z80.
@@ -114,10 +111,9 @@ public final class AsmZ80OpTable {
         put("INDR", Form.NONE, PREFIX_ED, 0xBA);
         put("OTDR", Form.NONE, PREFIX_ED, 0xBB);
 
-        for (final String word : ("A B C D E H L F I R BC DE HL SP AF IX IY "
-                + "IXH IXL IYH IYL NZ Z NC PO PE P M").split(" ")) {
-            RESERVED_WORDS.add(word);
-        }
+        RESERVED_WORDS.addAll(
+                Arrays.asList(("A B C D E H L F I R BC DE HL SP AF IX IY IXH IXL IYH IYL NZ Z NC PO PE P M")
+                        .split(" ")));
     }
 
     private AsmZ80OpTable() {
@@ -187,16 +183,9 @@ public final class AsmZ80OpTable {
         IM
     }
 
-    /** Запись таблицы: форма операндов, префикс и базовый байт кода. */
-    static final class Op {
-        final Form fForm;
-        final  int fPrefix;
-        final  int fBase;
-
-        Op(final Form form, final int prefix, final int base) {
-            fForm   = form  ;
-            fPrefix = prefix;
-            fBase   = base  ;
-        }
+    /**
+     * Запись таблицы: форма операндов, префикс и базовый байт кода.
+     */
+    record Op(Form fForm, int fPrefix, int fBase) {
     }
 }

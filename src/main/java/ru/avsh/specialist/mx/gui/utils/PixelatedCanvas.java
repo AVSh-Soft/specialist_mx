@@ -8,18 +8,18 @@ import javafx.scene.image.Image;
 /**
  * Нода экрана машины: Canvas, который рисует образ экрана в свой размер
  * с выключенным сглаживанием — пиксели остаются чёткими при любом масштабе.
- *
+ * <p>
  * Публичная замена хука {@code PixelatedImageView}: у {@link GraphicsContext}
  * есть {@code setImageSmoothing(false)} со времён JavaFX 2.2, а внутренности
  * Prism ({@code impl_createPeer}, {@code com.sun.prism.*}) на современных
  * JavaFX закрыты и между релизами переезжают.
- *
+ * <p>
  * Размер канвы задаётся извне слушателями размеров главного окна; пропорцию
  * держит вычисление масштаба у слушателей (здесь только рисование).
  */
 public class PixelatedCanvas extends Canvas {
     private final Image           fImage;
-    private final GraphicsContext fGC;
+    private final GraphicsContext fGC   ;
     private final AnimationTimer  fTimer;
 
     /**
@@ -45,7 +45,7 @@ public class PixelatedCanvas extends Canvas {
      * Рисует текущее содержимое образа в весь размер канвы.
      */
     private void render() {
-        final double width  = getWidth();
+        final double width  = getWidth ();
         final double height = getHeight();
         if ((width > 0.0) && (height > 0.0)) {
             // Выключаем сглаживание на каждом пульсе: после изменения размера

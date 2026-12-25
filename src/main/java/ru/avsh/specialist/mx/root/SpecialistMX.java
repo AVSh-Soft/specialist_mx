@@ -920,7 +920,7 @@ public final class SpecialistMX {
             int startAdr = 0;
 
             final ButtonType btnRun   = new ButtonType("Загрузить и запустить");
-            final ButtonType btnLoad  = new ButtonType("Только загрузить");
+            final ButtonType btnLoad  = new ButtonType("Только загрузить"     );
                   ButtonType selected = btnRun;
 
             // Читаем CPU-файл

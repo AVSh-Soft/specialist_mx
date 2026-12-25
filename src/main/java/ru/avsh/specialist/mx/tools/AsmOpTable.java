@@ -141,14 +141,9 @@ public final class AsmOpTable {
         PORT
     }
 
-    /** Запись таблицы: форма операндов и базовый байт кода. */
-    static final class Op {
-        final Form fForm;
-        final  int fBase;
-
-        Op(final Form form, final int base) {
-            fForm = form;
-            fBase = base;
-        }
+    /**
+     * Запись таблицы: форма операндов и базовый байт кода.
+     */
+    record Op(Form fForm, int fBase) {
     }
 }
