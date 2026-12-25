@@ -249,16 +249,16 @@ public class SpMxApplication extends Application {
         size31Item.setSelected(false);
 
         // -= Обработчик отображения галки на пунктах меню: "Размер 1:1"/"Размер 2:1" =-
-        imageView.widthProperty().addListener((obs, oldValue, newValue) -> {
+        imageView.widthProperty().addListener((_, _, newValue) -> {
             size11Item.setSelected(Math.round((double) newValue) == IMAGE_WIDTH       );
             size21Item.setSelected(Math.round((double) newValue) == IMAGE_DOUBLE_WIDTH);
             size31Item.setSelected(Math.round((double) newValue) == IMAGE_TRIPLE_WIDTH);
         });
 
         // -= Обработчик изменения размеров главного окна =-
-        primaryStage.widthProperty ().addListener((obs, oldValue, newValue) ->
+        primaryStage.widthProperty ().addListener((_, _, newValue) ->
                 setScreenSize((Double) newValue - deltaW, primaryStage.getHeight() - deltaH));
-        primaryStage.heightProperty().addListener((obs, oldValue, newValue) ->
+        primaryStage.heightProperty().addListener((_, _, newValue) ->
                 setScreenSize(primaryStage.getWidth() - deltaW, (Double) newValue - deltaH));
 
         // Восстанавливаем размеры главного окна из ini-файла
@@ -271,7 +271,7 @@ public class SpMxApplication extends Application {
         primaryStage.centerOnScreen();
 
         // -= Открытие файла =-
-        final EventHandler<ActionEvent> openEventHandler = event -> {
+        final EventHandler<ActionEvent> openEventHandler = _ -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
@@ -348,7 +348,7 @@ public class SpMxApplication extends Application {
         diskBItem.setOnAction(event -> diskInsertEject(true , null, (CheckMenuItem) event.getSource(), primaryStage));
 
         // -= Создание пустого образа диска ODI =-
-        blankOdiItem.setOnAction(event -> {
+        blankOdiItem.setOnAction(_ -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
@@ -372,7 +372,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Создание пустого образа диска FDI =-
-        blankFdiItem.setOnAction(event -> {
+        blankFdiItem.setOnAction(_ -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_FDI_TEXT, allCaseVariants(FILES_FDI_MASK)));
@@ -392,7 +392,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Конвертация образа CP/M диска в формат "Специалиста MX" =-
-        convItem.setOnAction(event -> {
+        convItem.setOnAction(_ -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_OPEN_FILE);
             // Расширения в маске — подсказка, где искать образ, а не признак формата: один и
@@ -402,7 +402,7 @@ public class SpMxApplication extends Application {
             chooser.getExtensionFilters().addAll(
                     new FileChooser.ExtensionFilter(FILES_CPM_TEXT, allCaseVariants(FILES_CPM_MASK)),
                     new FileChooser.ExtensionFilter(FILES_ANY_TEXT, allCaseVariants(FILES_ANY_MASK)));
-            chooser.setSelectedExtensionFilter(chooser.getExtensionFilters().get(0));
+            chooser.setSelectedExtensionFilter(chooser.getExtensionFilters().getFirst());
             chooser.setInitialDirectory(new File(getCurPath()));
 
             final File source = chooser.showOpenDialog(primaryStage);
@@ -428,7 +428,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Создание пустого загрузочного образа CP/M =-
-        blankItem.setOnAction(event -> {
+        blankItem.setOnAction(_ -> {
             final FileChooser chooser = new FileChooser();
             chooser.setTitle(STR_SAVE_FILE);
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
@@ -443,7 +443,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Добавление файлов с ПК в существующий образ CP/M =-
-        addItem.setOnAction(event -> {
+        addItem.setOnAction(_ -> {
             final FileChooser imageChooser = new FileChooser();
             imageChooser.setTitle(STR_OPEN_FILE);
             imageChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(FILES_ODI_TEXT, allCaseVariants(FILES_ODI_MASK)));
@@ -471,15 +471,15 @@ public class SpMxApplication extends Application {
             if (hostFiles.isEmpty()) {
                 return;
             }
-            setCurPath(hostFiles.get(0).getParent());
+            setCurPath(hostFiles.getFirst().getParent());
 
             appendFilesToCpmImage(image, hostFiles);
         });
 
         // -= Сохранение файла =-
-        final EventHandler<ActionEvent> saveEventHandler = event -> {
-            // Диалог сохранения реализован в Swing
-            FxSwingDialogLauncher.showModal(
+        final EventHandler<ActionEvent> saveEventHandler = _ ->
+                // Диалог сохранения реализован в Swing
+                FxSwingDialogLauncher.showModal(
                     BlockSaveDialog.TITLE,
                     Constants.getURL(SPMX_ICON_FILE).orElse(null),
                     primaryStage,
@@ -511,12 +511,12 @@ public class SpMxApplication extends Application {
                             }
                         }
                     });
-        };
+
          saveBtn.setOnAction(saveEventHandler);
         saveItem.setOnAction(saveEventHandler);
 
         // -= Сброс компьютера =-
-        final EventHandler<ActionEvent> resetEventHandler = event -> {
+        final EventHandler<ActionEvent> resetEventHandler = _ -> {
             fSpMX.reset(true, false);
             setTitle(primaryStage, EMPTY);
             // Режим клавиатуры будем сбрасывать здесь.
@@ -528,7 +528,7 @@ public class SpMxApplication extends Application {
         resetItem.setOnAction(resetEventHandler);
 
         // -= Информация =-
-        infoItem.setOnAction(event -> {
+        infoItem.setOnAction(_ -> {
             // Выполняем мгновенный останов всех устройств
             fSpMX.pause(true , true);
             // Выводим информацию
@@ -539,8 +539,8 @@ public class SpMxApplication extends Application {
         });
 
         // -= Запуск отладчика =-
-         debugBtn.setOnAction(event -> fSpMX.startDebugger());
-        debugItem.setOnAction(event -> fSpMX.startDebugger());
+         debugBtn.setOnAction(_ -> fSpMX.startDebugger());
+        debugItem.setOnAction(_ -> fSpMX.startDebugger());
 
         // -= Изменение размеров окна программы =-
         final EventHandler<ActionEvent> sizeEventHandler = event -> {
@@ -561,18 +561,18 @@ public class SpMxApplication extends Application {
         size21Item.setOnAction(sizeEventHandler);
         size31Item.setOnAction(sizeEventHandler);
 
-        exitItem.setOnAction(event -> primaryStage.fireEvent(new WindowEvent(primaryStage, WINDOW_CLOSE_REQUEST)));
+        exitItem.setOnAction(_ -> primaryStage.fireEvent(new WindowEvent(primaryStage, WINDOW_CLOSE_REQUEST)));
 
         // -= Режим работы клавиатуры =-
-        modeMXItem.setOnAction(event -> fSpMX.setKeyboardMode(false));
-        modeSTItem.setOnAction(event -> fSpMX.setKeyboardMode(true ));
+        modeMXItem.setOnAction(_ -> fSpMX.setKeyboardMode(false));
+        modeSTItem.setOnAction(_ -> fSpMX.setKeyboardMode(true ));
 
         // -= Выбор процессора (CPU) =-
-        cpuI8080Item.setOnAction(e -> switchCpu(false, cpuI8080Item, cpuZ80Item));
-        cpuZ80Item  .setOnAction(e -> switchCpu(true,  cpuI8080Item, cpuZ80Item));
+        cpuI8080Item.setOnAction(_ -> switchCpu(false, cpuI8080Item, cpuZ80Item));
+        cpuZ80Item  .setOnAction(_ -> switchCpu(true,  cpuI8080Item, cpuZ80Item));
 
         // -= Установка тактовой частоты CPU =-
-        cpuFrequencyItem.setOnAction(e -> {
+        cpuFrequencyItem.setOnAction(_ -> {
             final CpuFrequencyDialog dialog = new CpuFrequencyDialog(
                     500_000,  fSpMX.getGen().getPeakClockSpeed(), fSpMX.getGen().getClockSpeed());
             dialog.initOwner(primaryStage);
@@ -580,10 +580,10 @@ public class SpMxApplication extends Application {
         });
 
         // -= Эксперименты: время механики головки НГМД =-
-        fdcMechanicsItem.setOnAction(event -> fSpMX.setFdcHeadMechanics(fdcMechanicsItem.isSelected()));
+        fdcMechanicsItem.setOnAction(_ -> fSpMX.setFdcHeadMechanics(fdcMechanicsItem.isSelected()));
 
         // -= О программе =-
-        aboutItem.setOnAction(event -> {
+        aboutItem.setOnAction(_ -> {
             String name      = "Эмулятор \"".concat(SPMX_NAME).concat("\"");
             String version   = "x.x.x.x";
             String copyright = "Copyright © 2026 \"AVSh Software\" (Александр Шевцов)";
@@ -596,7 +596,7 @@ public class SpMxApplication extends Application {
                     name      = property.getProperty("productName"  , name     );
                     version   = property.getProperty("versionNumber", version  );
                     copyright = property.getProperty("copyright"    , copyright);
-                } catch (IOException ex) {
+                } catch (IOException _) {
                     //
                 }
             }
@@ -646,7 +646,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Обработка событий фокуса окна =-
-        primaryStage.focusedProperty().addListener((observable, oldValue, isNowFocused) -> {
+        primaryStage.focusedProperty().addListener((_, _, isNowFocused) -> {
             if (Boolean.FALSE.equals(isNowFocused)) {
                 // Если окно теряет фокус, то сбрасываем буфер клавиатуры
                 fSpMX.clearKeyBuffer();
@@ -654,7 +654,7 @@ public class SpMxApplication extends Application {
         });
 
         // -= Обработка событий закрытия окна =-
-        primaryStage.setOnCloseRequest(event -> {
+        primaryStage.setOnCloseRequest(_ -> {
             // Запоминаем размеры формы в ini-файле
             fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , primaryStage.getWidth ());
             fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_HEIGHT, primaryStage.getHeight());
@@ -820,7 +820,7 @@ public class SpMxApplication extends Application {
     private static String toRealPath(final @NotNull File file) {
         try {
             return file.toPath().toRealPath().toString();
-        } catch (IOException e) {
+        } catch (IOException _) {
             return file.toPath().toAbsolutePath().normalize().toString();
         }
     }
@@ -897,7 +897,7 @@ public class SpMxApplication extends Application {
     private static boolean isSpecialistImage(@NotNull final File file) {
         try {
             return DiskProfileFactory.hasLoaderPair(Files.readAllBytes(file.toPath()));
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return false;
         }
     }

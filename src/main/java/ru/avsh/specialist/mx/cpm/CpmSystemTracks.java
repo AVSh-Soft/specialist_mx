@@ -9,7 +9,7 @@ import java.util.Arrays;
 
 /**
  * Системные дорожки загрузочного диска «Специалиста MX» — загрузчик, BDOS, BIOS и CBIOS.
- *
+ * <p>
  * Байты системной области конвертера лежат в ресурсах: 4 дорожки по 5 секторов по 1024 байта,
  * ровно 20 480 байт от начала диска. Собраны из установщика CP/M {@code SGcpm1.4.i80}
  * (данные с 0x4EF — 9216 байт, хвост с 0x28EF — килобайт в 0x4C00): так эта программа
@@ -44,7 +44,7 @@ public final class CpmSystemTracks {
                   () -> new FileNotFoundException("в ресурсах нет " + RESOURCE))) {
 
             final byte[] tracks = new byte[DiskProfile.SPECIALIST_MX.getSystemAreaSize()];
-            int read = 0;
+            int    read = 0;
             while (read < tracks.length) {
                 final int count = stream.read(tracks, read, tracks.length - read);
                 if (count < 0) {
@@ -59,7 +59,7 @@ public final class CpmSystemTracks {
 
     /**
      * Создаёт пустой загрузочный образ: системные дорожки из ресурсов и 0xE5 под каталог и файлы.
-     *
+     * <p>
      * Помимо копирования ресурса образ отличается от него только заполнением области данных
      * байтом «свободно»: каталог при этом не размечается, и первый {@link CpmImageReader}
      * увидит пустой диск — файлов на нём ноль.

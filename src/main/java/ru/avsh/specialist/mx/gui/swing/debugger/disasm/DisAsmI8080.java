@@ -93,48 +93,86 @@ public final class DisAsmI8080 implements DisAsm {
     @NotNull
     private static String text(final int code, final int bt1, final int bt2) {
         switch (code) {
-            case 0x00:
+            case 0x00 -> {
                 return "NOP";
+            }
             // Недокументированные NOP: 8080 выполняет их как обычный NOP,
             // поэтому в дизассемблере они показываются строчными
-            case 0x08: case 0x10: case 0x18:
-            case 0x20: case 0x28: case 0x30: case 0x38:
+            case 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38 -> {
                 return "nop";
-            case 0x01: case 0x11: case 0x21: case 0x31:
+            }
+            case 0x01, 0x11, 0x21, 0x31 -> {
                 return "LXI  " + PAIRS[(code >> 4) & 3] + "," + hex16(bt2, bt1);
-            case 0x02: return "STAX B";
-            case 0x12: return "STAX D";
-            case 0x22: return "SHLD " + hex16(bt2, bt1);
-            case 0x32: return "STA  " + hex16(bt2, bt1);
-            case 0x0A: return "LDAX B";
-            case 0x1A: return "LDAX D";
-            case 0x2A: return "LHLD " + hex16(bt2, bt1);
-            case 0x3A: return "LDA  " + hex16(bt2, bt1);
-            case 0x03: case 0x13: case 0x23: case 0x33:
+            }
+            case 0x02 -> {
+                return "STAX B";
+            }
+            case 0x12 -> {
+                return "STAX D";
+            }
+            case 0x22 -> {
+                return "SHLD " + hex16(bt2, bt1);
+            }
+            case 0x32 -> {
+                return "STA  " + hex16(bt2, bt1);
+            }
+            case 0x0A -> {
+                return "LDAX B";
+            }
+            case 0x1A -> {
+                return "LDAX D";
+            }
+            case 0x2A -> {
+                return "LHLD " + hex16(bt2, bt1);
+            }
+            case 0x3A -> {
+                return "LDA  " + hex16(bt2, bt1);
+            }
+            case 0x03, 0x13, 0x23, 0x33 -> {
                 return "INX  " + PAIRS[(code >> 4) & 3];
-            case 0x0B: case 0x1B: case 0x2B: case 0x3B:
+            }
+            case 0x0B, 0x1B, 0x2B, 0x3B -> {
                 return "DCX  " + PAIRS[(code >> 4) & 3];
-            case 0x09: case 0x19: case 0x29: case 0x39:
+            }
+            case 0x09, 0x19, 0x29, 0x39 -> {
                 return "DAD  " + PAIRS[(code >> 4) & 3];
-            case 0x04: case 0x0C: case 0x14: case 0x1C:
-            case 0x24: case 0x2C: case 0x34: case 0x3C:
+            }
+            case 0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C -> {
                 return "INR  " + REGS[(code >> 3) & 7];
-            case 0x05: case 0x0D: case 0x15: case 0x1D:
-            case 0x25: case 0x2D: case 0x35: case 0x3D:
+            }
+            case 0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D -> {
                 return "DCR  " + REGS[(code >> 3) & 7];
-            case 0x06: case 0x0E: case 0x16: case 0x1E:
-            case 0x26: case 0x2E: case 0x36: case 0x3E:
+            }
+            case 0x06, 0x0E, 0x16, 0x1E, 0x26, 0x2E, 0x36, 0x3E -> {
                 return "MVI  " + REGS[(code >> 3) & 7] + "," + hex8(bt1);
-            case 0x07: return "RLC";
-            case 0x0F: return "RRC";
-            case 0x17: return "RAL";
-            case 0x1F: return "RAR";
-            case 0x27: return "DAA";
-            case 0x2F: return "CMA";
-            case 0x37: return "STC";
-            case 0x3F: return "CMC";
-            default:
+            }
+            case 0x07 -> {
+                return "RLC";
+            }
+            case 0x0F -> {
+                return "RRC";
+            }
+            case 0x17 -> {
+                return "RAL";
+            }
+            case 0x1F -> {
+                return "RAR";
+            }
+            case 0x27 -> {
+                return "DAA";
+            }
+            case 0x2F -> {
+                return "CMA";
+            }
+            case 0x37 -> {
+                return "STC";
+            }
+            case 0x3F -> {
+                return "CMC";
+            }
+            default -> {
                 return textHigh(code, bt1, bt2);
+            }
         }
     }
 
@@ -158,45 +196,32 @@ public final class DisAsmI8080 implements DisAsm {
         if ((code >= 0x80) && (code <= 0xBF)) {
             return ALU[(code >> 3) & 7] + REGS[code & 7];
         }
-        switch (code) {
-            case 0xC0: case 0xC8: case 0xD0: case 0xD8:
-            case 0xE0: case 0xE8: case 0xF0: case 0xF8:
-                return "R" + cond;
-            case 0xC7: case 0xCF: case 0xD7: case 0xDF:
-            case 0xE7: case 0xEF: case 0xF7: case 0xFF:
-                return "RST  " + ((code >> 3) & 7);
-            case 0xC1: case 0xD1: case 0xE1:
-                return "POP  " + PAIRS[(code >> 4) & 3];
-            case 0xF1: return "POP  PSW";
-            case 0xC5: case 0xD5: case 0xE5:
-                return "PUSH " + PAIRS[(code >> 4) & 3];
-            case 0xF5: return "PUSH PSW";
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA:
-            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-                return "J"   + cond + " "  + value;
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC:
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-                return "C"   + cond + " "  + value;
-            case 0xC3: return "JMP  " + value;
-            case 0xCB: return "jmp  " + value;
-            case 0xC9: return "RET";
-            case 0xD9: return "ret";
-            case 0xCD: return "CALL " + value;
-            case 0xDD: case 0xED: case 0xFD:
-                return "call " + value;
-            case 0xC6: case 0xCE: case 0xD6: case 0xDE:
-            case 0xE6: case 0xEE: case 0xF6: case 0xFE:
-                return ALU[(code >> 3) & 7] + hex8(bt1) + "H";
-            case 0xD3: return "OUT  " + hex8(bt1) + "H";
-            case 0xDB: return "IN   " + hex8(bt1) + "H";
-            case 0xE3: return "XTHL";
-            case 0xE9: return "PCHL";
-            case 0xEB: return "XCHG";
-            case 0xF3: return "DI"  ;
-            case 0xFB: return "EI"  ;
-            case 0xF9: return "SPHL";
-            default:   return "NOP" ;
-        }
+        return switch (code) {
+            case 0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8 -> "R"     + cond;
+            case 0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> "RST  " + ((code >> 3) & 7);
+            case 0xC1, 0xD1, 0xE1 -> "POP  " + PAIRS[(code >> 4) & 3];
+            case 0xF1 -> "POP  PSW";
+            case 0xC5, 0xD5, 0xE5 -> "PUSH " + PAIRS[(code >> 4) & 3];
+            case 0xF5 -> "PUSH PSW";
+            case 0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA -> "J" + cond + " " + value;
+            case 0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC -> "C" + cond + " " + value;
+            case 0xC3 -> "JMP  " + value;
+            case 0xCB -> "jmp  " + value;
+            case 0xC9 -> "RET";
+            case 0xD9 -> "ret";
+            case 0xCD -> "CALL " + value;
+            case 0xDD, 0xED, 0xFD -> "call " + value;
+            case 0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE -> ALU[(code >> 3) & 7] + hex8(bt1) + "H";
+            case 0xD3 -> "OUT  " + hex8(bt1) + "H";
+            case 0xDB -> "IN   " + hex8(bt1) + "H";
+            case 0xE3 -> "XTHL";
+            case 0xE9 -> "PCHL";
+            case 0xEB -> "XCHG";
+            case 0xF3 -> "DI"  ;
+            case 0xFB -> "EI"  ;
+            case 0xF9 -> "SPHL";
+            default   -> "NOP" ;
+        };
     }
 
     /**
@@ -206,14 +231,10 @@ public final class DisAsmI8080 implements DisAsm {
      * @return true = команда передачи управления
      */
     private static boolean isJmpOpCode(final int opCode) {
-        switch (opCode) {
-            case 0xC3: case 0xCB:
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA:
-            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-                return true;
-            default:
-                return false;
-        }
+        return switch (opCode) {
+            case 0xC3, 0xCB, 0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -223,16 +244,11 @@ public final class DisAsmI8080 implements DisAsm {
      * @return true = команда вызова подпрограммы
      */
     private static boolean isCallOpCode(final int opCode) {
-        switch (opCode) {
-            case 0xCD: case 0xDD: case 0xED: case 0xFD:
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC:
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-            case 0xC7: case 0xCF: case 0xD7: case 0xDF:
-            case 0xE7: case 0xEF: case 0xF7: case 0xFF:
-                return true;
-            default:
-                return false;
-        }
+        return switch (opCode) {
+            case 0xCD, 0xDD, 0xED, 0xFD, 0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC,
+                 0xF4, 0xFC, 0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> true;
+            default -> false;
+        };
     }
 
     @Override
@@ -249,12 +265,11 @@ public final class DisAsmI8080 implements DisAsm {
     @Override
     @NotNull
     public DisAsmResult disAsm(final int address, final int[] bytes) {
-        final int code   = bytes[0] & 0xFF;
-        final int len    = CMD_LEN[code];
-        final int bt1    = byteAt(bytes, 1);
-        final int bt2    = byteAt(bytes, 2);
-        final String txt =   text(code, bt1, bt2);
-
+        final int    code = bytes[0] & 0xFF;
+        final int    len  = CMD_LEN[code];
+        final int    bt1  = byteAt(bytes, 1);
+        final int    bt2  = byteAt(bytes, 2);
+        final String txt  = text(code, bt1, bt2);
         return new DisAsmResult(len, txt, isJmpOpCode(code), isCallOpCode(code));
     }
 }

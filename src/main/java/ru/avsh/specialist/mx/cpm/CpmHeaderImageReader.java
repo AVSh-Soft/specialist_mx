@@ -55,19 +55,19 @@ import java.util.List;
  */
 final class CpmHeaderImageReader {
     /** Смещение блока параметров диска: он лежит в первом секторе образа. */
-    private static final int DPB_OFFSET = 16;
+    private static final int DPB_OFFSET  = 16;
     /** Смещение поля {@code OFS} — числа системных дорожек одной стороны. */
-    private static final int OFS_OFFSET = 29;
+    private static final int OFS_OFFSET  = 29;
     /** Смещение байта с признаком формата. */
-    private static final int MARK_OFFSET = 8;
+    private static final int MARK_OFFSET =  8;
     /** Смещение слова с числом секторов на дорожке одной стороны. */
-    private static final int SECTORS_OFFSET = 12;
+    private static final int SECTORS_OFFSET   =  12;
     /** Смещение слова с числом цилиндров. */
-    private static final int CYLINDERS_OFFSET = 14;
+    private static final int CYLINDERS_OFFSET =  14;
     /** Предел записей каталога: номер записи в CP/M 8-битный. */
-    private static final int MAX_DIR_ENTRIES = 256;
+    private static final int MAX_DIR_ENTRIES  = 256;
     /** Предел номера блока: 16-битное поле в записи каталога. */
-    private static final int MAX_BLOCKS = 0x10000;
+    private static final int MAX_BLOCKS  =  0x10000;
 
     /**
      * Конструктор.
@@ -88,15 +88,15 @@ final class CpmHeaderImageReader {
      * @return true — образ объявляет свой формат в первом секторе
      */
     static boolean isCpmHeaderImage(final byte[] image, final String name) {
-        if ((image.length <= DPB_OFFSET) || (image[0] != (byte) 0x80)) {
-            return false;
+        if ((image.length > DPB_OFFSET) && (image[0] == (byte) 0x80)) {
+            try {
+                buildProfile(image, name);
+                return true;
+            } catch (final IOException | RuntimeException _) {
+                //
+            }
         }
-        try {
-            buildProfile(image, name);
-            return true;
-        } catch (final IOException | RuntimeException e) {
-            return false;
-        }
+        return false;
     }
 
     /**
@@ -127,16 +127,15 @@ final class CpmHeaderImageReader {
      * @return файлы в порядке появления их первых записей в каталоге
      * @throws IOException если заголовок или каталог не разбираются
      */
-    static List<CpmImageReader.CpmFile> readAllFiles(final byte[] image, final String name)
-            throws IOException {
-        final DiskProfile profile = readProfile(image, name);
-        final int declared = (CpmFormat.word(image, DPB_OFFSET + 5) + 1)
-                * (CpmFormat.RECORD_SIZE << byteAt(image, DPB_OFFSET + 2));
-        if ((declared > 0) && (declared < image.length)) {
-            // Объявленный диск короче файла: за его концом мусор, и читать оттуда нечего.
-            return CpmImageReader.readAllFiles(Arrays.copyOf(image, declared), profile);
-        }
-        return CpmImageReader.readAllFiles(image, profile);
+    static List<CpmImageReader.CpmFile> readAllFiles(final byte[] image, final String name) throws IOException {
+        final DiskProfile profile =     readProfile(image, name);
+        final int        declared = (CpmFormat.word(image, DPB_OFFSET + 5) + 1)
+                 * (CpmFormat.RECORD_SIZE << byteAt(image, DPB_OFFSET + 2));
+
+        return (declared > 0) && (declared < image.length)
+                // Объявленный диск короче файла: за его концом мусор, и читать оттуда нечего.
+                ? CpmImageReader.readAllFiles(Arrays.copyOf(image, declared), profile)
+                : CpmImageReader.readAllFiles(image, profile);
     }
 
     /**
@@ -149,19 +148,20 @@ final class CpmHeaderImageReader {
      */
     private static DiskProfile buildProfile(final byte[] image, final String name) throws IOException {
         final int spt = CpmFormat.word  (image, DPB_OFFSET);
-        final int bsh = byteAt(image, DPB_OFFSET + 2);
-        final int blm = byteAt(image, DPB_OFFSET + 3);
+        final int bsh =           byteAt(image, DPB_OFFSET + 2);
+        final int blm =           byteAt(image, DPB_OFFSET + 3);
         final int dsm = CpmFormat.word  (image, DPB_OFFSET + 5);
         final int drm = CpmFormat.word  (image, DPB_OFFSET + 7);
         final int ofs = CpmFormat.word  (image, OFS_OFFSET);
 
-        final int sectorsPerSide = CpmFormat.word(image, SECTORS_OFFSET);
+        final int sectorsPerSide = CpmFormat.word(image, SECTORS_OFFSET  );
         final int cylinders      = CpmFormat.word(image, CYLINDERS_OFFSET);
 
         if ((bsh < 3) || (bsh > 7)) {
             throw new IOException(String.format(
                     "«CP/M-образ с раскладкой в первом секторе»: BSH=%d вне диапазона 3..7 (%s)", bsh, name));
         }
+
         final int blockSize = CpmFormat.RECORD_SIZE << bsh;
         // BLM — маска младших разрядов номера записи в блоке: число записей всегда степень двойки.
         if (blm != ((blockSize / CpmFormat.RECORD_SIZE) - 1)) {
@@ -169,6 +169,7 @@ final class CpmHeaderImageReader {
                     "«CP/M-образ с раскладкой в первом секторе»: BLM=%02X не согласован с BSH=%d (блок %d байт) (%s)",
                     blm, bsh, blockSize, name));
         }
+
         // Байт 8 — признак формата, а не дубль OFS: у microdos OFS=3, а там всё равно 1.
         if ((spt <= 0) || (cylinders == 0) || (sectorsPerSide == 0)
                 || ((spt % sectorsPerSide) != 0) || (byteAt(image, MARK_OFFSET) != 1)) {
@@ -177,6 +178,7 @@ final class CpmHeaderImageReader {
                             + "цилиндров %d, байт 8 = %d (%s)",
                     spt, sectorsPerSide, cylinders, byteAt(image, MARK_OFFSET), name));
         }
+
         if (((drm + 1) > MAX_DIR_ENTRIES) || ((dsm + 1) > MAX_BLOCKS)) {
             throw new IOException(String.format(
                     "«CP/M-образ с раскладкой в первом секторе»: параметры за пределами CP/M 2.2 — записей каталога %d, блоков %d (%s)",
@@ -188,7 +190,6 @@ final class CpmHeaderImageReader {
         final int sectorSize = (spt / sectorsPerSide) * CpmFormat.RECORD_SIZE;
         final int sideSize   = sectorSize * sectorsPerSide;
         final int length     = image.length;
-
         // OFS в заголовке — дорожки одной стороны: у microdos OFS=3 даёт каталог на 15 360,
         // где и лежит первая запись BASHE.BAS.
         if ((ofs <= 0) || ((ofs * sideSize) >= length)) {
@@ -196,8 +197,8 @@ final class CpmHeaderImageReader {
                     "«CP/M-образ с раскладкой в первом секторе»: системных дорожек %d при образе %d байт (%s)",
                     ofs, length, name));
         }
-        final int dirOffset = ofs * sideSize;
 
+        final int dirOffset = ofs * sideSize;
         // Сторонность определяется каталогом, а не длиной: у образов 8020 он лежит через две
         // дорожки одной стороны, поэтому диск читается как 160 односторонних дорожек.
         final int sides;
@@ -211,15 +212,14 @@ final class CpmHeaderImageReader {
                     dirOffset, dirOffset + sideSize, name));
         }
 
-        if ((length % sideSize) != 0) {
-            // Хвост короче дорожки не мешает: у Games01.kdi образ обрезан на 2048 байт,
-            // а каталог и все блоки, на которые он ссылается, лежат целиком.
-            if ((length - (length % sideSize)) <= sideSize) {
-                throw new IOException(String.format(
-                        "«CP/M-образ с раскладкой в первом секторе»: образ %d байт не кратен дорожке %d байт (%s)",
-                        length, sideSize, name));
-            }
+        // Хвост короче дорожки не мешает: у Games01.kdi образ обрезан на 2048 байт,
+        // а каталог и все блоки, на которые он ссылается, лежат целиком.
+        if (((length % sideSize) != 0) && ((length - (length % sideSize)) <= sideSize)) {
+            throw new IOException(String.format(
+                    "«CP/M-образ с раскладкой в первом секторе»: образ %d байт не кратен дорожке %d байт (%s)",
+                    length, sideSize, name));
         }
+
         // Слово 14 «цилиндров» сверять с длиной нельзя: у образов 8020 там 80, а дорожек
         // в полтора-два раза больше. Годность геометрии решает каталог, найденный по OFS.
         final int tracks = (length + sideSize - 1) / sideSize;
@@ -257,8 +257,8 @@ final class CpmHeaderImageReader {
         if ((offset <= 0) || ((offset + CpmFormat.DIR_ENTRY_SIZE) > image.length)) {
             return false;
         }
-        final boolean is16Bit = ((dsm + 1) > 255);
 
+        final boolean is16Bit = ((dsm + 1) > 255);
         for (int i = 0; i < MAX_DIR_ENTRIES; i++) {
             final int entry = offset + (i * CpmFormat.DIR_ENTRY_SIZE);
             if ((entry + CpmFormat.DIR_ENTRY_SIZE) > image.length) {

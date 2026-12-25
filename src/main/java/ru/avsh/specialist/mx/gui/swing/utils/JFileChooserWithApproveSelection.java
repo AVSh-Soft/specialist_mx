@@ -4,6 +4,7 @@ import javax.swing.*;
 import javax.swing.filechooser.FileFilter;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.io.File;
+import java.io.Serial;
 
 import static javax.swing.JOptionPane.*;
 
@@ -11,6 +12,7 @@ import static javax.swing.JOptionPane.*;
  * JFileChooser с подтверждением перезаписи существующего файла.
  */
 public class JFileChooserWithApproveSelection extends JFileChooser {
+    @Serial
     private static final long serialVersionUID = -424819443418609065L;
 
     @Override
@@ -24,8 +26,8 @@ public class JFileChooserWithApproveSelection extends JFileChooser {
                 String ext = "";
                 // Проверяем, выбран ли фильтр с расширениями
                 final FileFilter currentFilter = getFileFilter();
-                if (currentFilter instanceof FileNameExtensionFilter) {
-                    final String[] extensions = ((FileNameExtensionFilter) currentFilter).getExtensions();
+                if (currentFilter instanceof FileNameExtensionFilter filter) {
+                    final String[] extensions = filter.getExtensions();
                     if (extensions.length > 0) {
                         ext = extensions[0];
                     }

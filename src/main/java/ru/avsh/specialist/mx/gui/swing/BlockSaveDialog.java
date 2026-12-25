@@ -16,6 +16,7 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.ItemEvent;
 import java.io.File;
+import java.io.Serial;
 import java.nio.file.Paths;
 
 import static javax.swing.JOptionPane.ERROR_MESSAGE;
@@ -27,6 +28,7 @@ import static ru.avsh.specialist.mx.utils.Constants.*;
  * @author -=AVSh=-
  */
 public final class BlockSaveDialog extends JDialog {
+    @Serial
     private static final long serialVersionUID = -8762963068896802973L;
 
     public  static final String TITLE     = "Сохранить блок";
@@ -69,6 +71,7 @@ public final class BlockSaveDialog extends JDialog {
         final JLabel fileTypeLabel = new JLabel("Тип файла:");
 
         final JTextField fileNameTextField = new JTextField(new PlainDocument() {
+            @Serial
             private static final long serialVersionUID = -2956459963542774236L;
 
             @Override
@@ -211,7 +214,7 @@ public final class BlockSaveDialog extends JDialog {
         });
 
         // Нажатие на кнопку около имени файла
-        fileNameButton.addActionListener(actionEvent -> {
+        fileNameButton.addActionListener(_ -> {
             File file;
             String fileName = fileNameTextField.getText().trim();
             String fileType = String.valueOf(fileTypeComboBox.getSelectedItem()).substring(0, 3);
@@ -264,7 +267,7 @@ public final class BlockSaveDialog extends JDialog {
                 }
 
                 // true если выбран тип файла "cpu(i80)"
-                final boolean isCPU = ((JComboBox) itemEvent.getSource()).getSelectedIndex() == 0;
+                final boolean isCPU = ((JComboBox<?>) itemEvent.getSource()).getSelectedIndex() == 0;
                     startAddressLabel.setEnabled(isCPU);
                 startAddressTextField.setEnabled(isCPU);
                 if (!isCPU) {
@@ -285,7 +288,7 @@ public final class BlockSaveDialog extends JDialog {
         });
 
         // Нажатие на кнопку "OK"
-        okButton.addActionListener(actionEvent -> {
+        okButton.addActionListener(_ -> {
             String s = fileNameTextField.getText().trim();
             if (s.isEmpty()) {
                 showMessageDialog(this, "Не задано имя файла для сохранения",
@@ -342,7 +345,7 @@ public final class BlockSaveDialog extends JDialog {
         });
 
         // Нажатие на кнопку "Cancel"
-        cancelButton.addActionListener(actionEvent -> setVisible(false));
+        cancelButton.addActionListener(_ -> setVisible(false));
 
         // -=-=-=-=- Завершение формирования окна диалога -=-=-=-=-
         // Устанавливаем размеры окна

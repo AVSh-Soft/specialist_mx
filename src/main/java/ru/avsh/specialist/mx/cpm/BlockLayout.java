@@ -2,12 +2,12 @@ package ru.avsh.specialist.mx.cpm;
 
 /**
  * Переводит номер блока CP/M в смещение байта внутри линейного образа диска.
- *
+ * <p>
  * Номера блоков в каталоге считаются не от начала файла, а от начала области данных —
  * сразу после зарезервированных (системных) дорожек: {@code dataOffset(0, 0)} указывает
  * на первый байт каталога. Поэтому смещение всегда начинается с
  * {@link DiskProfile#getSystemAreaSize()}.
- *
+ * <p>
  * Без таблицы перемежения блоки идут линейно: блок {@code b} лежит по смещению
  * {@code sys + b * blockSize}. С таблицей (IBM 8" SSSD, Osborne 1) записи переставляются
  * внутри «дорожки», которой здесь считается полный круг цилиндра со всеми сторонами:
@@ -50,8 +50,8 @@ final class BlockLayout {
         final int sectorsPerTrack  = fProfile.getSectorsPerTrack();
         final int recordsPerTrack  = sectorsPerTrack * recordsPerSector;
 
-        final int trackIndex     = linearRecord / recordsPerTrack;
-        final int recordInTrack  = linearRecord % recordsPerTrack;
+        final int trackIndex     = linearRecord  / recordsPerTrack;
+        final int recordInTrack  = linearRecord  % recordsPerTrack;
         final int logicalSector  = recordInTrack / recordsPerSector;
         final int recordInSector = recordInTrack % recordsPerSector;
 
@@ -73,12 +73,12 @@ final class BlockLayout {
      * @return байтовое смещение записи каталога в образе
      */
     int dirEntryOffset(final int entryIndex, final int entrySize) {
-        final int byteOffsetInDir = entryIndex * entrySize;
+        final int byteOffsetInDir = entryIndex * entrySize ;
         final int blockSize       = fProfile.getBlockSize();
         final int blockIndex      = byteOffsetInDir / blockSize;
         final int offsetInBlock   = byteOffsetInDir % blockSize;
-        final int recordInBlock   = offsetInBlock / CpmFormat.RECORD_SIZE;
-        final int offsetInRecord  = offsetInBlock % CpmFormat.RECORD_SIZE;
+        final int recordInBlock   = offsetInBlock   / CpmFormat.RECORD_SIZE;
+        final int offsetInRecord  = offsetInBlock   % CpmFormat.RECORD_SIZE;
 
         return dataOffset(blockIndex, recordInBlock) + offsetInRecord;
     }

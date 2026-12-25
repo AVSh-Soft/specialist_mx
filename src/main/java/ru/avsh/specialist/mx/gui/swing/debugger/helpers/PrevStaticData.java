@@ -7,14 +7,9 @@ import java.awt.*;
 import java.util.Arrays;
 
 public final class PrevStaticData {
-
-    private PrevStaticData() {
-        //
-    }
-
     // Статические структуры для сохранения положения окна отладчика и значений регистровых пар
-    private static final Point PREV_LOCATION        = new Point();
-    private static final int[] PREV_REG_PAIRS       = new int[DebugRegPair.values().length];
+    private static final Point PREV_LOCATION  = new Point();
+    private static final int[] PREV_REG_PAIRS = new int[DebugRegPair.values().length];
     // Размер массива под выделенные диапазоны адресов: по паре (начало/конец) на каждую страницу памяти
     private static final int   DATA_SELECTIONS_SIZE = 2 * (Constants.NUMBER_PAGES_RAMDISK + 2);
     // Статическая структура для сохранения выделенных диапазонов адресов по страницам памяти:
@@ -23,10 +18,15 @@ public final class PrevStaticData {
     static {
         Arrays.fill(PREV_DATA_SELECTIONS, 0);
     }
+
     // Статическая переменная для сохранения страницы таблицы данных памяти
     private static int    fPrevDataPage;
     // Статическая переменная для сохранения строки поиска (строка байт)
     private static String fPrevStringBytes = "";
+
+    private PrevStaticData() {
+        //
+    }
 
     /**
      * Возвращает предыдущее положение окна отладчика.

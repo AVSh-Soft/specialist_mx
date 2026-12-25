@@ -33,10 +33,9 @@ import java.awt.*;
 import java.awt.event.*;
 import java.io.File;
 import java.io.IOException;
+import java.io.Serial;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.Observable;
-import java.util.Observer;
 import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
 
@@ -50,6 +49,7 @@ import static ru.avsh.specialist.mx.utils.Constants.*;
  * @author -=AVSh=-
  */
 public final class DebuggerCPU extends JDialog {
+    @Serial
     private static final long serialVersionUID = -4782408965788448666L;
 
     // Значение пустого элемента буфера   (обязательно отрицательное значение)
@@ -343,6 +343,7 @@ public final class DebuggerCPU extends JDialog {
 
         // Основные кнопки управления отладчиком
         final Action performStep = new AbstractAction("F6 Step") {
+            @Serial
             private static final long serialVersionUID = 6179694362946312263L;
 
             @Override
@@ -352,6 +353,7 @@ public final class DebuggerCPU extends JDialog {
         };
 
         final Action performStepOver = new AbstractAction("F7 Step Over") {
+            @Serial
             private static final long serialVersionUID = -8028618186701256410L;
 
             @Override
@@ -568,17 +570,17 @@ public final class DebuggerCPU extends JDialog {
             // Срабатывает в начале и конце редактирования - корректируем позицию курсора,
             // устанавливаем значение и фокус компонента JFormattedTextField
             final HierarchyListener hierarchyListener = hierarchyEvent -> {
-                if ((hierarchyEvent.getChangedParent() instanceof JTable) &&
-                        (hierarchyEvent.getComponent() instanceof JFormattedTextField)) {
-                    final JTable              tbl = (JTable)              hierarchyEvent.getChangedParent();
-                    final JFormattedTextField ftf = (JFormattedTextField) hierarchyEvent.getComponent    ();
+                if (   (hierarchyEvent.getChangedParent() instanceof JTable tbl)
+                    && (hierarchyEvent.getComponent    () instanceof JFormattedTextField ftf)
+                    && !tbl.isEditing()
+                    && !ftf.isFocusOwner()
+                    && (ftf.getCaretPosition() > 0)) {
 
-                    if (!tbl.isEditing() && !ftf.isFocusOwner() && (ftf.getCaretPosition() > 0)) {
                         ftf.setValue(tbl.getModel().getValueAt(getFocusedRowModel(tbl), getFocusedColumnModel(tbl)));
                         ftf.requestFocusInWindow ();
                         ftf.setCaretPosition    (0);
                     }
-                }
+
             };
             // Добавляем в компоненты
             byteFieldDAT.addHierarchyListener(hierarchyListener);
@@ -593,11 +595,8 @@ public final class DebuggerCPU extends JDialog {
             final FocusAdapter focusAdapter = new FocusAdapter() {
                 @Override
                 public void focusLost(FocusEvent focusEvent) {
-                    if (((Component) focusEvent.getSource()).getParent() instanceof JTable) {
-                        final JTable tbl = (JTable) ((Component) focusEvent.getSource()).getParent();
-                        if (tbl.isEditing()) {
-                            tbl.getCellEditor().cancelCellEditing();
-                        }
+                    if ((((Component) focusEvent.getSource()).getParent() instanceof JTable tbl) && tbl.isEditing()) {
+                        tbl.getCellEditor().cancelCellEditing();
                     }
                 }
             };
@@ -623,6 +622,7 @@ public final class DebuggerCPU extends JDialog {
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), EDITING_OR_NAVIGATING);
         fDisAsmTable.getActionMap()
                 .put(EDITING_OR_NAVIGATING, new AbstractAction() {
+            @Serial
             private static final long serialVersionUID = -6938596434272573049L;
 
             @Override
@@ -649,6 +649,7 @@ public final class DebuggerCPU extends JDialog {
 
         {
             final AbstractAction abstractAction = new AbstractAction() {
+                @Serial
                 private static final long serialVersionUID = 2593281858748981540L;
 
                 @Override
@@ -686,6 +687,7 @@ public final class DebuggerCPU extends JDialog {
         trapsTable.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), EDITING_OR_NAVIGATING);
         trapsTable.getActionMap().put(EDITING_OR_NAVIGATING, new AbstractAction() {
+            @Serial
             private static final long serialVersionUID = 4734432549045273397L;
 
             @Override
@@ -747,7 +749,7 @@ public final class DebuggerCPU extends JDialog {
         }
 
         // Обработчик событий для кнопки удаления ловушки
-        deleteTrapButton.addActionListener(actionEvent -> {
+        deleteTrapButton.addActionListener(_ -> {
             final int rowM = getFocusedRowModel(trapsTable);
             if ((rowM != -1) && (rowM < fEmulatorLayer.getTrapCount())) {
                 Trap trap = fEmulatorLayer.getTrap(rowM);
@@ -756,12 +758,12 @@ public final class DebuggerCPU extends JDialog {
         });
 
         // Обработчик событий для кнопки очистки ловушек
-        clearTrapsButton.addActionListener(actionEvent -> fEmulatorLayer.clearTraps());
+        clearTrapsButton.addActionListener(_ -> fEmulatorLayer.clearTraps());
 
         // Обработчик выбора страницы памяти Code RAM
         codeMemPagesComboBox.addItemListener (itemEvent -> {
             if (itemEvent.getStateChange() == ItemEvent.SELECTED) {
-                final int index = ((JComboBox) itemEvent.getSource()).getSelectedIndex();
+                final int index = ((JComboBox<?>) itemEvent.getSource()).getSelectedIndex();
                 // Учитываются особенности класса MainMemory
                 fEmulatorLayer.setCodePage((index == (fEmulatorLayer.getNumPages() - 1)) ? MainMemory.ROM_DISK : index);
             }
@@ -770,7 +772,7 @@ public final class DebuggerCPU extends JDialog {
         // Обработчик выбора страницы памяти Data RAM
         dataMemPagesComboBox.addItemListener (itemEvent -> {
             if (itemEvent.getStateChange() == ItemEvent.SELECTED) {
-                final int index = ((JComboBox) itemEvent.getSource()).getSelectedIndex();
+                final int index = ((JComboBox<?>) itemEvent.getSource()).getSelectedIndex();
                 // Учитываются особенности класса MainMemory
                 // Выделение диапазона адресов закреплена за страницей: сохраняем у покидаемой, восстанавливаем у новой
                 fMemDatTable.updateDataPage((index == (fEmulatorLayer.getNumPages() - 1)) ? MainMemory.ROM_DISK : index);
@@ -778,17 +780,17 @@ public final class DebuggerCPU extends JDialog {
         });
 
         // Определяем обработчики кнопок
-          findButton.addActionListener(actionEvent -> findData          ());
-        selectButton.addActionListener(actionEvent -> selectAddressRange());
-          saveButton.addActionListener(actionEvent -> saveSelectedBlock ());
-          loadButton.addActionListener(actionEvent -> loadBlockFromFile ());
-          gotoButton.addActionListener(actionEvent -> gotoAddress       ());
-          toPCButton.addActionListener(actionEvent -> {
+          findButton.addActionListener(_ -> findData          ());
+        selectButton.addActionListener(_ -> selectAddressRange());
+          saveButton.addActionListener(_ -> saveSelectedBlock ());
+          loadButton.addActionListener(_ -> loadBlockFromFile ());
+          gotoButton.addActionListener(_ -> gotoAddress       ());
+          toPCButton.addActionListener(_ -> {
             fEmulatorLayer.setCodePage(fEmulatorLayer.getCpuPage());
               fDisAsmTable.gotoAddress(fEmulatorLayer.getValRegPair(DebugRegPair.PC), DA_COL_ADR);
         });
-         runButton.addActionListener(actionEvent -> runToCursor());
-          okButton.addActionListener(actionEvent -> {
+         runButton.addActionListener(_ -> runToCursor());
+          okButton.addActionListener(_ -> {
             fEmulatorLayer.saveAllRegPairs();
             setVisible(false);
         });
@@ -857,6 +859,7 @@ public final class DebuggerCPU extends JDialog {
      * Класс "Модель данных для дизассемблера".
      */
     private class DisAsmTableModel extends AbstractTableModel {
+        @Serial
         private static final long serialVersionUID = 4535761990838509705L;
 
         // Индекс адреса команды
@@ -1116,89 +1119,67 @@ public final class DebuggerCPU extends JDialog {
 
         @Override
         public String getColumnName(final int column) {
-            switch (column) {
-                case DA_COL_TRP:
-                    return "Л.";
-                case DA_COL_ADR:
-                    return STR_ADDRESS;
-                case DA_COL_CMD:
-                    return "Команда";
-                default:
-                    // Колонки байтов команды: 0, 1, 2, 3
-                    return ((column >= DA_COL_BT0) && (column <= DA_COL_BT3))
-                           ? Integer.toString(column - DA_COL_BT0)
-                           : super.getColumnName(column);
-            }
+            return switch (column) {
+                case DA_COL_TRP -> "Л.";
+                case DA_COL_ADR -> STR_ADDRESS;
+                case DA_COL_CMD -> "Команда";
+                // Колонки байтов команды: 0, 1, 2, 3
+                default -> ((column >= DA_COL_BT0) && (column <= DA_COL_BT3))
+                                 ? Integer.toString(column - DA_COL_BT0)
+                                 : super.getColumnName(column);
+            };
         }
 
         @Override
         public Object getValueAt(final int rowIndex, final int columnIndex) {
             final int[] buf = getBuffer(   rowIndex);
             if  (buf.length == fRecSize) {
-                switch (columnIndex) {
-                    case DA_COL_TRP:
-                        return fEmulatorLayer.isTrap(fEmulatorLayer.getCodePage(), rowIndex);
-                    case DA_COL_ADR:
-                        return String.format("%04X:", buf[IND_ADR]);
-                    case DA_COL_CMD:
-                        return getDisAsmResult(buf).getText();
-                    default:
+                return switch (columnIndex) {
+                    case DA_COL_TRP -> fEmulatorLayer.isTrap(fEmulatorLayer.getCodePage(), rowIndex);
+                    case DA_COL_ADR -> String.format("%04X:", buf[IND_ADR]);
+                    case DA_COL_CMD -> getDisAsmResult(buf).getText();
+                    default -> {
                         if ((columnIndex >= DA_COL_BT0) && (columnIndex <= DA_COL_BT3)) {
-                            final int bt = buf[IND_CMD   +  columnIndex  - DA_COL_BT0];
-                            return   (bt >= 0) ? String.format("%02X", bt) : "";
+                            final int bt = buf[IND_CMD + columnIndex - DA_COL_BT0];
+                            yield (bt >= 0) ? String.format("%02X", bt) : "";
                         }
-                        return "";
-                }
-            } else {
-                if (columnIndex == DA_COL_TRP) {
-                    return Boolean.FALSE;
-                } else {
-                    return "";
-                }
+                        yield "";
+                    }
+                };
             }
+            return (columnIndex == DA_COL_TRP) ? Boolean.FALSE : "";
         }
 
         @Override
         public boolean isCellEditable(final int rowIndex, final int columnIndex) {
-            switch (columnIndex) {
-                case DA_COL_TRP:
-                    return true ;
-                case DA_COL_ADR:
-                case DA_COL_CMD:
-                    return false;
-                default:
-                    return (   (columnIndex >= DA_COL_BT0)
+            return switch (columnIndex) {
+                case DA_COL_TRP -> true;
+                case DA_COL_ADR, DA_COL_CMD -> false;
+                default -> (   (columnIndex >= DA_COL_BT0)
                             && (columnIndex <= DA_COL_BT3)
                             && isEditable(fEmulatorLayer.getCodePage(), () -> getBuffer(rowIndex)[IND_ADR]))
-                           ? !((String) getValueAt(rowIndex, columnIndex)).isEmpty()
-                           :  super.isCellEditable(rowIndex, columnIndex);
-            }
+                        ? !((String) getValueAt(rowIndex, columnIndex)).isEmpty()
+                        : super.isCellEditable(rowIndex, columnIndex);
+            };
         }
 
         @Override
         public void setValueAt(final Object aValue, final int rowIndex, final int columnIndex) {
             final int page = fEmulatorLayer.getCodePage();
-            switch (columnIndex) {
-                case DA_COL_TRP:
-                    if (Boolean.TRUE.equals(aValue)) {
-                        fEmulatorLayer.addTrap(page, rowIndex, false);
-                    } else {
-                        fEmulatorLayer.remTrap(page, rowIndex);
-                    }
-                    return;
-                //case DA_COL_ADR:
-                //    break;~
-                //case DA_COL_CMD:
-                //    break;~
-                default:
-                    if ((columnIndex >= DA_COL_BT0) && (columnIndex <= DA_COL_BT3)) {
-                        try {
-                            fEmulatorLayer.writeByte(page,rowIndex + columnIndex - DA_COL_BT0, Integer.parseInt((String) aValue, 16));
-                        } catch (NumberFormatException e) {
-                            showMessageDialog(DebuggerCPU.this, e.toString(), TITLE_ERROR, ERROR_MESSAGE);
-                        }
-                    }
-                    break;
+            if (columnIndex == DA_COL_TRP) {
+                if (Boolean.TRUE.equals(aValue)) {
+                    fEmulatorLayer.addTrap(page, rowIndex, false);
+                } else {
+                    fEmulatorLayer.remTrap(page, rowIndex);
+                }
+                return;
+
+            } else if ((columnIndex >= DA_COL_BT0) && (columnIndex <= DA_COL_BT3)) {
+                try {
+                    fEmulatorLayer.writeByte(page, rowIndex + columnIndex - DA_COL_BT0, Integer.parseInt((String) aValue, 16));
+                } catch (NumberFormatException e) {
+                    showMessageDialog(DebuggerCPU.this, e.toString(), TITLE_ERROR, ERROR_MESSAGE);
+                }
             }
             super.setValueAt(aValue, rowIndex, columnIndex);
         }
@@ -1207,7 +1188,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Таблица с дизассемблированными данными (дизассемблер)".
      */
-    private class DisAsmTable extends JTable implements Observer {
+    private class DisAsmTable extends JTable {
+        @Serial
         private static final long serialVersionUID = 6082699292929964402L;
 
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1215,6 +1197,7 @@ public final class DebuggerCPU extends JDialog {
          * Класс "Рисовальщик булевых полей дизассемблера".
          */
         private class DisAsmBooleanRenderer extends JCheckBox implements TableCellRenderer {
+            @Serial
             private static final long serialVersionUID = -9114406285821023267L;
 
             /**
@@ -1279,6 +1262,7 @@ public final class DebuggerCPU extends JDialog {
          * Класс "Рисовальщик строковых полей дизассемблера".
          */
         private class DisAsmStringRenderer extends DefaultTableCellRenderer {
+            @Serial
             private static final long serialVersionUID = 1263217420662494640L;
 
             @Override
@@ -1388,12 +1372,10 @@ public final class DebuggerCPU extends JDialog {
             sorter.setRowFilter(RowFilter.regexFilter(".", DA_COL_CMD));
             setRowSorter(sorter);
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.MEMORY  , fEmulatorLayer.getCodePage())
                 || fEmulatorLayer.eventCheck(event, EventType.PAGE    , MemoryPageType.CODE )
                 || fEmulatorLayer.eventCheck(event, EventType.REG_PAIR,   DebugRegPair.PC   )
@@ -1405,8 +1387,8 @@ public final class DebuggerCPU extends JDialog {
                 // Восстанавливаем предыдущую позицию
                 gotoAddress(rowM, colM);
             } else if (fEmulatorLayer.eventCheck(event, EventType.TRAPS, null)) {
-                final Object detail = event.getDetail();
-                if ((detail == null) || ((detail instanceof Trap) && (((Trap) detail).getPage() == fEmulatorLayer.getCodePage()))) {
+                final Object detail = event.detail();
+                if ((detail == null) || ((detail instanceof Trap trap) && (trap.getPage() == fEmulatorLayer.getCodePage()))) {
                     repaint();
                 }
             }
@@ -1440,7 +1422,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Метка для отображения содержимого регистра флагов".
      */
-    private class FlagsRegLabel extends JLabel implements Observer {
+    private class FlagsRegLabel extends JLabel {
+        @Serial
         private static final long serialVersionUID = 2564883968431592392L;
 
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1492,12 +1475,10 @@ public final class DebuggerCPU extends JDialog {
             setBackground(Color.white);
             setHorizontalAlignment(SwingConstants.CENTER);
             // Подключаемся к fWrapCPU для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.REG_PAIR, DebugRegPair.AF)
                 || fEmulatorLayer.eventCheck(event, EventType.STEP    , null)) {
                 setText(fEmulatorLayer.getVisViewsFlagsReg(fFlags));
@@ -1510,6 +1491,7 @@ public final class DebuggerCPU extends JDialog {
      * Класс "Модель данных для отображения и редактирования регистровых пар CPU".
      */
     private class RegCpuTableModel extends AbstractTableModel {
+        @Serial
         private static final long serialVersionUID = -7748443612425003819L;
 
         /**
@@ -1542,16 +1524,12 @@ public final class DebuggerCPU extends JDialog {
 
         @Override
         public String getColumnName(final int column) {
-            switch (column) {
-                case CR_COL_REG:
-                    return "РП";
-                case CR_COL_EQU:
-                    return  "=";
-                case CR_COL_DAT:
-                    return "Знач.";
-                default:
-                    return super.getColumnName(column);
-            }
+            return switch (column) {
+                case CR_COL_REG -> "РП";
+                case CR_COL_EQU -> "=" ;
+                case CR_COL_DAT -> "Знач.";
+                default         -> super.getColumnName(column);
+            };
         }
 
         @Override
@@ -1560,29 +1538,21 @@ public final class DebuggerCPU extends JDialog {
             if (regPair == null) {
                 return null;
             }
-            switch (columnIndex) {
-                case CR_COL_REG:
-                    return regPair.getName();
-                case CR_COL_EQU:
-                    return "=";
-                case CR_COL_DAT:
-                    return String.format("%04X", fEmulatorLayer.getValRegPair(regPair));
-                default:
-                    return null;
-            }
+            return switch (columnIndex) {
+                case CR_COL_REG -> regPair.getName();
+                case CR_COL_EQU -> "=";
+                case CR_COL_DAT -> String.format("%04X", fEmulatorLayer.getValRegPair(regPair));
+                default         -> null;
+            };
         }
 
         @Override
         public boolean isCellEditable(final int rowIndex, final int columnIndex) {
-            switch (columnIndex) {
-                case CR_COL_REG:
-                case CR_COL_EQU:
-                    return false;
-                case CR_COL_DAT:
-                    return DebugRegPair.getByRowIndex(rowIndex, fIsZ80, fShowIndexRegisters) != null;
-                default:
-                    return super.isCellEditable(rowIndex, columnIndex);
-            }
+            return switch (columnIndex) {
+                case CR_COL_REG, CR_COL_EQU -> false;
+                case CR_COL_DAT -> DebugRegPair.getByRowIndex(rowIndex, fIsZ80, fShowIndexRegisters) != null;
+                default -> super.isCellEditable(rowIndex, columnIndex);
+            };
         }
 
         @Override
@@ -1612,7 +1582,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Таблица для отображения и редактирования регистровых пар CPU".
      */
-    private class RegCpuTable extends JTable implements Observer {
+    private class RegCpuTable extends JTable {
+        @Serial
         private static final long serialVersionUID = 1256251256303710285L;
 
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1620,6 +1591,7 @@ public final class DebuggerCPU extends JDialog {
          * Класс "Рисовальщик строковых полей таблицы регистровых пар".
          */
         private class RegCpuStringRenderer extends DefaultTableCellRenderer {
+            @Serial
             private static final long serialVersionUID = -3945328100541928359L;
 
             private int fPaintColumn  ;
@@ -1721,12 +1693,10 @@ public final class DebuggerCPU extends JDialog {
             // Подключаем рисовальщика полей
             setDefaultRenderer(String.class, new RegCpuStringRenderer());
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.REG_PAIR, null)
                 || fEmulatorLayer.eventCheck(event, EventType.STEP    , null)) {
                 repaint();
@@ -1738,6 +1708,7 @@ public final class DebuggerCPU extends JDialog {
      * Класс "Модель данных таблицы с данными стека".
      */
     private class StackTableModel extends AbstractTableModel {
+        @Serial
         private static final long serialVersionUID = -8251032431926800440L;
 
         /**
@@ -1819,14 +1790,16 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Таблица с данными стека".
      */
-    private class StackTable extends JTable implements Observer {
+    private class StackTable extends JTable {
+        @Serial
         private static final long serialVersionUID = -5587123808216823239L;
 
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         /**
          * Класс "Рисовальщик строковых полей таблицы с данными стека".
          */
-        private class StackStringRenderer extends DefaultTableCellRenderer {
+        private static class StackStringRenderer extends DefaultTableCellRenderer {
+            @Serial
             private static final long serialVersionUID = 2680876900372610398L;
 
             @Override
@@ -1878,12 +1851,10 @@ public final class DebuggerCPU extends JDialog {
             // Подключаем рисовальщика полей
             setDefaultRenderer(String.class, new StackStringRenderer());
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.REG_PAIR, DebugRegPair.SP)
                 || fEmulatorLayer.eventCheck(event, EventType.MEMORY  , fEmulatorLayer.getCpuPage())
                 || fEmulatorLayer.eventCheck(event, EventType.PAGE    , MemoryPageType.CPU)
@@ -1897,6 +1868,7 @@ public final class DebuggerCPU extends JDialog {
      * Класс "Модель данных таблицы с данными ловушек".
      */
     private class TrapsTableModel extends AbstractTableModel {
+        @Serial
         private static final long serialVersionUID = -8308426780522745124L;
 
         /**
@@ -1929,41 +1901,37 @@ public final class DebuggerCPU extends JDialog {
 
         @Override
         public String getColumnName(final int column) {
-            switch (column) {
-                case TP_COL_PAG:
-                    return "Страница";
-                case TP_COL_ADR:
-                    return STR_ADDRESS;
-                default:
-                    return super.getColumnName(column);
-            }
+            return switch (column) {
+                case TP_COL_PAG -> "Страница";
+                case TP_COL_ADR -> STR_ADDRESS;
+                default -> super.getColumnName(column);
+            };
         }
 
         @Override
         public Object getValueAt(final int rowIndex, final int columnIndex) {
             final Trap trap = fEmulatorLayer.getTrap(rowIndex);
-            switch (columnIndex) {
-                case TP_COL_PAG:
-                    return fEmulatorLayer.getPageName(trap.getPage());
-                case TP_COL_ADR:
-                    return String.format("%04X",trap.getAddress());
-                default:
-                    return null;
-            }
+            return switch (columnIndex) {
+                case TP_COL_PAG -> fEmulatorLayer.getPageName(trap.getPage());
+                case TP_COL_ADR -> String.format("%04X", trap.getAddress());
+                default -> null;
+            };
         }
     }
     //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
     /**
      * Класс "Таблица с данными ловушек".
      */
-    private class TrapsTable extends JTable implements Observer {
+    private class TrapsTable extends JTable {
+        @Serial
         private static final long serialVersionUID = -2863867273218289186L;
 
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         /**
          * Класс "Рисовальщик строковых полей таблицы с данными ловушек".
          */
-        private class TrapsStringRenderer extends DefaultTableCellRenderer {
+        private static class TrapsStringRenderer extends DefaultTableCellRenderer {
+            @Serial
             private static final long serialVersionUID = -7287183392747810798L;
 
             @Override
@@ -2020,19 +1988,17 @@ public final class DebuggerCPU extends JDialog {
             // Подключаем рисовальщика полей
             setDefaultRenderer(String.class, new TrapsStringRenderer());
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (fEmulatorLayer.eventCheck(event, EventType.TRAPS, null)) {
                 // Обновляем данные в таблице
                 ((AbstractTableModel) getModel()).fireTableDataChanged();
                 // Позиционируемся на добавленную ловушку
                 final int index;
-                final Object detail = event.getDetail();
-                if ((detail instanceof Trap) && ((index = fEmulatorLayer.getTrapIndex((Trap) detail)) != -1)) {
+                final Object detail = event.detail();
+                if ((detail instanceof Trap trap) && ((index = fEmulatorLayer.getTrapIndex(trap)) != -1)) {
                     gotoTableCell(this, convertRowIndexToView(index), convertColumnIndexToView(TP_COL_PAG), false);
                 }
             }
@@ -2042,7 +2008,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Метка для отображения информации о странице памяти CPU".
      */
-    private class CpuMemPageLabel extends JLabel implements Observer {
+    private class CpuMemPageLabel extends JLabel {
+        @Serial
         private static final long serialVersionUID = -3063697623043729485L;
 
         /**
@@ -2058,7 +2025,7 @@ public final class DebuggerCPU extends JDialog {
             setBackground(Color.white);
             setHorizontalAlignment(SwingConstants.CENTER);
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
         /**
@@ -2069,9 +2036,7 @@ public final class DebuggerCPU extends JDialog {
             return "CPU работает в: ".concat(fEmulatorLayer.getPageName(fEmulatorLayer.getCpuPage()));
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.PAGE, MemoryPageType.CPU)
                 || fEmulatorLayer.eventCheck(event, EventType.STEP, null)) {
                 setText(getCpuPageInfo());
@@ -2082,7 +2047,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Раскрывающийся список страниц памяти для просмотра кода".
      */
-    private class CodeMemPagesComboBox extends JComboBox<String> implements Observer {
+    private class CodeMemPagesComboBox extends JComboBox<String> {
+        @Serial
         private static final long serialVersionUID = -3181859535069551623L;
 
         /**
@@ -2101,12 +2067,10 @@ public final class DebuggerCPU extends JDialog {
             setSelectedIndex((fEmulatorLayer.getCodePage() >= MainMemory.ROM_DISK) ?
                     (getItemCount() - 1) : fEmulatorLayer.getCodePage());
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.PAGE, MemoryPageType.CODE)
                 || fEmulatorLayer.eventCheck(event, EventType.STEP, null)) {
                 final int index = (fEmulatorLayer.getCodePage() >= MainMemory.ROM_DISK) ?
@@ -2121,7 +2085,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Раскрывающийся список страниц памяти для просмотра данных".
      */
-    private class DataMemPagesComboBox extends JComboBox<String> implements Observer {
+    private class DataMemPagesComboBox extends JComboBox<String> {
+        @Serial
         private static final long serialVersionUID = 5333943988947208325L;
 
         /**
@@ -2140,12 +2105,10 @@ public final class DebuggerCPU extends JDialog {
             setSelectedIndex((fEmulatorLayer.getDataPage() >= MainMemory.ROM_DISK) ?
                     (getItemCount() - 1) : fEmulatorLayer.getDataPage());
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final @NotNull InnerEvent event) {
             if (fEmulatorLayer.eventCheck(event, EventType.PAGE, MemoryPageType.DATA)) {
                 final int index = (fEmulatorLayer.getDataPage() >= MainMemory.ROM_DISK) ?
                         (getItemCount() - 1) : fEmulatorLayer.getDataPage();
@@ -2267,10 +2230,11 @@ public final class DebuggerCPU extends JDialog {
         }
 
         private class RowSelectionModel extends DefaultListSelectionModel {
+            @Serial
             private static final long serialVersionUID = 3849612944826298882L;
 
             @Override
-            public boolean isSelectedIndex(final int index) {
+            public boolean isSelectedIndex(final  int  index) {
                 boolean result = super.isSelectedIndex(index);
                 if (result) {
                     int rowMinSelIndex = this.getMinSelectionIndex();
@@ -2510,6 +2474,7 @@ public final class DebuggerCPU extends JDialog {
      * Класс "Модель данных для данных оперативной памяти".
      */
     private class MemDatTableModel extends AbstractTableModel {
+        @Serial
         private static final long serialVersionUID = -4521079628054252705L;
 
         /**
@@ -2542,135 +2507,70 @@ public final class DebuggerCPU extends JDialog {
 
         @Override
         public String getColumnName(final int column) {
-            switch (column) {
-                case MD_COL_ADR:
-                    return STR_ADDRESS;
-                case MD_COL_B00:
-                case MD_COL_B01:
-                case MD_COL_B02:
-                case MD_COL_B03:
-                case MD_COL_B04:
-                case MD_COL_B05:
-                case MD_COL_B06:
-                case MD_COL_B07:
-                case MD_COL_B08:
-                case MD_COL_B09:
-                case MD_COL_B10:
-                case MD_COL_B11:
-                case MD_COL_B12:
-                case MD_COL_B13:
-                case MD_COL_B14:
-                case MD_COL_B15:
-                    return String.format("%H", column - MD_COL_B00);
-                case MD_COL_STR:
-                    return "0123456789ABCDEF";
-                default:
-                    return super.getColumnName(column);
-            }
+            return switch (column) {
+                case MD_COL_ADR -> STR_ADDRESS;
+                case MD_COL_B00, MD_COL_B01, MD_COL_B02, MD_COL_B03, MD_COL_B04, MD_COL_B05, MD_COL_B06, MD_COL_B07,
+                     MD_COL_B08, MD_COL_B09, MD_COL_B10, MD_COL_B11, MD_COL_B12, MD_COL_B13, MD_COL_B14, MD_COL_B15 ->
+                        String.format("%H", column - MD_COL_B00);
+                case MD_COL_STR -> "0123456789ABCDEF";
+                default -> super.getColumnName(column);
+            };
         }
 
         @Override
         public Object getValueAt(final int rowIndex, final int columnIndex) {
             final int page = fEmulatorLayer.getDataPage();
-            switch (columnIndex) {
-                case MD_COL_ADR:
-                    return String.format("%04X:", rowIndex << 4);
-                case MD_COL_B00:
-                case MD_COL_B01:
-                case MD_COL_B02:
-                case MD_COL_B03:
-                case MD_COL_B04:
-                case MD_COL_B05:
-                case MD_COL_B06:
-                case MD_COL_B07:
-                case MD_COL_B08:
-                case MD_COL_B09:
-                case MD_COL_B10:
-                case MD_COL_B11:
-                case MD_COL_B12:
-                case MD_COL_B13:
-                case MD_COL_B14:
-                case MD_COL_B15:
-                    return String.format("%02X", fEmulatorLayer.debugReadByte(page, (rowIndex << 4) + columnIndex - MD_COL_B00));
-                case MD_COL_STR: {
-                    final char[] str   = new char[16];
-                    for (int i  = 0, j = rowIndex << 4; i < 16; i++, j++) {
+            return switch (columnIndex) {
+                case MD_COL_ADR -> String.format("%04X:", rowIndex << 4);
+                case MD_COL_B00, MD_COL_B01, MD_COL_B02, MD_COL_B03, MD_COL_B04, MD_COL_B05, MD_COL_B06, MD_COL_B07,
+                     MD_COL_B08, MD_COL_B09, MD_COL_B10, MD_COL_B11, MD_COL_B12, MD_COL_B13, MD_COL_B14, MD_COL_B15 ->
+                        String.format("%02X", fEmulatorLayer.debugReadByte(page, (rowIndex << 4) + columnIndex - MD_COL_B00));
+                case MD_COL_STR -> {
+                    final char[] str = new char[16];
+                    for (int i = 0, j = rowIndex << 4; i < 16; i++, j++) {
                          str[i] = KOI8.charAt(fEmulatorLayer.debugReadByte(page, j));
                     }
-                    return new String(str);
+                    yield new String(str);
                 }
-                default:
-                    return null;
-            }
+                default -> null;
+            };
         }
 
         @Override
         public boolean isCellEditable(final int rowIndex, final int columnIndex) {
-            switch (columnIndex) {
-                case MD_COL_ADR:
-                    return false;
-                case MD_COL_B00:
-                case MD_COL_B01:
-                case MD_COL_B02:
-                case MD_COL_B03:
-                case MD_COL_B04:
-                case MD_COL_B05:
-                case MD_COL_B06:
-                case MD_COL_B07:
-                case MD_COL_B08:
-                case MD_COL_B09:
-                case MD_COL_B10:
-                case MD_COL_B11:
-                case MD_COL_B12:
-                case MD_COL_B13:
-                case MD_COL_B14:
-                case MD_COL_B15:
-                case MD_COL_STR:
-                    return isEditable(fEmulatorLayer.getDataPage(), () -> rowIndex << 4);
-                default:
-                    return super.isCellEditable(rowIndex, columnIndex);
-            }
+            return switch (columnIndex) {
+                case MD_COL_ADR -> false;
+                case MD_COL_B00, MD_COL_B01, MD_COL_B02, MD_COL_B03, MD_COL_B04, MD_COL_B05, MD_COL_B06, MD_COL_B07,
+                     MD_COL_B08, MD_COL_B09, MD_COL_B10, MD_COL_B11, MD_COL_B12, MD_COL_B13, MD_COL_B14, MD_COL_B15,
+                     MD_COL_STR -> isEditable(fEmulatorLayer.getDataPage(), () -> rowIndex << 4);
+                default -> super.isCellEditable(rowIndex, columnIndex);
+            };
         }
 
         @Override
         public void setValueAt(final Object aValue, final int rowIndex, final int columnIndex) {
             final int page = fEmulatorLayer.getDataPage();
             switch (columnIndex) {
-                //case MD_COL_ADR:
-                //    break;~
-                case MD_COL_B00:
-                case MD_COL_B01:
-                case MD_COL_B02:
-                case MD_COL_B03:
-                case MD_COL_B04:
-                case MD_COL_B05:
-                case MD_COL_B06:
-                case MD_COL_B07:
-                case MD_COL_B08:
-                case MD_COL_B09:
-                case MD_COL_B10:
-                case MD_COL_B11:
-                case MD_COL_B12:
-                case MD_COL_B13:
-                case MD_COL_B14:
-                case MD_COL_B15:
+                case MD_COL_B00, MD_COL_B01, MD_COL_B02, MD_COL_B03, MD_COL_B04, MD_COL_B05, MD_COL_B06, MD_COL_B07,
+                     MD_COL_B08, MD_COL_B09, MD_COL_B10, MD_COL_B11, MD_COL_B12, MD_COL_B13, MD_COL_B14, MD_COL_B15 -> {
                     try {
                         fEmulatorLayer.writeByte(page, (rowIndex << 4) + columnIndex - MD_COL_B00, Integer.parseInt((String) aValue, 16));
                     } catch (NumberFormatException e) {
                         showMessageDialog(DebuggerCPU.this, e.toString(), TITLE_ERROR, ERROR_MESSAGE);
                     }
                     return;
-                case MD_COL_STR: {
+                }
+                case MD_COL_STR -> {
                     final String str = (String) aValue;
-                    final    int len = Math.min(str.length(), 16);
+                    final int len = Math.min(str.length(), 16);
 
                     try {
                         fEmulatorLayer.disableEvents();
-                        for (int index = 0, address = rowIndex << 4; index < len; index++, address++) {
-                             int value;
-                            if (   ((value  =   str.charAt(index)) != SKIP_CHAR)
-                                && ((value  = KOI8.indexOf(value)) != -1)
-                                && ( value != fEmulatorLayer.readByte(page, address))) {
+                        for (int  index = 0, address = rowIndex << 4; index < len; index++, address++) {
+                             int  value;
+                            if (((value = str.charAt(index)) != SKIP_CHAR)
+                                    && ((value = KOI8.indexOf(value)) != -1)
+                                    &&  (value != fEmulatorLayer.readByte(page, address))) {
                                 fEmulatorLayer.writeByte(page, address, value);
                             }
                         }
@@ -2682,8 +2582,9 @@ public final class DebuggerCPU extends JDialog {
                     }
                     return;
                 }
-                default:
-                    break;
+                default -> {
+                    //
+                }
             }
             super.setValueAt(aValue, rowIndex, columnIndex);
         }
@@ -2692,7 +2593,8 @@ public final class DebuggerCPU extends JDialog {
     /**
      * Класс "Таблица с данными из оперативной памяти".
      */
-    private class MemDatTable extends JTable implements Observer {
+    private class MemDatTable extends JTable {
+        @Serial
         private static final long serialVersionUID = 9010843821123994652L;
 
         private final transient SelectionModelsContainer selectionModelsContainer;
@@ -2704,7 +2606,8 @@ public final class DebuggerCPU extends JDialog {
         /**
          * Класс "Рисовальщик строковых полей таблицы с данными памяти".
          */
-        private class MemDatStringRenderer extends DefaultTableCellRenderer {
+        private static class MemDatStringRenderer extends DefaultTableCellRenderer {
+            @Serial
             private static final long serialVersionUID = 6167947637905743660L;
 
             private int fPaintRow     ;
@@ -2829,12 +2732,10 @@ public final class DebuggerCPU extends JDialog {
             // Диапазоны адресов на страницах памяти еще не выделялись - заполняем все элементы 0
             Arrays.fill(fPageSelections, 0);
             // Подключаемся к fEmulatorLayer для прослушивания
-            fEmulatorLayer.addObserver(this);
+            fEmulatorLayer.addListener(this::onEmulatorEvent);
         }
 
-        @Override
-        public void update(final Observable o, final Object arg) {
-            final InnerEvent event = (InnerEvent) arg;
+        private void onEmulatorEvent(final InnerEvent event) {
             if (   fEmulatorLayer.eventCheck(event, EventType.MEMORY, fEmulatorLayer.getDataPage())
                 || fEmulatorLayer.eventCheck(event, EventType.PAGE  , MemoryPageType.DATA)
                 || fEmulatorLayer.eventCheck(event, EventType.STEP  , null)) {
@@ -2848,7 +2749,7 @@ public final class DebuggerCPU extends JDialog {
          */
         int getAddress() {
             int result = 0;
-            int rowM   =    getFocusedRowModel(this);
+            int rowM   = getFocusedRowModel   (this);
             int colM   = getFocusedColumnModel(this);
             if ((rowM != -1) && (colM != -1)) {
                 result = (rowM << 4) + (((colM >= MD_COL_B00) && (colM <= MD_COL_B15)) ? (colM - MD_COL_B00) : 0);
@@ -3004,16 +2905,16 @@ public final class DebuggerCPU extends JDialog {
         table.addColumnSelectionInterval(column, column);
         // Устанавливаем позицию в JScrollPane
         Container c = table.getParent().getParent();
-        if (c instanceof JScrollPane) {
+        if (c instanceof JScrollPane jScrollPane) {
             if (!c.isValid()) {
                 c.validate();
             }
             final Rectangle celRect = table.getCellRect(row, column, true);
-            final Rectangle visRect = new Rectangle(celRect.x    , ((JScrollPane) c).getVerticalScrollBar().getValue        (),
-                                                    celRect.width, ((JScrollPane) c).getVerticalScrollBar().getVisibleAmount());
+            final Rectangle visRect = new Rectangle(celRect.x    , jScrollPane.getVerticalScrollBar().getValue        (),
+                                                    celRect.width, jScrollPane.getVerticalScrollBar().getVisibleAmount());
             if (!visRect.contains(celRect)) {
                 int val = celRect.y - (Math.round((float) visRect.height / (celRect.height << 1)) - 1) * celRect.height;
-                ((JScrollPane) c).getVerticalScrollBar().setValue(Math.max(val, 0));
+                jScrollPane.getVerticalScrollBar().setValue(Math.max(val, 0));
             }
         }
         // Устанавливаем фокус на таблице
@@ -3030,6 +2931,7 @@ public final class DebuggerCPU extends JDialog {
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         // Класс "Панель для диалога ввода адреса".
         class InputAddressPanel extends JPanel {
+            @Serial
             private static final long serialVersionUID = -1875626299292457015L;
 
             private final JFormattedTextFieldExt fStartAddress;
@@ -3240,6 +3142,7 @@ public final class DebuggerCPU extends JDialog {
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         // Класс "Панель для диалога ввода адреса".
         class InputAddressPanel extends JPanel {
+            @Serial
             private static final long serialVersionUID = 3879988331395756986L;
 
             private final JFormattedTextFieldExt fCodeAddress;
@@ -3328,9 +3231,10 @@ public final class DebuggerCPU extends JDialog {
         //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         // Класс "Панель для диалога ввода данных".
         class InputDataPanel extends JPanel {
+            @Serial
             private static final long serialVersionUID = 1767873090074086408L;
 
-            private static final String REGEXP_STRING_BYTES = "^([\\dA-F]{1,2}( +|$))+";
+            private static final String REGEXP_STRING_BYTES = "^[\\dA-F]{1,2}(?: ++[\\dA-F]{1,2})*+ *+$";
 
             private final JTextField fBytes;
             private final JTextField fChars;
@@ -3345,7 +3249,7 @@ public final class DebuggerCPU extends JDialog {
                     for (int i = b.length - 1; i >= 0; i--) {
                         try {
                             s[i] = KOI8.charAt(Integer.parseInt(b[i], 16));
-                        } catch (NumberFormatException e) {
+                        } catch (NumberFormatException _) {
                             s[i] = SKIP_CHAR;
                         }
                     }
@@ -3361,6 +3265,7 @@ public final class DebuggerCPU extends JDialog {
                 final JLabel bytesLabel = new JLabel("Байты :");
                 final JLabel charsLabel = new JLabel("Строка:");
                 fBytes = new JTextField(new PlainDocument() {
+                    @Serial
                     private static final long serialVersionUID = 3384345776522390223L;
 
                     @Override
@@ -3496,7 +3401,7 @@ public final class DebuggerCPU extends JDialog {
                             .mapToInt(strByte -> {
                                 try {
                                     return Integer.parseInt(strByte, 16);
-                                } catch (NumberFormatException e) {
+                                } catch (NumberFormatException _) {
                                     //
                                 }
                                 return 0;

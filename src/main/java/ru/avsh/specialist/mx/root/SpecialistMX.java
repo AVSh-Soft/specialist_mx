@@ -92,7 +92,7 @@ public final class SpecialistMX {
         Speaker speaker;
         try {
             speaker = new Speaker(fGen);
-        } catch (LineUnavailableException e) {
+        } catch (LineUnavailableException _) {
             speaker = null;
         }
         fSpc = speaker;
@@ -156,7 +156,7 @@ public final class SpecialistMX {
             } else {
                 ini.store(); // создаем ini-файл
             }
-        } catch (IOException e) {
+        } catch (IOException _) {
             ini = null;
         }
         return ini;
@@ -408,8 +408,7 @@ public final class SpecialistMX {
      *         головки выполняются без задержек
      */
     public boolean isFdcHeadMechanics() {
-        final Boolean mechanics = getIni(INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, Boolean.class);
-        return (mechanics == null) || mechanics;
+        return !Boolean.FALSE.equals(getIni(INI_SECTION_CONFIG, INI_OPTION_FDC_HEAD_MECHANICS, Boolean.class));
     }
 
     /**
@@ -530,7 +529,7 @@ public final class SpecialistMX {
 
                 appName = property.getProperty("appName"      , appName);
                 version = property.getProperty("versionNumber", version);
-            } catch (IOException e) {
+            } catch (IOException _) {
                 //
             }
         }
@@ -701,7 +700,7 @@ public final class SpecialistMX {
                     // Запоминаем ROM-файл
                     fCurRomFile = romFile;
                     return;
-                } catch (IOException e) {
+                } catch (IOException _) {
                     // Если были ошибки загрузки внешнего ROM-файла - загружаем встроенный ROM-файл
                 }
             }
@@ -794,7 +793,7 @@ public final class SpecialistMX {
             // Включаем ROM-диск
             setPage(MainMemory.ROM_DISK);
             // Загружаем ROM-файл в страницу ROM-диска (в случае ошибки загрузки выполняем сброс)
-            loadFile(file, 0x0000, 0, 0, -1, e -> reset(false, false));
+            loadFile(file, 0x0000, 0, 0, -1, _ -> reset(false, false));
             // Запоминаем ROM-файл
             fCurRomFile = file;
             // Сбрасываем CPU с адреса 0x0000 (сброс устройств памяти устанавливает страницу памяти 0, что здесь не подходит)
@@ -829,7 +828,7 @@ public final class SpecialistMX {
                 // Включаем основную страницу памяти
                 setPage(0);
                 // Загружаем MON-файл в основную страницу памяти
-                loadFile(file, address, 0, 0, -1, e -> {
+                loadFile(file, address, 0, 0, -1, _ -> {
                     // В случае ошибки продолжим выполнять предыдущий код
                     setPage(curPage);
                     pause(false, true);
@@ -873,7 +872,7 @@ public final class SpecialistMX {
         // Устанавливаем основную страницу памяти
         setPage(0);
         // Загружаем файл в основную страницу памяти
-        loadFile(file, loadAdr, offset, length, checksum, e -> {
+        loadFile(file, loadAdr, offset, length, checksum, _ -> {
             // В случае ошибки продолжим выполнять предыдущий код
             setPage(curPage);
             pause(false, true);
@@ -904,7 +903,7 @@ public final class SpecialistMX {
     private void sleep(long millis) {
         try {
             Thread.sleep(millis);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }
@@ -958,11 +957,11 @@ public final class SpecialistMX {
                                     final FileFinder fileFinder = new FileFinder();
                                     List<File> listFiles = fileFinder.findFiles(file.getParent(), line);
                                     if (!listFiles.isEmpty()) {
-                                        result = loadFileMON(listFiles.get(0));
+                                        result = loadFileMON(listFiles.getFirst());
                                     } else {
                                         listFiles = fileFinder.findFiles(PATH_MON_FILES, line);
                                         if (!listFiles.isEmpty()) {
-                                            result = loadFileMON(listFiles.get(0));
+                                            result = loadFileMON(listFiles.getFirst());
                                         } else {
                                             throw new IOException(String.format("Необходимый для запуска файла: \"%s\" MON-файл: \"%s\" не найден!", file.getName(), line));
                                         }

@@ -10,24 +10,29 @@ import ru.avsh.specialist.mx.units.types.CpuDebugCore;
 import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.Trap;
 
-import java.util.Observable;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Класс "Слой для взаимодействия отладчика с CPU и памятью эмулятора".
  */
-public class EmulatorLayer extends Observable {
+public class EmulatorLayer {
     private final SpecialistMX fSpMX;
+    private final List<Consumer<InnerEvent>> fListeners;
 
-    private boolean fDisableEvents;
-    private int     fCodePage;
-    private int     fDataPage;
+    private volatile boolean fDisableEvents;
+    private int fCodePage;
+    private int fDataPage;
 
     /**
      * Конструктор.
      */
     public EmulatorLayer(@NotNull SpecialistMX spMX) {
         // Запоминаем ссылку на главный класс эмулятора
-        fSpMX = spMX;
+        fSpMX      = spMX;
+        // Создаем коллекцию под список слушателей
+        fListeners = new CopyOnWriteArrayList<>();
         // Заполняем пустой массив предыдущих значений регистровых пар
         if ((getPrevValRegPair(DebugRegPair.AF) & 0xFF) == 0) {
             saveAllRegPairs();
@@ -45,6 +50,14 @@ public class EmulatorLayer extends Observable {
      */
     public CpuDebugCore getCpu() {
         return fSpMX.getCpuDebugCore();
+    }
+
+    public void addListener(final @NotNull Consumer<InnerEvent> listener) {
+        fListeners.add(listener);
+    }
+
+    public void removeListener(final @NotNull Consumer<InnerEvent> listener) {
+        fListeners.remove(listener);
     }
 
     /**
@@ -71,18 +84,61 @@ public class EmulatorLayer extends Observable {
     }
 
     /**
+     * Возвращает номер страницы памяти, в которой просматривается код.
+     *
+     * @return номер страницы
+     */
+    public synchronized int getCodePage() {
+        return fCodePage;
+    }
+
+    /**
+     * Устанавливает номер страницы памяти для просмотра кода.
+     *
+     * @param page номер страницы
+     */
+    public synchronized void setCodePage(final int page) {
+        if (fCodePage != page) {
+            fCodePage  = page;
+            sendEvent(EventType.PAGE, MemoryPageType.CODE);
+        }
+    }
+
+    /**
+     * Возвращает номер страницы памяти, в которой просматриваются данные.
+     *
+     * @return номер страницы
+     */
+    public synchronized int getDataPage() {
+        return fDataPage;
+    }
+
+    /**
+     * Устанавливает номер страницы памяти для просмотра данных.
+     *
+     * @param page номер страницы
+     */
+    public synchronized void setDataPage(final int page) {
+        if (fDataPage != page) {
+            fDataPage  = page;
+            sendEvent(EventType.PAGE, MemoryPageType.DATA);
+        }
+    }
+
+    /**
      * Отправляет событие наблюдателям.
      *
      * @param type   тип события
      * @param detail детали события
      */
     public void sendEvent(final EventType type, final Object detail) {
-        if (fDisableEvents) {
+        if (fDisableEvents || fListeners.isEmpty()) {
             return;
         }
-        // Отправляем оповещение наблюдателю
-             setChanged();
-        notifyObservers(new InnerEvent(type, detail));
+        final InnerEvent event = new InnerEvent(type, detail);
+        for (final Consumer<InnerEvent> listener : fListeners) {
+            listener.accept(event);
+        }
     }
 
     /**
@@ -94,8 +150,8 @@ public class EmulatorLayer extends Observable {
      * @return true = событие необходимо обработать
      */
     public boolean eventCheck(final @NotNull InnerEvent event, final EventType checkType, final Object checkDetail) {
-        if (event.getType() == checkType) {
-            final Object detail = event.getDetail();
+        if (event.type() == checkType) {
+            final Object detail = event.detail();
             return (detail == null) || (checkDetail == null) || detail.equals(checkDetail);
         }
         return false;
@@ -284,54 +340,12 @@ public class EmulatorLayer extends Observable {
     }
 
     /**
-     * Возвращает номер страницы памяти, в которой просматривается код.
-     *
-     * @return номер страницы
-     */
-    public synchronized int getCodePage() {
-        return fCodePage;
-    }
-
-    /**
-     * Возвращает номер страницы памяти, в которой просматриваются данные.
-     *
-     * @return номер страницы
-     */
-    public synchronized int getDataPage() {
-        return fDataPage;
-    }
-
-    /**
      * Возвращает номер страницы памяти, в которой работает CPU.
      *
      * @return номер страницы
      */
     public int getCpuPage() {
         return fSpMX.getPage();
-    }
-
-    /**
-     * Устанавливает номер страницы памяти для просмотра кода.
-     *
-     * @param page номер страницы
-     */
-    public synchronized void setCodePage(final int page) {
-        if (fCodePage != page) {
-            fCodePage  = page;
-            sendEvent(EventType.PAGE, MemoryPageType.CODE);
-        }
-    }
-
-    /**
-     * Устанавливает номер страницы памяти для просмотра данных.
-     *
-     * @param page номер страницы
-     */
-    public synchronized void setDataPage(final int page) {
-        if (fDataPage != page) {
-            fDataPage  = page;
-            sendEvent(EventType.PAGE, MemoryPageType.DATA);
-        }
     }
 
     /**

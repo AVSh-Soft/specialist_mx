@@ -19,7 +19,7 @@ public final class DisAsmZ80 implements DisAsm {
     // Длина составной команды DD CB d op / FD CB d op
     private static final int INDEX_CB_LENGTH = MAX_CMD_LENGTH;
     // Отображаемая длина команды с префиксом DD/FD
-    private static final int INDEX_LENGTH = 2;
+    private static final int INDEX_LENGTH    = 2;
 
     private static final int PREFIX_CB = 0xCB;
     private static final int PREFIX_DD = 0xDD;
@@ -32,7 +32,7 @@ public final class DisAsmZ80 implements DisAsm {
     private static final String[] REGS_IX = { "B", "C", "D", "E", "IXH", "IXL", "(IX+d)", "A" };
     private static final String[] REGS_IY = { "B", "C", "D", "E", "IYH", "IYL", "(IY+d)", "A" };
     // Имена 16-битных регистровых пар в кодировке команды
-    private static final String[] PAIRS_HL = { "BC", "DE", "HL", "SP" };
+    private static final String[] PAIRS_HL    = { "BC", "DE", "HL", "SP" };
     // Регистровые пары команд PUSH/POP: четвёртая пара — AF, а не SP
     private static final String[] PAIRS_STACK = { "BC", "DE", "HL", "AF" };
     // Коды условий
@@ -88,41 +88,35 @@ public final class DisAsmZ80 implements DisAsm {
         if ((code < 0) || (bt1 < 0)) {
             return -1;
         }
-        switch (code) {
-            case 0x10: case 0x18: case 0x20: case 0x28: case 0x30: case 0x38:
-                // JR/DJNZ: байт после кода операции - знаковое смещение
-                return relTarget(address, 2, bt1);
-            case PREFIX_CB:
-                return -1;
-            case PREFIX_ED:
-                // ED xx nn nn: адрес есть только у команд LD rr,(nn) / LD (nn),rr,
-                // остальные коды ED занимают два байта — байты 2-3 принадлежат
-                // уже следующей команде и адресом не считаются
-                return isEdMemOp(bt1) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
-            case PREFIX_DD:
-            case PREFIX_FD:
+        return switch (code) {
+            // JR/DJNZ: байт после кода операции - знаковое смещение
+            case 0x10, 0x18, 0x20, 0x28, 0x30, 0x38 -> relTarget(address, 2, bt1);
+            case PREFIX_CB -> -1;
+            // ED xx nn nn: адрес есть только у команд LD rr,(nn) / LD (nn),rr,
+            // остальные коды ED занимают два байта — байты 2-3 принадлежат
+            // уже следующей команде и адресом не считаются
+            case PREFIX_ED -> isEdMemOp(bt1) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
+            case PREFIX_DD, PREFIX_FD -> {
                 if (bt1 == PREFIX_CB) {
                     // DD CB d op / FD CB d op: адреса нет — байт 1 это код операции CB
-                    return -1;
+                    yield -1;
                 }
-                if ((bt1 == 0x10) || (bt1 == 0x18) || (bt1 == 0x20)
-                        || (bt1 == 0x28) || (bt1 == 0x30) || (bt1 == 0x38)) {
+                if ((bt1 == 0x10) || (bt1 == 0x18) || (bt1 == 0x20) || (bt1 == 0x28) || (bt1 == 0x30) || (bt1 == 0x38)) {
                     // DJNZ/JR после «прозрачного» префикса: смещение стоит за байтом
                     // префикса, цель считается от конца всей команды. Без прочитанного
                     // смещения (команда обрезана по PC) адреса нет
                     final int disp = byteAt(bytes, 2);
-                    return (disp >= 0) ? relTarget(address + 1, 2, disp) : -1;
+                    yield    (disp >= 0) ? relTarget(address + 1, 2, disp) : -1;
                 }
                 // LD IX,nn / LD (nn),IX / LD IX,(nn), а также JP/CALL и пересылки через
                 // (nn) после префикса, на который команда не реагирует: 16-битный операнд
                 // сдвинут на байт префикса. Лишний префикс DD/FD/ED сюда не попадает:
                 // ни одна из проверок выше его не пропускает
-                return hasMainWordOperand(bt1) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
-            default:
-                break;
-        }
-        // Основной набор: все команды, где в байтах 1 и 2 записан 16-битный операнд
-        return hasMainWordOperand(code) && hasWord(bytes, 1, 2) ? wordAt(bytes, 1, 2) : -1;
+                yield  hasMainWordOperand(bt1 ) && hasWord(bytes, 2, 3) ? wordAt(bytes, 2, 3) : -1;
+            }
+            // Основной набор: все команды, где в байтах 1 и 2 записан 16-битный операнд
+            default -> hasMainWordOperand(code) && hasWord(bytes, 1, 2) ? wordAt(bytes, 1, 2) : -1;
+        };
     }
 
     /**
@@ -175,8 +169,8 @@ public final class DisAsmZ80 implements DisAsm {
      */
     @NotNull
     private static String hexRel(final int address, final int length, final int offset) {
-        final int target = relTarget(address, length, offset);
-        return (target >= 0) ? String.format("%04X", target) : "";
+        final int target = relTarget(address,  length, offset);
+        return   (target >= 0) ? String.format("%04X", target) : "";
     }
 
     /**
@@ -188,19 +182,14 @@ public final class DisAsmZ80 implements DisAsm {
      * @return длина команды в байтах
      */
     private static int lengthOf(final int code, final int next) {
-        switch (code) {
-            case PREFIX_CB:
-                return 2;
-            case PREFIX_ED:
-                // ED xx nn nn: только команды LD rr,(nn) / LD (nn),rr имеют адрес,
-                // остальные коды ED занимают два байта и адреса не содержат
-                return isEdMemOp(next) ? 4 : 2;
-            case PREFIX_DD:
-            case PREFIX_FD:
-                return lengthOfIndex(next);
-            default:
-                return MAIN_LENGTH[code];
-        }
+        return switch (code) {
+            case PREFIX_CB -> 2;
+            // ED xx nn nn: только команды LD rr,(nn) / LD (nn),rr имеют адрес,
+            // остальные коды ED занимают два байта и адреса не содержат
+            case PREFIX_ED -> isEdMemOp(next) ? 4 : 2;
+            case PREFIX_DD, PREFIX_FD -> lengthOfIndex(next);
+            default -> MAIN_LENGTH[code];
+        };
     }
 
     /**
@@ -216,28 +205,21 @@ public final class DisAsmZ80 implements DisAsm {
             // одиночный префикс занимает один байт — как и лишний байт цепочки
             return 1;
         }
-        switch (bt1) {
-            case PREFIX_CB: // DD CB d op / FD CB d op
-                return INDEX_CB_LENGTH;
+        return switch (bt1) {
+            // DD CB d op / FD CB d op
+            case PREFIX_CB -> INDEX_CB_LENGTH;
             // Лишний префикс: реальный Z80 перезаписывает предыдущий, поэтому
             // байт занимает один байт, а операция после цепочки декодируется отдельно
-            case PREFIX_DD:
-            case PREFIX_FD:
-            case PREFIX_ED:
-                return 1;
-            case 0x21: case 0x22: case 0x2A: // LD IX,nn / LD (nn),IX / LD IX,(nn)
-            case 0x36:                       // LD (IX+d),n
-                return 4;
-            // HALT — единственный код в поле назначения LD (IX+d),r, у которого нет смещения.
+            case PREFIX_DD, PREFIX_FD, PREFIX_ED -> 1; // LD IX,nn / LD (nn),IX / LD IX,(nn)
+            case 0x21, 0x22, 0x2A, 0x36          -> 4; // LD (IX+d),n
+            // HALT — единственный код в поле назначения  LD (IX+d),r, у которого нет смещения.
             // Эмулятор читает его как один байт после префикса, и дизассемблер обязан
             // показывать ту же длину, иначе таблица отладчика разъедется с исполнением.
-            case 0x76:
-                return INDEX_LENGTH;
-            default:
-                // Команда, на которую префикс не влияет, исполняется целиком:
-                // длина обычной команды плюс байт префикса
-                return usesIndexDisplacement(bt1) ? 3 : MAIN_LENGTH[bt1] + 1;
-        }
+            case 0x76 -> INDEX_LENGTH;
+            // Команда, на которую префикс не влияет, исполняется целиком:
+            // длина обычной команды плюс байт префикса
+            default -> usesIndexDisplacement(bt1) ? 3 : MAIN_LENGTH[bt1] + 1;
+        };
     }
 
     /**
@@ -252,24 +234,19 @@ public final class DisAsmZ80 implements DisAsm {
      */
     @NotNull
     private static DisAsmResult disAsmCmd(final int address,
-                                          final int code,
-                                          final int bt1,
-                                          final int bt2,
-                                          final int bt3) {
+                                          final int code   ,
+                                          final int bt1    ,
+                                          final int bt2    ,
+                                          final int bt3    ) {
 
         final int len = lengthOf(code, bt1);
-        switch (code) {
-            case PREFIX_CB:
-                return disAsmCB(len, bt1);
-            case PREFIX_DD:
-                return disAsmIndex(address, len, bt1, bt2, bt3, true );
-            case PREFIX_FD:
-                return disAsmIndex(address, len, bt1, bt2, bt3, false);
-            case PREFIX_ED:
-                return disAsmED(len, bt1, bt2, bt3);
-            default:
-                return disAsmMain(address, len, code, bt1, bt2);
-        }
+        return switch (code) {
+            case PREFIX_CB -> disAsmCB(len, bt1);
+            case PREFIX_DD -> disAsmIndex(address, len, bt1, bt2, bt3, true );
+            case PREFIX_FD -> disAsmIndex(address, len, bt1, bt2, bt3, false);
+            case PREFIX_ED -> disAsmED(len, bt1, bt2, bt3);
+            default        -> disAsmMain(address, len, code, bt1, bt2);
+        };
     }
 
     /**
@@ -284,73 +261,53 @@ public final class DisAsmZ80 implements DisAsm {
      */
     @NotNull
     private static DisAsmResult disAsmMain(final int address,
-                                           final int len,
-                                           final int code,
-                                           final int bt1,
-                                           final int bt2) {
+                                           final int len    ,
+                                           final int code   ,
+                                           final int bt1    ,
+                                           final int bt2    ) {
+
         final String cond = CONDS[(code >> 3) & 7];
         // Байт данных идущий после кода операции
         final String data = hex8(bt1);
         // 16-битное значение, записанное в команде
         final String addr = hex16(bt2, bt1);
-        final String text;
-
-        switch (code) {
-            case 0x00: text = "NOP"; break;
-            case 0x01: case 0x11: case 0x21: case 0x31:
-                text = "LD   " + PAIRS_HL[(code >> 4) & 3] + "," + addr;
-                break;
-            case 0x02: text = "LD   (BC),A"; break;
-            case 0x12: text = "LD   (DE),A"; break;
-            case 0x22: text = "LD   (" + addr + "),HL"; break;
-            case 0x32: text = "LD   (" + addr + "),A"; break;
-            case 0x0A: text = "LD   A,(BC)"; break;
-            case 0x1A: text = "LD   A,(DE)"; break;
-            case 0x2A: text = "LD   HL,(" + addr + ")"; break;
-            case 0x3A: text = "LD   A,(" + addr + ")"; break;
-            case 0x03: case 0x13: case 0x23: case 0x33:
-                text = "INC  " + PAIRS_HL[(code >> 4) & 3];
-                break;
-            case 0x0B: case 0x1B: case 0x2B: case 0x3B:
-                text = "DEC  " + PAIRS_HL[(code >> 4) & 3];
-                break;
-            case 0x09: case 0x19: case 0x29: case 0x39:
-                text = "ADD  HL," + PAIRS_HL[(code >> 4) & 3];
-                break;
-            case 0x04: case 0x0C: case 0x14: case 0x1C:
-            case 0x24: case 0x2C: case 0x34: case 0x3C:
-                text = "INC  " + REGS[(code >> 3) & 7];
-                break;
-            case 0x05: case 0x0D: case 0x15: case 0x1D:
-            case 0x25: case 0x2D: case 0x35: case 0x3D:
-                text = "DEC  " + REGS[(code >> 3) & 7];
-                break;
-            case 0x06: case 0x0E: case 0x16: case 0x1E:
-            case 0x26: case 0x2E: case 0x36: case 0x3E:
-                text = "LD   " + REGS[(code >> 3) & 7] + "," + data;
-                break;
-            case 0x07: text = "RLCA"; break;
-            case 0x0F: text = "RRCA"; break;
-            case 0x17: text = "RLA";  break;
-            case 0x1F: text = "RRA";  break;
-            case 0x27: text = "DAA";  break;
-            case 0x2F: text = "CPL";  break;
-            case 0x37: text = "SCF";  break;
-            case 0x3F: text = "CCF";  break;
-            case 0x08: text = "EX   AF,AF'"; break;
-            case 0x10: text = "DJNZ " + hexRel(address, len, bt1); break;
-            case 0x18: text = "JR   " + hexRel(address, len, bt1); break;
-            case 0x20: text = "JR   NZ," + hexRel(address, len, bt1); break;
-            case 0x28: text = "JR   Z,"  + hexRel(address, len, bt1); break;
-            case 0x30: text = "JR   NC," + hexRel(address, len, bt1); break;
-            case 0x38: text = "JR   C,"  + hexRel(address, len, bt1); break;
-
-            case 0x76: text = "HALT"; break;
+        final String text = switch (code) {
+            case 0x00 -> "NOP";
+            case 0x01, 0x11, 0x21, 0x31 -> "LD   " + PAIRS_HL[(code >> 4) & 3] + "," + addr;
+            case 0x02 -> "LD   (BC),A";
+            case 0x12 -> "LD   (DE),A";
+            case 0x22 -> "LD   (" + addr + "),HL";
+            case 0x32 -> "LD   (" + addr + "),A" ;
+            case 0x0A -> "LD   A,(BC)";
+            case 0x1A -> "LD   A,(DE)";
+            case 0x2A -> "LD   HL,(" + addr + ")";
+            case 0x3A -> "LD   A,("  + addr + ")";
+            case 0x03, 0x13, 0x23, 0x33 -> "INC  "    + PAIRS_HL[(code >> 4) & 3];
+            case 0x0B, 0x1B, 0x2B, 0x3B -> "DEC  "    + PAIRS_HL[(code >> 4) & 3];
+            case 0x09, 0x19, 0x29, 0x39 -> "ADD  HL," + PAIRS_HL[(code >> 4) & 3];
+            case 0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C -> "INC  " + REGS[(code >> 3) & 7];
+            case 0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D -> "DEC  " + REGS[(code >> 3) & 7];
+            case 0x06, 0x0E, 0x16, 0x1E, 0x26, 0x2E, 0x36, 0x3E -> "LD   " + REGS[(code >> 3) & 7] + "," + data;
+            case 0x07 -> "RLCA";
+            case 0x0F -> "RRCA";
+            case 0x17 -> "RLA";
+            case 0x1F -> "RRA";
+            case 0x27 -> "DAA";
+            case 0x2F -> "CPL";
+            case 0x37 -> "SCF";
+            case 0x3F -> "CCF";
+            case 0x08 -> "EX   AF,AF'";
+            case 0x10 -> "DJNZ "    + hexRel(address, len, bt1);
+            case 0x18 -> "JR   "    + hexRel(address, len, bt1);
+            case 0x20 -> "JR   NZ," + hexRel(address, len, bt1);
+            case 0x28 -> "JR   Z,"  + hexRel(address, len, bt1);
+            case 0x30 -> "JR   NC," + hexRel(address, len, bt1);
+            case 0x38 -> "JR   C,"  + hexRel(address, len, bt1);
+            case 0x76 -> "HALT";
             // LD r,r'
-            default:
-                text = disAsmMainHigh(code, cond, data, addr);
-                break;
-        }
+            default -> disAsmMainHigh(code, cond, data, addr);
+        };
+
         return new DisAsmResult(len, text, isJmpMain(code), isCallMain(code));
     }
 
@@ -364,7 +321,7 @@ public final class DisAsmZ80 implements DisAsm {
      * @return текст команды
      */
     @NotNull
-    private static String disAsmMainHigh(final int code,
+    private static String disAsmMainHigh(final int    code,
                                          final String cond,
                                          final String data,
                                          final String addr) {
@@ -375,40 +332,28 @@ public final class DisAsmZ80 implements DisAsm {
         if ((code >= 0x80) && (code < 0xC0)) {
             return ALU[(code >> 3) & 7] + REGS[code & 7];
         }
-        switch (code) {
-            case 0xC0: case 0xC8: case 0xD0: case 0xD8:
-            case 0xE0: case 0xE8: case 0xF0: case 0xF8:
-                return "RET  " + cond;
-            case 0xC7: case 0xCF: case 0xD7: case 0xDF:
-            case 0xE7: case 0xEF: case 0xF7: case 0xFF:
-                return "RST  " + RST[(code >> 3) & 7];
-            case 0xC1: case 0xD1: case 0xE1: case 0xF1:
-                return "POP  " + PAIRS_STACK[(code >> 4) & 3];
-            case 0xC5: case 0xD5: case 0xE5: case 0xF5:
-                return "PUSH " + PAIRS_STACK[(code >> 4) & 3];
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA:
-            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-                return "JP   " + cond + "," + addr;
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC:
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-                return "CALL " + cond + "," + addr;
-            case 0xC3: return "JP   " + addr;
-            case 0xC9: return "RET";
-            case 0xCD: return "CALL " + addr;
-            case 0xE9: return "JP   (HL)";
-            case 0xC6: case 0xCE: case 0xD6: case 0xDE:
-            case 0xE6: case 0xEE: case 0xF6: case 0xFE:
-                return ALU[(code >> 3) & 7] + data;
-            case 0xD3: return "OUT  (" + data + "),A";
-            case 0xDB: return "IN   A,(" + data + ")";
-            case 0xD9: return "EXX";
-            case 0xE3: return "EX   (SP),HL";
-            case 0xEB: return "EX   DE,HL";
-            case 0xF3: return "DI";
-            case 0xFB: return "EI";
-            case 0xF9: return "LD   SP,HL";
-            default:   return "NOP";
-        }
+        return switch (code) {
+            case 0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8 -> "RET  " + cond;
+            case 0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> "RST  " + RST[(code >> 3) & 7];
+            case 0xC1, 0xD1, 0xE1, 0xF1 -> "POP  " + PAIRS_STACK[(code >> 4) & 3];
+            case 0xC5, 0xD5, 0xE5, 0xF5 -> "PUSH " + PAIRS_STACK[(code >> 4) & 3];
+            case 0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA -> "JP   " + cond + "," + addr;
+            case 0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC -> "CALL " + cond + "," + addr;
+            case 0xC3 -> "JP   " + addr;
+            case 0xC9 -> "RET";
+            case 0xCD -> "CALL " + addr;
+            case 0xE9 -> "JP   (HL)";
+            case 0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE -> ALU[(code >> 3) & 7] + data;
+            case 0xD3 -> "OUT  ("   + data + "),A";
+            case 0xDB -> "IN   A,(" + data + ")"  ;
+            case 0xD9 -> "EXX";
+            case 0xE3 -> "EX   (SP),HL";
+            case 0xEB -> "EX   DE,HL"  ;
+            case 0xF3 -> "DI";
+            case 0xFB -> "EI";
+            case 0xF9 -> "LD   SP,HL";
+            default   -> "NOP";
+        };
     }
 
     /**
@@ -423,14 +368,14 @@ public final class DisAsmZ80 implements DisAsm {
         if (bt1 < 0) {
             return new DisAsmResult(len, "CB", false, false);
         }
-        final int block = bt1 >> 6;
+
+        final int block  =  bt1 >> 6;
         // Номер бита кодируется в битах 5-3, но занимает только биты 2-0 после сдвига
-        final int bit   = (bt1 >> 3) & 7;
-        final String reg = REGS[bt1 & 7];
-        if (block == 0) {
-            return new DisAsmResult(len, CB_OPS[bit] + reg, false, false);
-        }
-        return new DisAsmResult(len, CB_BIT_OPS[block - 1] + bit + "," + reg, false, false);
+        final int    bit = (bt1 >> 3) & 7 ;
+        final String reg = REGS[bt1   & 7];
+        return (block == 0)
+                ? new DisAsmResult(len, CB_OPS    [bit] + reg, false, false)
+                : new DisAsmResult(len, CB_BIT_OPS[block - 1] + bit + "," + reg, false, false);
     }
 
     /**
@@ -467,6 +412,7 @@ public final class DisAsmZ80 implements DisAsm {
             // декодируется со своего смещения
             return new DisAsmResult(len, "NOP", false, false);
         }
+
         final String text;
         // Смещение (IX+d)/(IY+d) - знаковый байт
         final String disp = hexDisp(bt2);
@@ -474,30 +420,28 @@ public final class DisAsmZ80 implements DisAsm {
         final String addr = hex16(bt3, bt2);
         final int cmdLen = lengthOfIndex(bt1);
         switch (bt1) {
-            case 0x09: text = "ADD  " + pair + ",BC"; break;
-            case 0x19: text = "ADD  " + pair + ",DE"; break;
-            case 0x29: text = "ADD  " + pair + "," + pair; break;
-            case 0x39: text = "ADD  " + pair + ",SP"; break;
-            case 0x21: text = "LD   " + pair + "," + addr; break;
-            case 0x22: text = "LD   ("  + addr + ")," + pair; break;
-            case 0x2A: text = "LD   "   + pair + ",(" + addr + ")"; break;
-            case 0x23: text = "INC  " + pair; break;
-            case 0x2B: text = "DEC  " + pair; break;
-            case 0x34: text = "INC  (" + pair + disp + ")"; break;
-            case 0x35: text = "DEC  (" + pair + disp + ")"; break;
-            case 0x36: text = "LD   (" + pair + disp + ")," + hex8(bt3); break;
-            case 0xE1: text = "POP  " + pair; break;
-            case 0xE3: text = "EX   (SP)," + pair; break;
-            case 0xE5: text = "PUSH " + pair; break;
-            case 0xE9: text = "JP   (" + pair + ")"; break;
-            case 0xF9: text = "LD   SP," + pair; break;
+            case 0x09 -> text = "ADD  "  + pair + ",BC";
+            case 0x19 -> text = "ADD  "  + pair + ",DE";
+            case 0x29 -> text = "ADD  "  + pair + ","  + pair;
+            case 0x39 -> text = "ADD  "  + pair + ",SP";
+            case 0x21 -> text = "LD   "  + pair + ","  + addr;
+            case 0x22 -> text = "LD   (" + addr + ")," + pair;
+            case 0x2A -> text = "LD   "  + pair + ",(" + addr + ")";
+            case 0x23 -> text = "INC  "  + pair;
+            case 0x2B -> text = "DEC  "  + pair;
+            case 0x34 -> text = "INC  (" + pair + disp + ")";
+            case 0x35 -> text = "DEC  (" + pair + disp + ")";
+            case 0x36 -> text = "LD   (" + pair + disp + ")," + hex8(bt3);
+            case 0xE1 -> text = "POP  "  + pair;
+            case 0xE3 -> text = "EX   (SP)," + pair;
+            case 0xE5 -> text = "PUSH "      + pair;
+            case 0xE9 -> text = "JP   ("     + pair + ")";
+            case 0xF9 -> text = "LD   SP,"   + pair;
             // LD (IX+d),r: записывается обычный регистр, включая H и L
-            case 0x70: case 0x71: case 0x72: case 0x73:
-            case 0x74: case 0x75: case 0x77:
-                text = "LD   (" + pair + disp + ")," + REGS[bt1 & 7];
-                break;
-            default:
+            case 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x77 -> text = "LD   (" + pair + disp + ")," + REGS[bt1 & 7];
+            default -> {
                 return disAsmIndexReg(address, cmdLen, bt1, bt2, bt3, isIX);
+            }
         }
         return new DisAsmResult(cmdLen, text, bt1 == 0xE9, false);
     }
@@ -550,18 +494,16 @@ public final class DisAsmZ80 implements DisAsm {
      * @return true = в байтах за кодом операции записано 16-битное значение
      */
     private static boolean hasMainWordOperand(final int code) {
-        switch (code) {
-            case 0x01: case 0x11: case 0x21: case 0x31: // LD rr,nn
-            case 0x22: case 0x2A: case 0x32: case 0x3A: // LD (nn),HL / LD HL,(nn) / LD (nn),A / LD A,(nn)
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA: // JP cc,nn
-            case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC: // CALL cc,nn
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-            case 0xC3: case 0xCD:                       // JP nn / CALL nn
-                return true;
-            default:
-                return false;
-        }
+        return switch (code) {
+            case 0x01, 0x11, 0x21, 0x31, // LD rr,nn
+                 0x22, 0x2A, 0x32, 0x3A, // LD (nn),HL / LD HL,(nn) / LD (nn),A / LD A,(nn)
+                 0xC2, 0xCA, 0xD2, 0xDA, // JP cc,nn
+                 0xE2, 0xEA, 0xF2, 0xFA,
+                 0xC4, 0xCC, 0xD4, 0xDC, // CALL cc,nn
+                 0xE4, 0xEC, 0xF4, 0xFC,
+                 0xC3, 0xCD -> true;     // JP nn / CALL nn
+            default -> false;
+        };
     }
 
     /**
@@ -584,6 +526,7 @@ public final class DisAsmZ80 implements DisAsm {
                                                final int bt2,
                                                final int bt3,
                                                final boolean isIX) {
+
         final String[] regs = isIX ? REGS_IX : REGS_IY;
         if (bt1 == 0x76) { // HALT — префикс на него не влияет
             return new DisAsmResult(len, "HALT", false, false);
@@ -631,10 +574,10 @@ public final class DisAsmZ80 implements DisAsm {
      */
     private static String halfName(final boolean isIX, final int r) {
         final int reg = r & 7;
-        if ((reg == 4) || (reg == 5)) {
-            return (isIX ? "IX" : "IY") + ((reg == 4) ? "H" : "L");
-        }
-        return REGS[reg];
+        return switch (reg) {
+            case 4, 5 -> (isIX ? "IX" : "IY") + ((reg == 4) ? "H" : "L");
+            default -> REGS[reg];
+        };
     }
 
     /**
@@ -662,21 +605,20 @@ public final class DisAsmZ80 implements DisAsm {
         if (bt3 < 0) {
             return new DisAsmResult(len, "CB", false, false);
         }
+
         final int block =  bt3 >> 6;
         final int bit   = (bt3 >> 3) & 7;
-        final int reg   = bt3 & 7;
+        final int reg   =  bt3 & 7;
         final String cell = "(" + pair + hexDisp(bt2) + ")";
         // Для DD CB / FD CB поле r=6 кодирует (IX+d)/(IY+d): регистр в мнемонике не выводится
         final String[] regs = { "B", "C", "D", "E", "H", "L", null, "A" };
         final String suffix = (reg == 6) ? "" : "," + regs[reg];
         final String text;
-        if (block == 1) {
+        switch (block) {
+            case 0  -> text = CB_OPS[bit] + cell + suffix;
             // BIT b,(IX+d) - результат проверки бита не сохраняется в регистре
-            text = "BIT  " + bit + "," + cell;
-        } else if (block == 0) {
-            text =     CB_OPS[bit      ] + cell + suffix;
-        } else {
-            text = CB_BIT_OPS[block - 1] + bit  + "," + cell + suffix;
+            case 1  -> text = "BIT  " + bit + "," + cell;
+            default -> text = CB_BIT_OPS[block - 1] + bit + "," + cell + suffix;
         }
         return new DisAsmResult(len, text, false, false);
     }
@@ -695,104 +637,91 @@ public final class DisAsmZ80 implements DisAsm {
         if (bt1 < 0) {
             return new DisAsmResult(len, "ED", false, false);
         }
-        final String text;
+
+        final String   text;
         final boolean isJmp;
         final String pair = PAIRS_HL[(bt1 >> 4) & 3];
         final String addr = hex16(bt3, bt2);
         // Код операции ED кодирует пару в битах 5-4
         switch (bt1) {
-            case 0x40: case 0x48: case 0x50: case 0x58: // IN r,(C), r = 6 — недокументированное IN F,(C)
-            case 0x60: case 0x68: case 0x70: case 0x78: {
+            case 0x40, 0x48, 0x50, 0x58, // IN r,(C), r = 6 — недокументированное IN F,(C)
+                 0x60, 0x68, 0x70, 0x78 -> {
                 final String reg = ED_REGS[(bt1 >> 3) & 7];
                 text  = "IN   " + ((reg == null) ? "F" : reg) + ",(C)";
                 isJmp = false;
-                break;
             }
 
-            case 0x41: case 0x49: case 0x51: case 0x59: // OUT (C),r, r = 6 — недокументированное OUT (C),0
-            case 0x61: case 0x69: case 0x71: case 0x79: {
+            case 0x41, 0x49, 0x51, 0x59, // OUT (C),r, r = 6 — недокументированное OUT (C),0
+                 0x61, 0x69, 0x71, 0x79 -> {
                 final String reg = ED_REGS[(bt1 >> 3) & 7];
                 text  = "OUT  (C)," + ((reg == null) ? "0" : reg);
                 isJmp = false;
-                break;
             }
-
-            case 0x44: case 0x4C: case 0x54: case 0x5C:
-            case 0x64: case 0x6C: case 0x74: case 0x7C:
+            case 0x44, 0x4C, 0x54, 0x5C,
+                 0x64, 0x6C, 0x74, 0x7C -> {
                 text  = "NEG";
                 isJmp = false;
-                break;
+            }
 
             // RETN: документированный код ED 45 и его зеркала (55/5D/65/6D/75/7D),
             // исполняемые так же; RETI — единственный код ED 4D
-            case 0x45: case 0x55: case 0x5D: case 0x65:
-            case 0x6D: case 0x75: case 0x7D:
+            case 0x45, 0x55, 0x5D, 0x65,
+                 0x6D, 0x75, 0x7D -> {
                 text  = "RETN";
-                isJmp = true;
-                break;
-
-            case 0x4D:
+                isJmp =   true;
+            }
+            case 0x4D -> {
                 text  = "RETI";
-                isJmp = true;
-                break;
+                isJmp =   true;
+            }
 
             // IM 0 / IM 0/1 / IM 1 / IM 2. Бит 3 (RETN/RETI) и бит 4 (пара) на режим
             // не влияют, поэтому IM 0 повторяется как ED 46 и ED 66, IM 0/1 — как 4E и 6E,
             // IM 1 — как 56 и 76, IM 2 — как 5E и 7E
-            case 0x46: case 0x66:
+            case 0x46, 0x66 -> {
                 text  = ED_IM[0];
-                isJmp = false;
-                break;
-
-            case 0x4E: case 0x6E:
+                isJmp =    false;
+            }
+            case 0x4E, 0x6E -> {
                 text  = ED_IM[1];
-                isJmp = false;
-                break;
-
-            case 0x56: case 0x76:
+                isJmp =    false;
+            }
+            case 0x56, 0x76 -> {
                 text  = ED_IM[2];
-                isJmp = false;
-                break;
-
-            case 0x5E: case 0x7E:
+                isJmp =    false;
+            }
+            case 0x5E, 0x7E -> {
                 text  = ED_IM[3];
-                isJmp = false;
-                break;
-
-            case 0x47:
+                isJmp =    false;
+            }
+            case 0x47 -> {
                 text  = "LD   I,A";
-                isJmp = false;
-                break;
-
-            case 0x4F:
+                isJmp =      false;
+            }
+            case 0x4F -> {
                 text  = "LD   R,A";
-                isJmp = false;
-                break;
-
-            case 0x57:
+                isJmp =      false;
+            }
+            case 0x57 -> {
                 text  = "LD   A,I";
-                isJmp = false;
-                break;
-
-            case 0x5F:
+                isJmp =      false;
+            }
+            case 0x5F -> {
                 text  = "LD   A,R";
-                isJmp = false;
-                break;
-
-            case 0x67:
+                isJmp =      false;
+            }
+            case 0x67 -> {
                 text  = "RRD";
                 isJmp = false;
-                break;
-
-            case 0x6F:
+            }
+            case 0x6F -> {
                 text  = "RLD";
                 isJmp = false;
-                break;
-
-            default:
-                text  = disAsmEDMem(bt1, pair, addr);
+            }
+            default -> {
+                text = disAsmEDMem(bt1, pair, addr);
                 isJmp = false;
-                break;
+            }
         }
         return new DisAsmResult(len, text, isJmp, false);
     }
@@ -808,19 +737,40 @@ public final class DisAsmZ80 implements DisAsm {
     @NotNull
     private static String disAsmEDMem(final int bt1, final String pair, final String addr) {
         switch (bt1) {
-            case 0x43: return "LD   (" + addr + ")," + pair;
-            case 0x4B: return "LD   " + pair + ",(" + addr + ")";
-            case 0x53: return "LD   (" + addr + "),DE";
-            case 0x5B: return "LD   DE,(" + addr + ")";
-            case 0x63: return "LD   (" + addr + "),HL";
-            case 0x6B: return "LD   HL,(" + addr + ")";
-            case 0x73: return "LD   (" + addr + "),SP";
-            case 0x7B: return "LD   SP,(" + addr + ")";
+            case 0x43 -> {
+                return "LD   (" + addr + ")," + pair;
+            }
+            case 0x4B -> {
+                return "LD   "  + pair + ",(" + addr + ")";
+            }
+            case 0x53 -> {
+                return "LD   ("    + addr + "),DE";
+            }
+            case 0x5B -> {
+                return "LD   DE,(" + addr + ")";
+            }
+            case 0x63 -> {
+                return "LD   ("    + addr + "),HL";
+            }
+            case 0x6B -> {
+                return "LD   HL,(" + addr + ")";
+            }
+            case 0x73 -> {
+                return "LD   ("    + addr + "),SP";
+            }
+            case 0x7B -> {
+                return "LD   SP,(" + addr + ")";
+            }
             // ADC HL,ss / SBC HL,ss — пара кодируется битами 5-4
-            case 0x4A: case 0x5A: case 0x6A: case 0x7A: return "ADC  HL," + pair;
-            case 0x42: case 0x52: case 0x62: case 0x72: return "SBC  HL," + pair;
-            default:
-                break;
+            case 0x4A, 0x5A, 0x6A, 0x7A -> {
+                return "ADC  HL," + pair;
+            }
+            case 0x42, 0x52, 0x62, 0x72 -> {
+                return "SBC  HL," + pair;
+            }
+            default -> {
+                //
+            }
         }
         if ((bt1 >= 0xA0) && (bt1 <= 0xBF) && ((bt1 & 0x07) <= 3)) {
             // Тип в битах 1-0, шаг назад — бит 3 (индекс +4), повтор — бит 4.
@@ -859,15 +809,12 @@ public final class DisAsmZ80 implements DisAsm {
      * @return true = команда передачи управления
      */
     private static boolean isJmpMain(final int code) {
-        switch (code) {
-            case 0x10: case 0x18: case 0x20: case 0x28: case 0x30: case 0x38:
-            case 0xC0: case 0xC8: case 0xD0: case 0xD8: case 0xE0: case 0xE8: case 0xF0: case 0xF8:
-            case 0xC2: case 0xCA: case 0xD2: case 0xDA: case 0xE2: case 0xEA: case 0xF2: case 0xFA:
-            case 0xC3: case 0xC9: case 0xE9:
-                return true;
-            default:
-                return false;
-        }
+        return switch (code) {
+            case 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0xC0, 0xC8, 0xD0,
+                 0xD8, 0xE0, 0xE8, 0xF0, 0xF8, 0xC2, 0xCA, 0xD2, 0xDA,
+                 0xE2, 0xEA, 0xF2, 0xFA, 0xC3, 0xC9, 0xE9 -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -877,16 +824,11 @@ public final class DisAsmZ80 implements DisAsm {
      * @return true = команда вызова подпрограммы
      */
     private static boolean isCallMain(final int code) {
-        switch (code) {
-            case 0xC4: case 0xCC: case 0xD4: case 0xDC:
-            case 0xE4: case 0xEC: case 0xF4: case 0xFC:
-            case 0xCD:
-            case 0xC7: case 0xCF: case 0xD7: case 0xDF:
-            case 0xE7: case 0xEF: case 0xF7: case 0xFF:
-                return true;
-            default:
-                return false;
-        }
+        return switch (code) {
+            case 0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC, 0xCD,
+                 0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -898,7 +840,7 @@ public final class DisAsmZ80 implements DisAsm {
         final int[] length = new int[0x100];
         Arrays.fill(length, 1);
         // LD r,n
-        for (int code = 0x06; code <= 0x3E; code += 0x08) {
+        for (int   code = 0x06; code <= 0x3E; code += 0x08) {
             length[code] = 2;
         }
         // LD rr,nn и LD (nn),rr / LD rr,(nn)
@@ -908,17 +850,17 @@ public final class DisAsmZ80 implements DisAsm {
         length[0x10] = length[0x18] = 2;
         length[0x20] = length[0x28] = length[0x30] = length[0x38] = 2;
         // Условные переходы JP cc,nn
-        for (int code = 0xC2; code <= 0xFA; code += 0x08) {
+        for (int   code = 0xC2; code <= 0xFA; code += 0x08) {
             length[code] = 3;
         }
         // Безусловный переход и вызовы CALL nn / CALL cc,nn
         length[0xC3] = 3;
-        for (int code = 0xC4; code <= 0xFC; code += 0x08) {
+        for (int   code = 0xC4; code <= 0xFC; code += 0x08) {
             length[code] = 3;
         }
         length[0xCD] = 3;
         // ALU A,n
-        for (int code = 0xC6; code <= 0xFE; code += 0x08) {
+        for (int   code = 0xC6; code <= 0xFE; code += 0x08) {
             length[code] = 2;
         }
         // IN A,(n) и OUT (n),A

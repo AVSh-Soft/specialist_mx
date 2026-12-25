@@ -4,6 +4,8 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import java.awt.*;
+import java.awt.geom.Rectangle2D;
+import java.io.Serial;
 
 /**
  * Класс "Широкая каретка".
@@ -11,6 +13,7 @@ import java.awt.*;
  * @author O'Reilly and -=AVSh=-
  */
 public class WideCaret extends DefaultCaret {
+    @Serial
     private static final long serialVersionUID = -8622932384077305706L;
 
     /**
@@ -40,28 +43,34 @@ public class WideCaret extends DefaultCaret {
         final JTextComponent component = getComponent();
         if (component != null) {
             final char dotChar;
-            final Rectangle rectangle;
+            final Rectangle2D rect2D;
             try {
                 final int dot = getDot();
-                    rectangle = component.modelToView(dot);
-                if (rectangle == null) {
+                rect2D = component.modelToView2D(dot);
+                if (rect2D == null) {
                     return;
                 }
                 dotChar = component.getText(dot, 1).charAt(0);
-            } catch (BadLocationException e) {
+            } catch (BadLocationException _) {
                 return;
             }
-            if ((x != rectangle.x) || (y != rectangle.y)) {
+
+            final int rx = (int) Math.floor(rect2D.getX());
+            final int ry = (int) Math.floor(rect2D.getY());
+            final int rh = (int) Math.ceil (rect2D.getHeight());
+
+            if ((x != rx) || (y != ry)) {
                 repaint();
-                     x = rectangle.x;
-                     y = rectangle.y;
-                height = rectangle.height;
+                x = rx;
+                y = ry;
+                height = rh;
             }
-            graphics.setColor  (component.getCaretColor());
+
+            graphics.setColor(component.getCaretColor());
             graphics.setXORMode(component.getBackground());
             width = (dotChar == '\n') ? 1 : graphics.getFontMetrics().charWidth(dotChar);
             if (isVisible()) {
-                graphics.fillRect(rectangle.x, rectangle.y, width, rectangle.height);
+                graphics.fillRect(rx, ry, width, rh);
             }
         }
     }

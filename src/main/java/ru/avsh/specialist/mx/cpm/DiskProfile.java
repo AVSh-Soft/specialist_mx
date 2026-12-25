@@ -2,12 +2,12 @@ package ru.avsh.specialist.mx.cpm;
 
 /**
  * Параметры дискеты CP/M: геометрия, зарезервированные дорожки, размер блока и каталога.
- *
+ * <p>
  * Профиль описывает только раскладку образа: где начинается системная область, как номера
  * блоков переводятся в смещение (см. {@link BlockLayout}) и сколько записей вмещает каталог.
  * Читает и пишет файлы по профилю {@link CpmImageReader} и {@link CpmImageWriter},
  * а узнаёт формат по содержимому образа {@link DiskProfileFactory}.
- *
+ * <p>
  * Профиль — не полное описание дискеты: он не несёт таблицу аллокации блоков, а порядок
  * обхода секторов задаётся либо линейно (таблица перемежения {@code null}), либо таблицей
  * {@link #getSkewTable()}; «дорожка» здесь — это полный круг цилиндра, то есть обе стороны
@@ -72,17 +72,18 @@ public final class DiskProfile {
                        final int    tracks,
                        final int    sides ,
                        final int    sectorsPerTrack,
-                       final int    sectorSize,
+                       final int    sectorSize     ,
                        final int    reservedTracks ,
                        final int    blockSize ,
                        final int    dirEntries,
                        final int[]  skewTable) {
+
         this.fName            = name  ;
         this.fTracks          = tracks;
         this.fSides           = sides ;
         this.fSectorsPerTrack = sectorsPerTrack;
-        this.fSectorSize      = sectorSize;
-        this.fReservedTracks  = reservedTracks;
+        this.fSectorSize      = sectorSize     ;
+        this.fReservedTracks  = reservedTracks ;
         this.fBlockSize       = blockSize ;
         this.fDirEntries      = dirEntries;
         this.fSkewTable       = skewTable ;
@@ -154,7 +155,7 @@ public final class DiskProfile {
     /**
      * Считает блоки, которые остаются под каталог и файлы, — по ним выбирается ширина
      * указателя на блок и задаётся верхняя граница допустимых номеров блоков.
-     *
+     * <p>
      * Блоки адресуются от начала области данных, поэтому каталог занимает первые
      * {@code dirEntries * 32 / blockSize} блоков, а размер результата равен числу блоков
      * всей области данных, включая каталог. Если размер системной области не кратен
@@ -181,7 +182,7 @@ public final class DiskProfile {
 
     /**
      * Выбирает ширину указателя на блок в записи каталога: одна байтовая ячейка или пара.
-     *
+     * <p>
      * Под номера блоков в записи каталога отведено всегда 16 байт: в них укладывается либо
      * 16 однобайтовых указателей, либо 8 пар. Пары нужны, когда номеров блоков больше 255
      * и 8-битное поле их не вмещает — это CP/M 2.2 с {@code DSM > 255}. На ровно 256 блоках
