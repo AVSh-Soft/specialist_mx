@@ -6,44 +6,43 @@ import org.jetbrains.annotations.Nullable;
 import java.io.Serial;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 final class AsmLexer {
-
     static final Charset DEFAULT_CHARSET = Charset.forName("KOI8-R");
     private static final Map<String, Boolean> SINGLE_BYTE_MAP = new ConcurrentHashMap<>();
+    private static final Map<String, String> DIAG_MAP = buildDiagMap();
 
-    static final class CliError extends RuntimeException {
-        @Serial
-        private static final long serialVersionUID = 1L;
-        CliError(final String msg) { super(msg); }
+    private AsmLexer() {
     }
 
-    static final class SourceLine {
-        final int lineNumber;
-        final String rawLine;
-        final List<String> operands = new ArrayList<>();
-        @Nullable String labelName;
-        @Nullable String instruction;
-        @Nullable AsmError syntaxError;
-
-        SourceLine(final int lineNumber, @Nullable final String rawLine) {
-            this.lineNumber = lineNumber;
-            this.rawLine = (rawLine == null) ? "" : rawLine;
-        }
-
-        @NotNull
-        String upperInstruction() {
-            return (instruction == null) ? "" : instruction.toUpperCase(Locale.ROOT);
-        }
+    private static Map<String, String> buildDiagMap() {
+        final Map<String, String> m = new LinkedHashMap<>();
+        m.put("висячая запятая без продолжения списка", "dangling comma without continuation");
+        m.put("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved symbol");
+        m.put("зависимости EQU/DS не сходятся", "EQU/DS dependencies did not converge");
+        m.put("недопустимая последовательность байтов", "invalid byte sequence");
+        m.put("символ не представим этой кодировкой", "unmappable character for charset");
+        m.put("не закрыт символьный литерал", "unclosed character literal");
+        m.put("неподдержанная форма команды", "unsupported instruction form");
+        m.put("повторное объявление EQU", "duplicate EQU definition");
+        m.put("зарезервированное имя", "reserved identifier");
+        m.put("неизвестная команда", "unknown instruction");
+        m.put("неизвестный символ", "unknown identifier");
+        m.put("некорректный размер", "invalid size");
+        m.put("пустой элемент списка", "empty list item");
+        m.put("лишние операнды", "too many operands");
+        m.put("операндов", "operands");
+        m.put("операнда", "operand");
+        m.put("операнд", "operand");
+        m.put("повтор имени", "duplicate label");
+        m.put("плохое имя", "invalid identifier");
+        m.put("пустая метка", "empty label");
+        m.put("строка", "line");
+        return Collections.unmodifiableMap(m);
     }
-
-    private AsmLexer() {}
 
     @NotNull
     static String loadText(final byte @NotNull [] raw, final @NotNull Charset cs, final @NotNull String file) {
@@ -237,25 +236,141 @@ final class AsmLexer {
         return res;
     }
 
-    static String removeComment(final String line, final boolean allowAf) {
-        final var sb = new StringBuilder();
-        char q = 0;
+    @NotNull
+    static String removeComment(final @NotNull String line, final boolean allowAfPrime) {
+        final StringBuilder out = new StringBuilder(line.length());
+        char quote = 0;
         for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (q != 0) {
-                sb.append(c);
-                if (c == q) {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == q) sb.append(line.charAt(++i));
-                    else q = 0;
+            final char ch = line.charAt(i);
+            if (quote != 0) {
+                out.append(ch);
+                if (ch == quote) {
+                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
+                        out.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
                 }
-            } else if (c == ';') break;
-            else {
-                if (c == '"' || (c == '\'' && !(allowAf && endsWithAf(sb)))) q = c;
-                sb.append(c);
+            } else if (ch == ';') {
+                break;
+            } else {
+                if ((ch == '\'') && allowAfPrime && endsWithAf(out)) {
+                    out.append(ch);
+                    continue;
+                }
+                if ((ch == '\'') || (ch == '\"')) {
+                    quote = ch;
+                }
+                out.append(ch);
             }
         }
-        return sb.toString();
+        return out.toString();
     }
 
+    @NotNull
+    static List<String> tokenizeLine(final @NotNull String line, final boolean allowAfPrime) {
+        final List<String> tokens = new ArrayList<>();
+        final StringBuilder buf = new StringBuilder();
+        char quote = 0;
 
+        for (int i = 0; i < line.length(); i++) {
+            final char ch = line.charAt(i);
+            if (quote != 0) {
+                buf.append(ch);
+                if (ch == quote) {
+                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
+                        buf.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+            } else if ((ch == '\'') && allowAfPrime && endsWithAf(buf)) {
+                buf.append(ch);
+            } else if ((ch == '\'') || (ch == '\"')) {
+                quote = ch;
+                buf.append(ch);
+            } else if (Character.isWhitespace(ch)) {
+                if (!buf.isEmpty()) {
+                    tokens.add(buf.toString());
+                    buf.setLength(0);
+                }
+            } else if (ch == ',') {
+                if (!buf.isEmpty()) {
+                    tokens.add(buf.toString());
+                    buf.setLength(0);
+                }
+                tokens.add(",");
+            } else {
+                buf.append(ch);
+            }
+        }
+        if (!buf.isEmpty()) {
+            tokens.add(buf.toString());
+        }
+        return tokens;
+    }
+
+    static boolean isIdentStart(final char ch) {
+        return Character.isLetter(ch) || (ch == '_') || (ch == '$') || (ch == '?') || (ch == '@');
+    }
+
+    static boolean isIdentChar(final char ch) {
+        return isIdentStart(ch) || Character.isDigit(ch);
+    }
+
+    private static boolean isDirectiveOrKeyword(final @NotNull String token,
+                                                final @NotNull Predicate<String> reservedCheck) {
+
+        return switch (token.toUpperCase(Locale.ROOT)) {
+            case "ORG", "END", "EQU", "DB", "DEFB", "DW", "DEFW", "DS", "DEFS" -> true;
+            default -> reservedCheck.test(token);
+        };
+    }
+
+    static void validateSymbolName(final @NotNull String name,
+                                   final int lineNo,
+                                   final @NotNull Predicate<String> reservedCheck) {
+
+        if (name.isEmpty()) {
+            throw new AsmError(lineNo, "пустая метка");
+        }
+        if (!isValidIdent(name)) {
+            throw new AsmError(lineNo, "плохое имя '" + name + "'");
+        }
+        final String upper = name.toUpperCase(Locale.ROOT);
+        if (isDirectiveOrKeyword(upper, reservedCheck) || "AND".equals(upper)
+                || "OR".equals(upper) || "XOR".equals(upper) || "MOD".equals(upper)) {
+            throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
+        }
+    }
+
+    static final class CliError extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        CliError(final String msg) {
+            super(msg);
+        }
+    }
+
+    static final class SourceLine {
+        final int lineNumber;
+        final String rawLine;
+        final List<String> operands = new ArrayList<>();
+        @Nullable String labelName;
+        @Nullable String instruction;
+        @Nullable AsmError syntaxError;
+
+        SourceLine(final int lineNumber, @Nullable final String rawLine) {
+            this.lineNumber = lineNumber;
+            this.rawLine = (rawLine == null) ? "" : rawLine;
+        }
+
+        @NotNull
+        String upperInstruction() {
+            return (instruction == null) ? "" : instruction.toUpperCase(Locale.ROOT);
+        }
+    }
 }
