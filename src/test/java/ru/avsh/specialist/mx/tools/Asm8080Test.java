@@ -541,8 +541,6 @@ class Asm8080Test {
         assertEquals(BIOS14_SHA256, hexString(digest));
     }
 
-    // ------------------------------------------------------------------ расширения и рефакторинг
-
     @Test
     void test_low_high_and_unary_plus() {
         expectBytes("34 12", "DB LOW 1234h, HIGH 1234h");
@@ -579,6 +577,8 @@ class Asm8080Test {
         assertTrue(res.isOk(), () -> res.getErrors().toString());
         assertArrayEquals(bytes("01 02 03 04"), res.getImage());
     }
+
+    // ------------------------------------------------------------------ расширения и рефакторинг
 
     private static String hexString(final byte[] data) {
         final StringBuilder sb = new StringBuilder(data.length * 2);
