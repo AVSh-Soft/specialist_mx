@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -114,6 +115,9 @@ public class RamFixPatcher {
 
     // --- простые исключения с англ. выводом (любая консоль) ------------------
     static final class PatchException extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 2767192344238946406L;
+
         PatchException(String message) { super(message); }
     }
 
@@ -121,7 +125,7 @@ public class RamFixPatcher {
         throw new PatchException(message);
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         try {
             run(args);
         } catch (PatchException e) {
@@ -154,7 +158,7 @@ public class RamFixPatcher {
         writeFile(dst, out);
 
         // --- отчёт ---------------------------------------------------------------
-        List<int[]> changed = new ArrayList<int[]>();
+        List<int[]> changed = new ArrayList<>();
         collectRuns(out, sx, changed);
         System.out.println("RAMFOS V6.0 empty-RAM-disk fix v3");
         System.out.println("OK: wrote " + out.length + " bytes -> " + dst);
@@ -167,8 +171,8 @@ public class RamFixPatcher {
                 + "; helper @file " + hex4(HELPER_SITE) + " / CPU " + hex4(cpuOf(HELPER_SITE)));
         StringBuilder sb = new StringBuilder();
         for (int p : READERS) {
-            if (sb.length() > 0) {
-                sb.append(", ");
+            if (!sb.isEmpty()) {
+                 sb.append(", ");
             }
             sb.append(hex4(p)).append("(CPU ").append(hex4(cpuOf(p))).append(")");
         }
@@ -176,8 +180,8 @@ public class RamFixPatcher {
         StringBuilder rb = new StringBuilder();
         for (int[] ref : REFS) {
             int oldAddr = ((ref[3] & 0xFF) << 8) | (ref[2] & 0xFF);
-            if (rb.length() > 0) {
-                rb.append(", ");
+            if (!rb.isEmpty()) {
+                 rb.append(", ");
             }
             rb.append(hex2(ref[1])).append(" ")
               .append(hex4(oldAddr)).append("->").append(hex4(oldAddr - SHIFT))
@@ -296,7 +300,7 @@ public class RamFixPatcher {
     // живым прогоном; каноничное ПЗУ и эталон закреплены контрольными суммами.
 
     @Test
-    void test_patchProducesAcceptedArtifact() throws IOException {
+    void test_patchProducesAcceptedArtifact() {
         byte[] sx = requireOriginal();
         byte[] snapshot = sx.clone();
 
@@ -309,7 +313,7 @@ public class RamFixPatcher {
     }
 
     @Test
-    void test_repatchingRejected() throws IOException {
+    void test_repatchingRejected() {
         byte[] out = apply(requireOriginal());
 
         PatchException e = assertThrows(PatchException.class,

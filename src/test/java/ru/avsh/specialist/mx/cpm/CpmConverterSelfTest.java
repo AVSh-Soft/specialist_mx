@@ -8,7 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Проверка конвертера CP/M на настоящих образах дисков.
@@ -105,8 +107,7 @@ public final class CpmConverterSelfTest {
         } finally {
             deleteRecursively(tempDir);
         }
-        System.out.println(String.format(
-                "CpmConverterSelfTest: OK (passed=%d failed=0)", passed));
+        System.out.printf("CpmConverterSelfTest: OK (passed=%d failed=0)%n", passed);
     }
 
     /**
@@ -115,7 +116,7 @@ public final class CpmConverterSelfTest {
      * @param args аргументы командной строки (не используются)
      * @throws Exception если проверка не прошла
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         runAll();
     }
 
@@ -200,13 +201,12 @@ public final class CpmConverterSelfTest {
                         expected.isReadOnly(), actual.isReadOnly()));
             }
         }
-        System.out.println(String.format("  [PASS] %-22s %-42s %2d файлов",
-                sample.fFileName, sample.fProfileName, original.size()));
+        System.out.printf("  [PASS] %-22s %-42s %2d файлов%n", sample.fFileName, sample.fProfileName, original.size());
     }
 
     /**
      * Проверяет, что самый большой файл образа прочитан своей настоящей длины.
-     *
+     * <p>
      * Длина берётся не из поля {@code rc} записи каталога (оно неоднозначно), а из числа
      * назначенных блоков: у больших файлов ошибка в экстент-арифметике сокращает или
      * удлиняет файл — эта проверка её и ловит.
@@ -241,16 +241,16 @@ public final class CpmConverterSelfTest {
             return;
         }
         final List<Path> paths = new ArrayList<>();
-        try {
-            Files.walk(root).forEach(paths::add);
-        } catch (final IOException ignored) {
+        try (final Stream<Path> walk = Files.walk(root)) {
+            walk.forEach(paths::add);
+        } catch (final IOException _) {
             return;
         }
-        paths.sort((a, b) -> b.compareTo(a));
+        paths.sort(Comparator.reverseOrder());
         for (final Path path : paths) {
             try {
                 Files.deleteIfExists(path);
-            } catch (final IOException ignored) {
+            } catch (final IOException _) {
                 //
             }
         }

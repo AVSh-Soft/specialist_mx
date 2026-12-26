@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -103,8 +104,14 @@ public final class FdcImageSelfTest {
      * Собирает поток форматирования одной дорожки со стандартной разметкой:
      * промежутки, метка IAM и заданное число секторов одного размера.
      */
-    private static byte[] buildTrack(final int c, final int h, final int firstR, final int count,
-                                     final int nCode, final int dataMark, final int[] dataCrcOverride) {
+    private static byte[] buildTrack(final int c,
+                                     final int h,
+                                     final int firstR,
+                                     final int count,
+                                     final int nCode,
+                                     final int dataMark,
+                                     final int[] dataCrcOverride) {
+
         final TrackStream ts = new TrackStream();
         ts.fill(0x4E, 80);
         ts.sync();
@@ -128,7 +135,7 @@ public final class FdcImageSelfTest {
             passed++;
         } else {
             failed++;
-            System.out.println(String.format("FAILED: %s", name));
+            System.out.printf("FAILED: %s%n", name);
         }
     }
 
@@ -151,7 +158,10 @@ public final class FdcImageSelfTest {
             boolean allEmpty = true;
             for (int c = 0; c < 80; c++) {
                 for (int h = 0; h < 2; h++) {
-                    allEmpty &= blank.getTrack(c, h).sectors.isEmpty();
+                    final FloppyDiskImage.Track track = blank.getTrack(c, h);
+                    if (track != null) {
+                        allEmpty &= track.sectors.isEmpty();
+                    }
                 }
             }
             check(allEmpty, "Все дорожки пустого образа без секторов");
@@ -161,7 +171,7 @@ public final class FdcImageSelfTest {
             boolean rejected = false;
             try {
                 new FloppyDiskImage(garbage);
-            } catch (IOException e) {
+            } catch (IOException _) {
                 rejected = true;
             }
             check(rejected, "Файл без сигнатуры FDI отвергается");
@@ -198,9 +208,9 @@ public final class FdcImageSelfTest {
 
             final FloppyDiskImage reloaded = new FloppyDiskImage(savedFile);
             check((reloaded.getCylinders() == 83) && (reloaded.getHeads() == 2), "Сохранённая геометрия восстановилась");
-            final List<Sector> back0 = reloaded.getTrack(0, 0).sectors;
-            final List<Sector> back1 = reloaded.getTrack(0, 1).sectors;
-            final List<Sector> back2 = reloaded.getTrack(82, 0).sectors;
+            final List<Sector> back0 = Optional.ofNullable(reloaded.getTrack(0, 0)).map(track -> track.sectors).orElse(List.of());
+            final List<Sector> back1 = Optional.ofNullable(reloaded.getTrack(0, 1)).map(track -> track.sectors).orElse(List.of());
+            final List<Sector> back2 = Optional.ofNullable(reloaded.getTrack(82, 0)).map(track -> track.sectors).orElse(List.of());
             check((back0.size() == 5) && (back0.get(0).getSize() == 1024) && back0.get(0).crcOk
                     && Arrays.equals(back0.get(4).data, testData(5, 1024)), "Дорожка 5x1024 перезагрузилась");
             check((back1.size() == 9) && (back1.get(8).getSize() == 512)
@@ -215,19 +225,21 @@ public final class FdcImageSelfTest {
                     "Поток без адресных меток даёт пустую дорожку");
             forSave.replaceTrack(1, 0, FloppyDiskImage.parseMfmTrack(gapsOnly, gapsOnly.length));
             forSave.saveIfDirty();
-            check(new FloppyDiskImage(savedFile).getTrack(1, 0).sectors.isEmpty(),
-                    "Очищенная дорожка остаётся пустой после сохранения");
+            final FloppyDiskImage.Track track = new FloppyDiskImage(savedFile).getTrack(1, 0);
+            if (track != null) {
+                check(track.sectors.isEmpty(), "Очищенная дорожка остаётся пустой после сохранения");
+            }
 
             final int[] wrongCrc = {0x11, 0x22};
             final byte[] badCrcRaw = buildTrack(2, 0, 1, 1, 1, 0xFB, wrongCrc);
             final List<Sector> badCrcSectors = FloppyDiskImage.parseMfmTrack(badCrcRaw, badCrcRaw.length);
-            check((badCrcSectors.size() == 1) && !badCrcSectors.get(0).crcOk
-                            && Arrays.equals(badCrcSectors.get(0).data, testData(1, 256)),
+            check((badCrcSectors.size() == 1) && !badCrcSectors.getFirst().crcOk
+                            && Arrays.equals(badCrcSectors.getFirst().data, testData(1, 256)),
                     "Сектор с намеренно испорченной CRC сохраняется с признаком ошибки");
 
             final byte[] deletedRaw = buildTrack(2, 0, 1, 1, 1, 0xF8, null);
             final List<Sector> delSectors = FloppyDiskImage.parseMfmTrack(deletedRaw, deletedRaw.length);
-            check((delSectors.size() == 1) && delSectors.get(0).deleted && delSectors.get(0).crcOk,
+            check((delSectors.size() == 1) && delSectors.getFirst().deleted && delSectors.getFirst().crcOk,
                     "Метка удалённых данных даёт признак deleted при верной CRC");
 
             final TrackStream noDataTs = new TrackStream();
@@ -266,7 +278,7 @@ public final class FdcImageSelfTest {
             check(untouchedFile.setWritable(true), "Тестовый файл возвращён в режим записи");
 
             // =-=-=-= 6. Поиск секторов и конец цепочки =-=-=-
-            final List<Sector> chain = reloaded.getTrack(0, 0).sectors;
+            final List<Sector> chain = Optional.ofNullable(reloaded.getTrack(0, 0)).map(t -> t.sectors).orElse(List.of());
             boolean chainOk = true;
             for (int r = 1; r <= 5; r++) {
                 boolean found = false;
@@ -297,7 +309,7 @@ public final class FdcImageSelfTest {
             dir.toFile().delete();
         }
 
-        System.out.println(String.format("passed=%d failed=%d", passed, failed));
+        System.out.printf("passed=%d failed=%d%n", passed, failed);
     }
 
     /**
@@ -306,7 +318,7 @@ public final class FdcImageSelfTest {
      * @param args не используются
      * @throws Exception если проверка не прошла
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         runChecks();
     }
 

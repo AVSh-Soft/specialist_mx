@@ -110,7 +110,7 @@ public final class CpmImageBuilder {
      * @param args {@code [--fragment] [bios.asm] [выходной.файл]}
      * @throws Exception если сборка не удалась
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         try {
             runMain(args);
         } catch (final IllegalArgumentException | Asm8080.UsageError e) {

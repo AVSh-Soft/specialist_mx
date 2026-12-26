@@ -258,7 +258,7 @@ public final class Dsp3SelfTest {
      * @param args аргументы командной строки (для ключа {@code --snapshot})
      * @throws IOException если исходники не читаются
      */
-    public static void main(final @NotNull String[] args) throws IOException {
+    static void main(final @NotNull String[] args) throws IOException {
         runChecks(args);
         finish();
     }
@@ -377,7 +377,7 @@ public final class Dsp3SelfTest {
     }
 
     /**
-     * Склеенные исходники должны оставаться диалекно чистыми: ассемблер RAMFOS допускал
+     * Склеенные исходники должны оставаться диалектно чистыми: ассемблер RAMFOS допускал
      * локальные метки {@code @@n}, признак конца файла {@code Ъ} и включения вида
      * {@code #имя#}. Иначе склейка перестаёт быть простым конкатенированием.
      */

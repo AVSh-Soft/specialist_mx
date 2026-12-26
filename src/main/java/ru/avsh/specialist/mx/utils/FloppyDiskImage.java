@@ -108,7 +108,7 @@ public final class FloppyDiskImage {
      * @param file файл образа диска
      * @throws IOException файл не читается или не является образом FDI
      */
-    public FloppyDiskImage(@NotNull final File file) throws IOException {
+    public FloppyDiskImage(final @NotNull File file) throws IOException {
         fFile = file;
 
         final byte[] raw = Files.readAllBytes(file.toPath());
@@ -118,8 +118,8 @@ public final class FloppyDiskImage {
         final ByteBuffer buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
         fWriteProtect = raw[3] != 0;
         // Объявленная геометрия ограничивается физическими возможностями дисковода
-        fCylinders = Math.min(Math.max(buf.getShort(4) & 0xFFFF, 1), MAX_TRACKS);
-        fHeads     = Math.min(Math.max(buf.getShort(6) & 0xFFFF, 1), MAX_HEADS );
+        fCylinders = Math.clamp(buf.getShort(4) & 0xFFFF, 1, MAX_TRACKS);
+        fHeads     = Math.clamp(buf.getShort(6) & 0xFFFF, 1, MAX_HEADS );
         final int descOffset = buf.getShort( 8) & 0xFFFF;
         final int dataOffset = buf.getShort(10) & 0xFFFF;
         final int addInfoLen = buf.getShort(12) & 0xFFFF;
@@ -187,10 +187,10 @@ public final class FloppyDiskImage {
      * @param file проверяемый файл
      * @return true - файл начинается с сигнатуры "FDI".
      */
-    public static boolean isFdi(@NotNull final File file) {
+    public static boolean isFdi(final @NotNull File file) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             return (raf.read() == FDI_SIGN[0]) && (raf.read() == FDI_SIGN[1]) && (raf.read() == FDI_SIGN[2]);
-        } catch (IOException e) {
+        } catch (IOException _) {
             return false;
         }
     }
@@ -202,7 +202,7 @@ public final class FloppyDiskImage {
      * @param file целевой файл образа
      * @throws IOException ошибка записи файла
      */
-    public static void createBlankFdi(@NotNull final File file) throws IOException {
+    public static void createBlankFdi(final @NotNull File file) throws IOException {
         final int cylinders = 80;
         final int heads     =  2;
         final byte[] desc   = "Specialist MX blank diskette\0".getBytes(StandardCharsets.ISO_8859_1);
@@ -375,7 +375,7 @@ public final class FloppyDiskImage {
      * @param head     сторона
      * @param sectors  новые секторы дорожки (возможно, пустой список - дорожка очищается)
      */
-    public void replaceTrack(final int cylinder, final int head, @NotNull final List<Sector> sectors) {
+    public void replaceTrack(final int cylinder, final int head, final @NotNull List<Sector> sectors) {
         synchronized (fLock) {
             final Track track = getTrack(cylinder, head);
             if (track == null) {

@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -97,7 +96,7 @@ public final class CpmImageBuilderSelfTest {
      * @param args не используются
      * @throws Exception если эталон или ресурсы не читаются
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         runChecks();
         System.out.printf("passed=%d failed=%d%n", passed, failed);
         if (failed != 0) {
@@ -264,7 +263,7 @@ public final class CpmImageBuilderSelfTest {
     private static void stubPlacement(final byte[] reference) throws IOException {
         final String source = "\tORG  0DB00h\n\tDB   11h,22h,33h,44h,55h,66h,77h,88h\n";
         final Path src = Files.createTempFile(Paths.get("target"), "spmx-stub-", ".asm");
-        Files.write(src, source.getBytes(ASM_CHARSET));
+        Files.writeString(src, source, ASM_CHARSET);
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-stub-", ".odi");
         CpmImageBuilder.buildSystem(src.toFile(), out.toFile());
         final byte[] image = Files.readAllBytes(out);
@@ -312,7 +311,7 @@ public final class CpmImageBuilderSelfTest {
     private static void belowWindow() throws IOException {
         final String source = "\tORG  0C500h\n\tRET\n";
         final Path src = Files.createTempFile(Paths.get("target"), "spmx-low-", ".asm");
-        Files.write(src, source.getBytes(ASM_CHARSET));
+        Files.writeString(src, source, ASM_CHARSET);
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-low-", ".odi");
         try {
             CpmImageBuilder.buildSystem(src.toFile(), out.toFile());
@@ -353,7 +352,7 @@ public final class CpmImageBuilderSelfTest {
         try {
             CpmImageBuilder.buildSystem(new File("нет_такого_биоса.asm"), out.toFile());
             fail("отсутствующий биос обязан дать IOException");
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             check(true, "отсутствующий биос даёт IOException");
         }
         Files.deleteIfExists(out);
@@ -365,7 +364,7 @@ public final class CpmImageBuilderSelfTest {
     private static void badSource() throws IOException {
         final String source = "\tJUNK ???\n";
         final Path src = Files.createTempFile(Paths.get("target"), "spmx-bad-", ".asm");
-        Files.write(src, source.getBytes(ASM_CHARSET));
+        Files.writeString(src, source, ASM_CHARSET);
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-bad-", ".odi");
         try {
             CpmImageBuilder.buildSystem(src.toFile(), out.toFile());
@@ -382,7 +381,7 @@ public final class CpmImageBuilderSelfTest {
      * Хвост исходника после резерва {@code DS} ложится на своё смещение:
      * счётчик адреса не должен отставать от занятого места.
      */
-    private static void dsTailKept() throws Exception {
+    private static void dsTailKept() {
         final Asm8080.Result result = Asm8080.assemble(
                 "\tORG  0C300h\n\tDS   5\n\tDB   0AAh\n", ASM_CHARSET);
         check(result.isOk(), "исходник с резервом DS собирается: " + result.getErrors());
@@ -398,7 +397,7 @@ public final class CpmImageBuilderSelfTest {
     private static void foreignEncodingRejected() throws IOException {
         final String source = "\tORG  0C300h\n\tDB   'юа'\n";
         final Path src = Files.createTempFile(Paths.get("target"), "spmx-utf8-", ".asm");
-        Files.write(src, source.getBytes(StandardCharsets.UTF_8));
+        Files.writeString(src, source);
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-utf8-", ".odi");
         try {
             CpmImageBuilder.buildSystem(src.toFile(), out.toFile());

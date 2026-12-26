@@ -23,8 +23,8 @@ class AsmZ80Test {
     /** Адрес раундтрипа: выбран произвольно, но фиксирован для воспроизводимости. */
     private static final int ADDRESS = 0x1234;
 
-    private static final String[] REG8 = {"B", "C", "D", "E", "H", "L", "A"};
-    private static final int[]   SLOT8 = {0, 1, 2, 3, 4, 5, 7};
+    private static final String[] REG8  = {"B", "C", "D", "E", "H", "L", "A"};
+    private static final    int[] SLOT8 = {0, 1, 2, 3, 4, 5, 7};
     private static final String[] PAIRS = {"BC", "DE", "HL", "SP"};
     private static final String[] CONDS = {"NZ", "Z", "NC", "C", "PO", "PE", "P", "M"};
 
@@ -368,20 +368,21 @@ class AsmZ80Test {
     @Test
     void test_typical_program() {
         expectBytes("F3 31 FE FF AF 7E FE 41 CA 0E 80 23 10 F7 FB C9",
-                "ORG 8000h\n"
-                + "start:\n"
-                + "  DI\n"
-                + "  LD SP,0FFFEh\n"
-                + "  XOR A\n"
-                + "loop:\n"
-                + "  LD A,(HL)\n"
-                + "  CP 'A'\n"
-                + "  JP Z,done\n"
-                + "  INC HL\n"
-                + "  DJNZ loop\n"
-                + "done:\n"
-                + "  EI\n"
-                + "  RET");
+                """
+                        ORG 8000h
+                        start:
+                          DI
+                          LD SP,0FFFEh
+                          XOR A
+                        loop:
+                          LD A,(HL)
+                          CP 'A'
+                          JP Z,done
+                          INC HL
+                          DJNZ loop
+                        done:
+                          EI
+                          RET""");
     }
 
     // ------------------------------------------------------------------ раундтрип
@@ -834,8 +835,8 @@ class AsmZ80Test {
     private static String hex(final int... values) {
         final StringBuilder sb = new StringBuilder();
         for (final int value : values) {
-            if (sb.length() > 0) {
-                sb.append(' ');
+            if (!sb.isEmpty()) {
+                 sb.append(' ');
             }
             sb.append(String.format("%02X", value & 0xFF));
         }

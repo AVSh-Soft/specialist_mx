@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * Этот класс предназначен для поиска файлов.
  *
  * @author Стаценко Владимир
- * http://www.vova-prog.narod.ru
+ * <a href="https://www.simplecoding.org/poisk-fajlov.html#more-51">Создание приложения для поиска файлов на Java</a>
  */
 public class FileFinder {
     //константы для определения объектов, которые нужно найти

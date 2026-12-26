@@ -566,8 +566,8 @@ class Asm8080Test {
     private static String hex(final int... values) {
         final StringBuilder sb = new StringBuilder();
         for (final int value : values) {
-            if (sb.length() > 0) {
-                sb.append(' ');
+            if (!sb.isEmpty()) {
+                 sb.append(' ');
             }
             sb.append(String.format("%02X", value & 0xFF));
         }

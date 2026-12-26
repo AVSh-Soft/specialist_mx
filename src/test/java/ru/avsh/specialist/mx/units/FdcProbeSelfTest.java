@@ -944,8 +944,12 @@ public final class FdcProbeSelfTest {
         return body;
     }
 
-    private static byte[] buildFormatterTrack(final int c, final int h, final int count, final int nCode,
+    private static byte[] buildFormatterTrack(final int c,
+                                              final int h,
+                                              final int count,
+                                              final int nCode,
                                               final int deletedSector) {
+
         final TrackStream ts = new TrackStream();
         ts.fill(0x4E, 80);
         ts.sync();
@@ -1041,7 +1045,7 @@ public final class FdcProbeSelfTest {
                     }
                 }
                 System.out.println(jr + " st=" + String.format("%02X", memory.readByte(ADDR_FDC_CMD)));
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
         }
@@ -1050,8 +1054,8 @@ public final class FdcProbeSelfTest {
         final byte[] probe = buildProbe();
         final int start = 0x0100;
         cpu.setCommonRegPair(9, start); // PC = 0x0100
-        memory.writeByte(5, 0xC9); // RET
-        memory.writeByte(6, 0xF0); // база BDOS: 0xFDF0
+        memory.writeByte(5, 0xC9);   // RET
+        memory.writeByte(6, 0xF0);   // база BDOS: 0xFDF0
         memory.writeByte(7, 0xFD);
         for (int i = 0; i < probe.length; i++) {
             memory.writeByte(i + start, probe[i] & 0xFF);
@@ -1151,7 +1155,7 @@ public final class FdcProbeSelfTest {
      * @param args не используются
      * @throws Exception если проверка не прошла
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         runChecks();
         if (failed > 0) {
             System.exit(1);

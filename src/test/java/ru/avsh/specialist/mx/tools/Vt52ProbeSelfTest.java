@@ -78,11 +78,11 @@ public final class Vt52ProbeSelfTest {
     private static final int PROGRAM_TOP = 0xC000;
 
     /** Код ESC на проводе. */
-    private static final int ESC   = 0x1B;
+    private static final int ESC = 0x1B;
     /** Код DEL: в режиме 64 драйвер подменяет его служебным кодом, в 80 пропускает в ROM. */
-    private static final int DEL   = 0x7F;
+    private static final int DEL = 0x7F;
     /** Terminator последовательности: печатает prdstr, а не функция 9. */
-    private static final int END_  = 0x00;
+    private static final int END = 0x00;
     /** Байт '$': на нём функция 9 обрывает строку, в таблицах его быть не может. */
     private static final int DOLLAR = 0x24;
 
@@ -252,7 +252,7 @@ public final class Vt52ProbeSelfTest {
      * @param args не используются
      * @throws IOException если исходник или образ не читаются
      */
-    public static void main(final String[] args) throws IOException {
+    static void main(final String[] args) throws IOException {
         runChecks();
         finish();
     }
@@ -293,7 +293,7 @@ public final class Vt52ProbeSelfTest {
         // в этом эмуляторе открывает окно отладчика вместо ожидания.
         final Integer outer = sym.get("ZOUTER");
         final Integer inner = sym.get("ZINNER");
-        final long budget = ((outer == null) || (inner == null)) ? -1 : (long) outer.intValue() * inner.intValue();
+        final long budget = ((outer == null) || (inner == null)) ? -1 : (long) outer * inner;
         check((budget >= 10_000) && (budget <= 200_000),
               String.format("бюджет опроса ESC Z конечен и измеряем: %s x %s = %s попыток", outer, inner, budget));
     }
@@ -305,7 +305,7 @@ public final class Vt52ProbeSelfTest {
      */
     private static void checkColumns(final @NotNull Map<String,Integer> sym, final byte @NotNull [] image) {
         final Integer cols = sym.get("cols");
-        check((cols != null) && inImage(cols, image.length) && (u8(image, cols) == COLS64),
+        check(inImage(cols, image.length) && (u8(image, cols) == COLS64),
               String.format("ячейка ширины cols изначально равна %d (факт %s)", COLS64, cellAt(cols, image)));
         final Integer maxima = sym.get("colMax");
         final Integer end    = sym.get("colMaxEnd");
@@ -335,7 +335,7 @@ public final class Vt52ProbeSelfTest {
             final String name   = SEQ_NAMES[i];
             final int    letter = SEQ_LETTERS[i];
             final Integer at    = sym.get(name);
-            if ((at == null) || !inImage(at, image.length)) {
+            if (!inImage(at, image.length)) {
                 check(false, String.format("таблица %s отсутствует в образе", name));
                 continue;
             }
@@ -347,7 +347,7 @@ public final class Vt52ProbeSelfTest {
                 continue;
             }
             final int term = at + expect.length;
-            check(inImage(term, image.length) && (u8(image, term) == END_),
+            check(inImage(term, image.length) && (u8(image, term) == END),
                   String.format("%s = %s, terminator 00h на месте", name, hex(expect)));
             // Строковый ограничитель внутри таблицы стоил бы молчаливого обрыва печати:
             // печатающая строки функция 9 обрывается на '$'.
@@ -355,6 +355,7 @@ public final class Vt52ProbeSelfTest {
             for (int k = 0; k < expect.length; k++) {
                 if (u8(image, at + k) == DOLLAR) {
                     clean = false;
+                    break;
                 }
             }
             check(clean, name + ": в байтах кода нет '$' - побайтная печать не оборвётся");
@@ -447,8 +448,8 @@ public final class Vt52ProbeSelfTest {
                             prev--;
                         }
                         if (!PAUSE_CALL.matcher(code[prev]).find()) {
-                            if (bare.length() > 0) {
-                                bare.append(", ");
+                            if (!bare.isEmpty()) {
+                                 bare.append(", ");
                             }
                             bare.append(name).append(":").append(i + 1);
                         }
@@ -459,9 +460,9 @@ public final class Vt52ProbeSelfTest {
                 }
             }
         }
-        check((gates > 0) && (bare.length() == 0),
+        check((gates > 0) && (bare.isEmpty()),
               String.format("перед очисткой кадра с замером стоит пауза (очисток после замера %d, без паузы: %s)",
-                            gates, bare.length() == 0 ? "-" : bare));
+                            gates, bare.isEmpty() ? "-" : bare));
     }
 
     /**
@@ -522,21 +523,21 @@ public final class Vt52ProbeSelfTest {
                 }
             }
             if (PAUSE_CALL.matcher(code[last]).find()) {
-                if (tails.length() > 0) {
-                    tails.append(", ");
+                if (!tails.isEmpty()) {
+                     tails.append(", ");
                 }
                 tails.append(name).append(":").append(last + 1);
             }
             final int first = screen;
             screen += pauses + 1;
-            if (map.length() > 0) {
-                map.append(", ");
+            if (!map.isEmpty()) {
+                 map.append(", ");
             }
             map.append("T").append(c).append(" ").append(first).append("..").append(screen - 1);
         }
-        check(tails.length() == 0,
+        check(tails.isEmpty(),
               String.format("тело проверки не заканчивается паузой - кадр держит пауза диспетчера "
-                            + "(с хвостовой паузой: %s)", tails.length() == 0 ? "-" : tails));
+                            + "(с хвостовой паузой: %s)", tails.isEmpty() ? "-" : tails));
         check(known == CHECKS.length,
               String.format("карта экранов прогона: %s (всего %d)", map, screen - 1));
     }
@@ -638,14 +639,14 @@ public final class Vt52ProbeSelfTest {
         final StringBuilder missing = new StringBuilder();
         for (final String name : CHECKS) {
             if (!Pattern.compile("^" + name + "\\b", Pattern.MULTILINE).matcher(code).find()) {
-                if (missing.length() > 0) {
-                    missing.append(", ");
+                if (!missing.isEmpty()) {
+                     missing.append(", ");
                 }
                 missing.append(name);
             }
         }
-        check(missing.length() == 0, String.format("все проверки T0..T%d на месте (нет: %s)",
-                CHECKS.length - 1, missing.length() == 0 ? "-" : missing));
+        check(missing.isEmpty(), String.format("все проверки T0..T%d на месте (нет: %s)",
+                CHECKS.length - 1, missing.isEmpty() ? "-" : missing));
 
         final String[] lines = code.split("\r?\n");
         final StringBuilder bare = new StringBuilder();
@@ -666,15 +667,15 @@ public final class Vt52ProbeSelfTest {
             if (paused) {
                 guarded++;
             } else {
-                if (bare.length() > 0) {
-                    bare.append(", ");
+                if (!bare.isEmpty()) {
+                     bare.append(", ");
                 }
                 bare.append(m.group(1)).append(":").append(i + 1);
             }
         }
-        check((guarded > 0) && (bare.length() == 0),
+        check((guarded > 0) && bare.isEmpty(),
               String.format("каждый вызов проверки прикрыт паузой (прикрыто %d, без паузы: %s)",
-                            guarded, bare.length() == 0 ? "-" : bare));
+                            guarded, bare.isEmpty() ? "-" : bare));
     }
 
     /**
@@ -704,15 +705,15 @@ public final class Vt52ProbeSelfTest {
                 break;
             }
             if (!afterClean) {
-                if (onFrame.length() > 0) {
-                    onFrame.append(", ");
+                if (!onFrame.isEmpty()) {
+                     onFrame.append(", ");
                 }
                 onFrame.append(m.group(1)).append(":").append(i + 1);
             }
         }
-        check((hints > 0) && (onFrame.length() == 0),
+        check((hints > 0) && onFrame.isEmpty(),
               String.format("каждая из %d подсказок печатается на чистом экране (без newFrame: %s)",
-                            hints, (onFrame.length() == 0 ? "-" : onFrame)));
+                            hints, (onFrame.isEmpty() ? "-" : onFrame)));
 
         final StringBuilder dirtyFrame = new StringBuilder();
         for (final String name : CHECKS) {
@@ -728,15 +729,15 @@ public final class Vt52ProbeSelfTest {
                 }
             }
             if ((pause >= 0) && !frameClearedBeforeOutput(code, pause + 1)) {
-                if (dirtyFrame.length() > 0) {
-                    dirtyFrame.append(", ");
+                if (!dirtyFrame.isEmpty()) {
+                     dirtyFrame.append(", ");
                 }
                 dirtyFrame.append(name);
             }
         }
-        check(dirtyFrame.length() == 0,
+        check(dirtyFrame.isEmpty(),
               "после паузы кадр очищен до первого вывода (без очистки: "
-                      + (dirtyFrame.length() == 0 ? "-" : dirtyFrame) + ")");
+                      + (dirtyFrame.isEmpty() ? "-" : dirtyFrame) + ")");
     }
 
     /** Строка с меткой процедуры проверки в первой колонке, или {@code -1}. */
@@ -939,7 +940,7 @@ public final class Vt52ProbeSelfTest {
 
     /** Значение байта по адресу метки, null - если метки нет или она вне образа. */
     private static @Nullable Integer cellAt(final @Nullable Integer addr, final byte @NotNull [] image) {
-        return inImage(addr, image.length) ? Integer.valueOf(u8(image, addr)) : null;
+        return inImage(addr, image.length) ? u8(image, addr) : null;
     }
 
     private static @NotNull String calibrationDump(final int at, final byte @NotNull [] image) {

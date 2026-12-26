@@ -148,7 +148,7 @@ public final class FreqSyncSelfTest {
      * @param args не используются
      * @throws IOException если исходник не читается
      */
-    public static void main(final @NotNull String[] args) throws IOException {
+    static void main(final @NotNull String[] args) throws IOException {
         runChecks();
         if (failed > 0) {
             System.exit(1);
@@ -231,8 +231,10 @@ public final class FreqSyncSelfTest {
      * одна принятая программа (он работал на «Орионе» с тактовой 2.5 МГц), поэтому её
      * обрыв в прогоне не виден: протокол выглядел бы как удачный прогон режима HOLD.
      */
-    private static void checkSyncModes(final @NotNull Map<String,Integer> sym, final @NotNull String source,
-                                       final @NotNull byte[] image) {
+    private static void checkSyncModes(final @NotNull Map<String,Integer> sym,
+                                       final @NotNull String source,
+                                       final byte @NotNull [] image) {
+
         check((value(sym, "sync") != null) && (value(sym, "cntdrq") != null),
               "есть ячейка выбранного способа и счётчик таймаутов ожидания DRQ");
         check((value(sym, "bdy") != null) && (value(sym, "wtdrq") != null),
@@ -251,7 +253,7 @@ public final class FreqSyncSelfTest {
      * Размер данных и стека должен оставлять запас: ячейки входят в образ через DS,
      * поэтому растут вместе с файлом, а собственный стек обязан покрывать вызовы BDOS.
      */
-    private static void checkDataLayout(final @NotNull Map<String,Integer> sym, final @NotNull byte[] image) {
+    private static void checkDataLayout(final @NotNull Map<String,Integer> sym, final byte @NotNull [] image) {
         final Integer stack = value(sym, "stack");
         final Integer mode  = value(sym, "mode");
         final Integer depth = value(sym, "STACKSZ");
@@ -268,7 +270,7 @@ public final class FreqSyncSelfTest {
      * Граница кода нужна, чтобы отличать код от ячеек и строк: она же показывает,
      * сколько места занимают данные (через DS они входят в образ).
      */
-    private static void checkCodeEnd(final @NotNull Map<String,Integer> sym, final @NotNull byte[] image) {
+    private static void checkCodeEnd(final @NotNull Map<String,Integer> sym, final byte @NotNull [] image) {
         final Integer codeEnd = value(sym, "codeend");
         check((codeEnd != null) && (codeEnd > ORG) && (codeEnd <= ORG + image.length),
               String.format("метка границы кода codeend внутри образа (код %d байт, данных и стека %d)",
@@ -334,7 +336,7 @@ public final class FreqSyncSelfTest {
     }
 
     /** Сколько раз в собранном образе встретился однобайтовый код с таким операндом. */
-    private static int countImmediate(final @NotNull byte[] image, final int opcode, final int operand) {
+    private static int countImmediate(final byte @NotNull [] image, final int opcode, final int operand) {
         int found = 0;
         for (int i = 0; (i + 1) < image.length; i++) {
             if (((image[i] & 0xFF) == opcode) && ((image[i + 1] & 0xFF) == operand)) {

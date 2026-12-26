@@ -29,85 +29,87 @@ class CpuZ80Test {
      * поэтому в эталоне его тоже нет.
      */
     private static final String Z80_EXERCISER_RESULT =
-            "Z80 instruction exerciser\n" +
-                    "<adc,sbc> hl,<bc,de,hl,sp>....  OK\n" +
-                    "add hl,<bc,de,hl,sp>..........  OK\n" +
-                    "add ix,<bc,de,ix,sp>..........  OK\n" +
-                    "add iy,<bc,de,iy,sp>..........  OK\n" +
-                    "aluop a,nn....................  OK\n" +
-                    "aluop a,<b,c,d,e,h,l,(hl),a>..  OK\n" +
-                    "aluop a,<ixh,ixl,iyh,iyl>.....  OK\n" +
-                    "aluop a,(<ix,iy>+1)...........  OK\n" +
-                    "bit n,(<ix,iy>+1).............  OK\n" +
-                    "bit n,<b,c,d,e,h,l,(hl),a>....  OK\n" +
-                    "cpd<r>........................  OK\n" +
-                    "cpi<r>........................  OK\n" +
-                    "<daa,cpl,scf,ccf>.............  OK\n" +
-                    "<inc,dec> a...................  OK\n" +
-                    "<inc,dec> b...................  OK\n" +
-                    "<inc,dec> bc..................  OK\n" +
-                    "<inc,dec> c...................  OK\n" +
-                    "<inc,dec> d...................  OK\n" +
-                    "<inc,dec> de..................  OK\n" +
-                    "<inc,dec> e...................  OK\n" +
-                    "<inc,dec> h...................  OK\n" +
-                    "<inc,dec> hl..................  OK\n" +
-                    "<inc,dec> ix..................  OK\n" +
-                    "<inc,dec> iy..................  OK\n" +
-                    "<inc,dec> l...................  OK\n" +
-                    "<inc,dec> (hl)................  OK\n" +
-                    "<inc,dec> sp..................  OK\n" +
-                    "<inc,dec> (<ix,iy>+1).........  OK\n" +
-                    "<inc,dec> ixh.................  OK\n" +
-                    "<inc,dec> ixl.................  OK\n" +
-                    "<inc,dec> iyh.................  OK\n" +
-                    "<inc,dec> iyl.................  OK\n" +
-                    "ld <bc,de>,(nnnn).............  OK\n" +
-                    "ld hl,(nnnn)..................  OK\n" +
-                    "ld sp,(nnnn)..................  OK\n" +
-                    "ld <ix,iy>,(nnnn).............  OK\n" +
-                    "ld (nnnn),<bc,de>.............  OK\n" +
-                    "ld (nnnn),hl..................  OK\n" +
-                    "ld (nnnn),sp..................  OK\n" +
-                    "ld (nnnn),<ix,iy>.............  OK\n" +
-                    "ld <bc,de,hl,sp>,nnnn.........  OK\n" +
-                    "ld <ix,iy>,nnnn...............  OK\n" +
-                    "ld a,<(bc),(de)>..............  OK\n" +
-                    "ld <b,c,d,e,h,l,(hl),a>,nn....  OK\n" +
-                    "ld (<ix,iy>+1),nn.............  OK\n" +
-                    "ld <b,c,d,e>,(<ix,iy>+1)......  OK\n" +
-                    "ld <h,l>,(<ix,iy>+1)..........  OK\n" +
-                    "ld a,(<ix,iy>+1)..............  OK\n" +
-                    "ld <ixh,ixl,iyh,iyl>,nn.......  OK\n" +
-                    "ld <bcdehla>,<bcdehla>........  OK\n" +
-                    "ld <bcdexya>,<bcdexya>........  OK\n" +
-                    "ld a,(nnnn) / ld (nnnn),a.....  OK\n" +
-                    "ldd<r> (1)....................  OK\n" +
-                    "ldd<r> (2)....................  OK\n" +
-                    "ldi<r> (1)....................  OK\n" +
-                    "ldi<r> (2)....................  OK\n" +
-                    "neg...........................  OK\n" +
-                    "<rrd,rld>.....................  OK\n" +
-                    "<rlca,rrca,rla,rra>...........  OK\n" +
-                    "shf/rot (<ix,iy>+1)...........  OK\n" +
-                    "shf/rot <b,c,d,e,h,l,(hl),a>..  OK\n" +
-                    "<set,res> n,<bcdehl(hl)a>.....  OK\n" +
-                    "<set,res> n,(<ix,iy>+1).......  OK\n" +
-                    "ld (<ix,iy>+1),<b,c,d,e>......  OK\n" +
-                    "ld (<ix,iy>+1),<h,l>..........  OK\n" +
-                    "ld (<ix,iy>+1),a..............  OK\n" +
-                    "ld (<bc,de>),a................  OK\n" +
-                    "Tests complete";
+            """
+                    Z80 instruction exerciser
+                    <adc,sbc> hl,<bc,de,hl,sp>....  OK
+                    add hl,<bc,de,hl,sp>..........  OK
+                    add ix,<bc,de,ix,sp>..........  OK
+                    add iy,<bc,de,iy,sp>..........  OK
+                    aluop a,nn....................  OK
+                    aluop a,<b,c,d,e,h,l,(hl),a>..  OK
+                    aluop a,<ixh,ixl,iyh,iyl>.....  OK
+                    aluop a,(<ix,iy>+1)...........  OK
+                    bit n,(<ix,iy>+1).............  OK
+                    bit n,<b,c,d,e,h,l,(hl),a>....  OK
+                    cpd<r>........................  OK
+                    cpi<r>........................  OK
+                    <daa,cpl,scf,ccf>.............  OK
+                    <inc,dec> a...................  OK
+                    <inc,dec> b...................  OK
+                    <inc,dec> bc..................  OK
+                    <inc,dec> c...................  OK
+                    <inc,dec> d...................  OK
+                    <inc,dec> de..................  OK
+                    <inc,dec> e...................  OK
+                    <inc,dec> h...................  OK
+                    <inc,dec> hl..................  OK
+                    <inc,dec> ix..................  OK
+                    <inc,dec> iy..................  OK
+                    <inc,dec> l...................  OK
+                    <inc,dec> (hl)................  OK
+                    <inc,dec> sp..................  OK
+                    <inc,dec> (<ix,iy>+1).........  OK
+                    <inc,dec> ixh.................  OK
+                    <inc,dec> ixl.................  OK
+                    <inc,dec> iyh.................  OK
+                    <inc,dec> iyl.................  OK
+                    ld <bc,de>,(nnnn).............  OK
+                    ld hl,(nnnn)..................  OK
+                    ld sp,(nnnn)..................  OK
+                    ld <ix,iy>,(nnnn).............  OK
+                    ld (nnnn),<bc,de>.............  OK
+                    ld (nnnn),hl..................  OK
+                    ld (nnnn),sp..................  OK
+                    ld (nnnn),<ix,iy>.............  OK
+                    ld <bc,de,hl,sp>,nnnn.........  OK
+                    ld <ix,iy>,nnnn...............  OK
+                    ld a,<(bc),(de)>..............  OK
+                    ld <b,c,d,e,h,l,(hl),a>,nn....  OK
+                    ld (<ix,iy>+1),nn.............  OK
+                    ld <b,c,d,e>,(<ix,iy>+1)......  OK
+                    ld <h,l>,(<ix,iy>+1)..........  OK
+                    ld a,(<ix,iy>+1)..............  OK
+                    ld <ixh,ixl,iyh,iyl>,nn.......  OK
+                    ld <bcdehla>,<bcdehla>........  OK
+                    ld <bcdexya>,<bcdexya>........  OK
+                    ld a,(nnnn) / ld (nnnn),a.....  OK
+                    ldd<r> (1)....................  OK
+                    ldd<r> (2)....................  OK
+                    ldi<r> (1)....................  OK
+                    ldi<r> (2)....................  OK
+                    neg...........................  OK
+                    <rrd,rld>.....................  OK
+                    <rlca,rrca,rla,rra>...........  OK
+                    shf/rot (<ix,iy>+1)...........  OK
+                    shf/rot <b,c,d,e,h,l,(hl),a>..  OK
+                    <set,res> n,<bcdehl(hl)a>.....  OK
+                    <set,res> n,(<ix,iy>+1).......  OK
+                    ld (<ix,iy>+1),<b,c,d,e>......  OK
+                    ld (<ix,iy>+1),<h,l>..........  OK
+                    ld (<ix,iy>+1),a..............  OK
+                    ld (<bc,de>),a................  OK
+                    Tests complete""";
 
     @Test
     void test_z80type() {
         final String text = loadAndExecuteCpmProg(true, "z80type.com", Duration.ofMinutes(1), "/D");
-        assertEquals(
-                "Z80 Processor Type Detection (C) 2024 Sergey Kiselev\n" +
-                        "Raw results:       Z180: 00 CMOS: FE U880: 00 XF/YF: FF\n" +
-                        "XF/YF flags test:  C000C000\n" +
-                        "Detected CPU type: Zilog Z80, Zilog Z08400 or similar NMOS CPU\n" +
-                        "                   Mostek MK3880N, SGS/ST Z8400, Sharp LH0080A, KR1858VM1\n",
+        assertEquals("""
+                        Z80 Processor Type Detection (C) 2024 Sergey Kiselev
+                        Raw results:       Z180: 00 CMOS: FE U880: 00 XF/YF: FF
+                        XF/YF flags test:  C000C000
+                        Detected CPU type: Zilog Z80, Zilog Z08400 or similar NMOS CPU
+                                           Mostek MK3880N, SGS/ST Z8400, Sharp LH0080A, KR1858VM1
+                        """,
                 text);
     }
 
