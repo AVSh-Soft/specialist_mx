@@ -1,12 +1,18 @@
 package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
+import java.util.function.BiFunction;
 
 abstract class AbstractAsm {
-
     protected static final int MAX_CONV_PASSES = 32;
     protected static final int BYTES_PER_LST_LINE = 8;
 
@@ -62,6 +68,7 @@ abstract class AbstractAsm {
                 new ArrayList<>(diagList),
                 overwriteCount);
     }
+
     private void executePass(final boolean strict, final boolean emit) {
         curAddr = 0;
         minOrigin = -1;
@@ -151,6 +158,7 @@ abstract class AbstractAsm {
         registerSymbol(label, val, line.lineNumber);
         equNames.add(label);
     }
+
     private void processDs(final @NotNull AsmLexer.SourceLine line) {
         checkOperandCount(line, 1);
         final int size = evalNonNeg(line.operands.getFirst(), line.lineNumber, "DS");
@@ -212,6 +220,7 @@ abstract class AbstractAsm {
         }
         emitBytes(line, out);
     }
+
     private static boolean isSingleQuotedString(final @NotNull String s) {
         final char q = s.charAt(0);
         int pos = 1;
@@ -277,6 +286,7 @@ abstract class AbstractAsm {
     private void appendReserveListing(final int addr, final int len, final @NotNull AsmLexer.SourceLine line) {
         lstLines.add(formatLstRow(addr, "(рез " + hex16(len) + ')', line));
     }
+
     private void appendBytesListing(final int addr,
                                     final @NotNull List<Integer> bytes,
                                     final @NotNull AsmLexer.SourceLine line,
@@ -336,6 +346,7 @@ abstract class AbstractAsm {
     protected static String hex16(final int val) {
         return String.format("%04Xh", val & 0xFFFF);
     }
+
     private byte[] packBinary() {
         if (memBytes.isEmpty() && dsZones.isEmpty()) {
             diagList.add("образ не заполнялся");
@@ -437,4 +448,323 @@ abstract class AbstractAsm {
         return val;
     }
 
+    static void executeCli(final @NotNull String tool,
+                           final @NotNull String[] args,
+                           final @NotNull BiFunction<String, Charset, AsmResult> compiler) {
+        try {
+            runCliInternal(tool, args, compiler);
+        } catch (final AsmLexer.CliError | IOException e) {
+            System.err.println(AsmLexer.translateDiag(e.getMessage()));
+            System.exit(2);
+        }
+    }
+
+    private static void runCliInternal(final @NotNull String tool,
+                                       final @NotNull String[] args,
+                                       final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
+        String src = null, out = null, lst = null, enc = AsmLexer.DEFAULT_CHARSET.name();
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--enc" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("--enc требует кодировку");
+                    enc = args[i];
+                }
+                case "-o" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("-o требует файл");
+                    out = args[i];
+                }
+                case "--lst" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("--lst требует файл");
+                    lst = args[i];
+                }
+                default -> {
+                    if (args[i].startsWith("-")) throw new AsmLexer.CliError("неизвестный ключ " + args[i]);
+                    if (src != null) throw new AsmLexer.CliError("задано несколько файлов");
+                    src = args[i];
+                }
+            }
+        }
+        if (src == null)
+            throw new AsmLexer.CliError("использование: " + tool + " файл [--enc имя] [-o файл] [--lst файл]");
+        finishCli(src, out, lst, enc, compiler);
+    }
+
+    private static void finishCli(final @NotNull String src,
+                                  final @Nullable String out,
+                                  final @Nullable String lst,
+                                  final @NotNull String enc,
+                                  final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
+        final Charset cs;
+        try {
+            cs = Charset.forName(enc);
+        } catch (final Exception _) {
+            throw new AsmLexer.CliError("кодировка '" + enc + "' неизвестна");
+        }
+        final Path srcPath = Paths.get(src);
+        final AsmResult res = compiler.apply(AsmLexer.loadText(Files.readAllBytes(srcPath), cs, src), cs);
+        if (!res.isOk()) {
+            res.getErrors().forEach(e -> System.err.println(AsmLexer.translateDiag(e)));
+            System.err.println("FAIL: " + res.getErrors().size() + " error(s)");
+            System.exit(1);
+        }
+        final String fileName = srcPath.getFileName().toString();
+        final int dot = fileName.lastIndexOf('.');
+        final String binName = (out != null) ? out : ((dot > 0 ? fileName.substring(0, dot) : fileName) + ".bin");
+        final Path binPath = resolveOutPath(srcPath, binName);
+        Files.write(binPath, res.getImage());
+        System.out.println("OK origin=" + hex16(res.getOrigin()) + " size=" + res.getImage().length
+                + " end=" + hex16(res.getOrigin() + res.getImage().length - 1)
+                + " symbols=" + res.getSymbols().size() + " overwritten=" + res.getOverwritten() + " -> " + binPath);
+        if (lst != null) {
+            final List<String> lines = new ArrayList<>();
+            lines.add("; " + src);
+            lines.addAll(res.getListing());
+            Files.write(resolveOutPath(srcPath, lst), lines, StandardCharsets.UTF_8);
+        }
+    }
+
+    @NotNull
+    private static Path resolveOutPath(final @NotNull Path src, final @NotNull String target) {
+        final Path p = Paths.get(target);
+        return ((target.indexOf('/') >= 0) || (target.indexOf('\\') >= 0) || p.isAbsolute()) ? p : src.resolveSibling(target);
+    }
+
+    private final class ExprParser {
+        private final String rawExpr;
+        private final int lineNo;
+        private final int hereAddr;
+        private final List<Object> tokens = new ArrayList<>();
+        private int pos;
+
+        ExprParser(final @NotNull String rawExpr, final int lineNo, final int hereAddr) {
+            this.rawExpr = rawExpr;
+            this.lineNo = lineNo;
+            this.hereAddr = hereAddr;
+            tokenize();
+        }
+
+        int eval() {
+            final int res = parseOr();
+            if (pos < tokens.size()) {
+                throw new AsmError(lineNo, "мусор в конце выражения '" + rawExpr + "'");
+            }
+            return res;
+        }
+
+        private void tokenize() {
+            int i = 0;
+            while (i < rawExpr.length()) {
+                final char ch = rawExpr.charAt(i);
+                if (Character.isWhitespace(ch)) {
+                    i++;
+                } else if ("+-*/()".indexOf(ch) >= 0) {
+                    tokens.add(String.valueOf(ch));
+                    i++;
+                } else if ((ch == '\'') || (ch == '\"')) {
+                    i = readCharLiteral(i);
+                } else if ((ch == '$') && ((i + 1 >= rawExpr.length()) || !AsmLexer.isIdentChar(rawExpr.charAt(i + 1)))) {
+                    tokens.add(hereAddr);
+                    i++;
+                } else {
+                    final int start = i;
+                    while ((i < rawExpr.length()) && !Character.isWhitespace(rawExpr.charAt(i))
+                            && ("+-*/()'\"".indexOf(rawExpr.charAt(i)) < 0)) {
+                        i++;
+                    }
+                    tokens.add(parseTokenAtom(rawExpr.substring(start, i)));
+                }
+            }
+        }
+
+        private int readCharLiteral(int idx) {
+            final char quote = rawExpr.charAt(idx++);
+            final StringBuilder sb = new StringBuilder();
+            while (true) {
+                if (idx >= rawExpr.length()) {
+                    throw new AsmError(lineNo, "не закрыт символьный литерал в '" + rawExpr + "'");
+                }
+                final char ch = rawExpr.charAt(idx);
+                if (ch == quote) {
+                    if ((idx + 1 < rawExpr.length()) && (rawExpr.charAt(idx + 1) == quote)) {
+                        sb.append(quote);
+                        idx += 2;
+                    } else {
+                        idx++;
+                        break;
+                    }
+                } else {
+                    sb.append(ch);
+                    idx++;
+                }
+            }
+            final byte[] bytes = sb.toString().getBytes(cs);
+            tokens.add(bytes.length == 0 ? 0 : (bytes[0] & 0xFF));
+            return idx;
+        }
+
+        @NotNull
+        private Object parseTokenAtom(final @NotNull String w) {
+            final char last = w.charAt(w.length() - 1);
+            final String body = w.substring(0, w.length() - 1);
+            if (((last == 'h') || (last == 'H')) && isRadixDigits(body, 16)) {
+                return parseIntRadix(body, 16, w);
+            }
+            if (((last == 'b') || (last == 'B')) && isRadixDigits(body, 2)) {
+                if (body.length() > 31) {
+                    throw new AsmError(lineNo, "двоичное число не помещается в 32 бита");
+                }
+                return Integer.parseInt(body, 2);
+            }
+            if (((last == 'd') || (last == 'D')) && isRadixDigits(body, 10)) {
+                return parseIntRadix(body, 10, w);
+            }
+            if (isRadixDigits(w, 10)) {
+                return parseIntRadix(w, 10, w);
+            }
+            final String up = w.toUpperCase(Locale.ROOT);
+            if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up) || "MOD".equals(up)) {
+                return up;
+            }
+            final Integer val = symTable.get(w);
+            if (val != null) {
+                return val;
+            }
+            if ((w.length() == 3) && ((w.charAt(0) == 'C') || (w.charAt(0) == 'T')) && isRadixDigits(w.substring(1), 16)) {
+                return ((w.charAt(0) == 'C') ? 0xC800 : 0xF800) + Integer.parseInt(w.substring(1), 16);
+            }
+            if (strictMode) {
+                throw new AsmError(lineNo, (equNames.contains(w)
+                        ? "цикл или неразрешимая ссылка в EQU " + w
+                        : "неизвестный символ '" + w + "'"), AsmError.KIND_UNKNOWN_SYMBOL);
+            }
+            unresolvedRef = true;
+            return 0;
+        }
+
+        private int parseIntRadix(final @NotNull String digits, final int radix, final @NotNull String orig) {
+            try {
+                final long v = Long.parseLong(digits, radix);
+                if ((v < Integer.MIN_VALUE) || (v > Integer.MAX_VALUE)) {
+                    throw new AsmError(lineNo, "число не помещается в 32 бита '" + orig + "'");
+                }
+                return (int) v;
+            } catch (final NumberFormatException _) {
+                throw new AsmError(lineNo, "число не помещается в 32 бита '" + orig + "'");
+            }
+        }
+
+        private static boolean isRadixDigits(final @NotNull String s, final int radix) {
+            if (s.isEmpty()) {
+                return false;
+            }
+            for (int i = 0; i < s.length(); i++) {
+                if (Character.digit(s.charAt(i), radix) < 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean matchOp(final @NotNull String op) {
+            if ((pos < tokens.size()) && op.equals(tokens.get(pos))) {
+                pos++;
+                return true;
+            }
+            return false;
+        }
+
+        private int parseOr() {
+            int v = parseXor();
+            while (matchOp("OR")) {
+                v |= parseXor();
+            }
+            return v;
+        }
+
+        private int parseXor() {
+            int v = parseAnd();
+            while (matchOp("XOR")) {
+                v ^= parseAnd();
+            }
+            return v;
+        }
+
+        private int parseAnd() {
+            int v = parseAdd();
+            while (matchOp("AND")) {
+                v &= parseAdd();
+            }
+            return v;
+        }
+
+        private int parseAdd() {
+            int v = parseMul();
+            while (pos < tokens.size()) {
+                if (matchOp("+")) {
+                    v += parseMul();
+                } else if (matchOp("-")) {
+                    v -= parseMul();
+                } else {
+                    break;
+                }
+            }
+            return v;
+        }
+
+        private int parseMul() {
+            int v = parseUnary();
+            while (pos < tokens.size()) {
+                if (matchOp("*")) {
+                    v *= parseUnary();
+                } else if (matchOp("/")) {
+                    final int d = parseUnary();
+                    if (d == 0) {
+                        throw new AsmError(lineNo, "деление на ноль в '" + rawExpr + "'");
+                    }
+                    if ((v == Integer.MIN_VALUE) && (d == -1)) {
+                        throw new AsmError(lineNo, "переполнение при делении в '" + rawExpr + "'");
+                    }
+                    v /= d;
+                } else if (matchOp("MOD")) {
+                    final int d = parseUnary();
+                    if (d == 0) {
+                        throw new AsmError(lineNo, "деление на ноль в '" + rawExpr + "'");
+                    }
+                    v %= d;
+                } else {
+                    break;
+                }
+            }
+            return v;
+        }
+
+        private int parseUnary() {
+            if (matchOp("-")) {
+                return -parseUnary();
+            }
+            if (matchOp("+")) {
+                return parseUnary();
+            }
+            return parsePrimary();
+        }
+
+        private int parsePrimary() {
+            if (pos >= tokens.size()) {
+                throw new AsmError(lineNo, "обрыв выражения '" + rawExpr + "'");
+            }
+            final Object tok = tokens.get(pos++);
+            if (tok instanceof Integer num) {
+                return num;
+            }
+            if ("(".equals(tok)) {
+                final int v = parseOr();
+                if (!matchOp(")")) {
+                    throw new AsmError(lineNo, "нет ')' в '" + rawExpr + "'");
+                }
+                return v;
+            }
+            throw new AsmError(lineNo, "неожиданная лексема в '" + rawExpr + "'");
+        }
+    }
 }
+
