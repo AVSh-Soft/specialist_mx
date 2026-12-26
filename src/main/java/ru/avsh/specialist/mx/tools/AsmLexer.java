@@ -3,6 +3,16 @@ package ru.avsh.specialist.mx.tools;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.Serial;
+import java.nio.ByteBuffer;
+import java.nio.charset.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+
 final class AsmLexer {
 
     static final Charset DEFAULT_CHARSET = Charset.forName("KOI8-R");
@@ -84,144 +94,168 @@ final class AsmLexer {
             return false;
         }
     }
-}
 
-@NotNull
-static List<SourceLine> parseLines(final @NotNull String text,
-                                   final boolean allowAfPrime,
-                                   final @NotNull Predicate<String> reservedCheck) {
-    final String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
-    final List<SourceLine> parsed = new ArrayList<>(lines.length);
-    String pendingListDirective = null;
+    @NotNull
+    static List<SourceLine> parseLines(final @NotNull String text,
+                                       final boolean allowAfPrime,
+                                       final @NotNull Predicate<String> reservedCheck) {
 
-    for (int idx = 0; idx < lines.length; idx++) {
-        final int lineNo = idx + 1;
-        String current = lines[idx];
-        final String cleanCheck = removeComment(current, allowAfPrime).trim();
+        final String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        final List<SourceLine> parsed = new ArrayList<>(lines.length);
+        String pendingListDirective = null;
 
-        if (pendingListDirective != null) {
-            if (cleanCheck.isEmpty()) {
-                continue;
+        for (int idx = 0; idx < lines.length; idx++) {
+            final int lineNo = idx + 1;
+            String current = lines[idx];
+            final String cleanCheck = removeComment(current, allowAfPrime).trim();
+
+            if (pendingListDirective != null) {
+                if (cleanCheck.isEmpty()) {
+                    continue;
+                }
+                String body = cleanCheck;
+                if (body.regionMatches(true, 0, pendingListDirective, 0, pendingListDirective.length())
+                        && (body.length() == pendingListDirective.length()
+                        || Character.isWhitespace(body.charAt(pendingListDirective.length())))) {
+                    body = body.substring(pendingListDirective.length()).trim();
+                }
+                current = "    " + pendingListDirective + ' ' + body;
+                pendingListDirective = null;
             }
-            String body = cleanCheck;
-            if (body.regionMatches(true, 0, pendingListDirective, 0, pendingListDirective.length())
-                    && (body.length() == pendingListDirective.length()
-                    || Character.isWhitespace(body.charAt(pendingListDirective.length())))) {
-                body = body.substring(pendingListDirective.length()).trim();
+
+            final String trimmed = removeComment(current, allowAfPrime).trim();
+            final boolean startsAtCol1 = !current.isEmpty() && !Character.isWhitespace(current.charAt(0));
+            final SourceLine item = new SourceLine(lineNo, trimmed);
+
+            try {
+                final String nextCont = parseSingleLine(trimmed, lineNo, startsAtCol1, allowAfPrime, reservedCheck, item);
+                if ("END".equals(item.upperInstruction())) {
+                    parsed.add(item);
+                    break;
+                }
+                pendingListDirective = nextCont;
+            } catch (final AsmError err) {
+                item.syntaxError = err;
             }
-            current = "    " + pendingListDirective + ' ' + body;
-            pendingListDirective = null;
+            parsed.add(item);
         }
 
-        final String trimmed = removeComment(current, allowAfPrime).trim();
-        final boolean startsAtCol1 = !current.isEmpty() && !Character.isWhitespace(current.charAt(0));
-        final SourceLine item = new SourceLine(lineNo, trimmed);
-
-        try {
-            final String nextCont = parseSingleLine(trimmed, lineNo, startsAtCol1, allowAfPrime, reservedCheck, item);
-            if ("END".equals(item.upperInstruction())) {
-                parsed.add(item);
-                break;
+        if (pendingListDirective != null && !parsed.isEmpty()) {
+            final SourceLine last = parsed.getLast();
+            if (last.syntaxError == null) {
+                last.syntaxError = new AsmError(last.lineNumber, "висячая запятая без продолжения списка");
             }
-            pendingListDirective = nextCont;
-        } catch (final AsmError err) {
-            item.syntaxError = err;
         }
-        parsed.add(item);
+        return parsed;
     }
 
-    if (pendingListDirective != null && !parsed.isEmpty()) {
-        final SourceLine last = parsed.getLast();
-        if (last.syntaxError == null) {
-            last.syntaxError = new AsmError(last.lineNumber, "висячая запятая без продолжения списка");
+    @Nullable
+    private static String parseSingleLine(final @NotNull String trimmed,
+                                          final int lineNo,
+                                          final boolean startsAtCol1,
+                                          final boolean allowAfPrime,
+                                          final @NotNull Predicate<String> reservedCheck,
+                                          final @NotNull SourceLine target) {
+
+        final List<String> tokens = tokenizeLine(trimmed, allowAfPrime);
+        if (tokens.isEmpty()) {
+            return null;
         }
-    }
-    return parsed;
-}
 
-@Nullable
-private static String parseSingleLine(final @NotNull String trimmed,
-                                      final int lineNo,
-                                      final boolean startsAtCol1,
-                                      final boolean allowAfPrime,
-                                      final @NotNull Predicate<String> reservedCheck,
-                                      final @NotNull SourceLine target) {
-    final List<String> tokens = tokenizeLine(trimmed, allowAfPrime);
-    if (tokens.isEmpty()) {
-        return null;
-    }
-
-    final String head = tokens.getFirst();
-    final int colonIdx = head.indexOf(':');
-    if (colonIdx > 0) {
-        target.labelName = head.substring(0, colonIdx);
-        validateSymbolName(target.labelName, lineNo, reservedCheck);
-        final String afterColon = head.substring(colonIdx + 1);
-        if (afterColon.isEmpty()) {
-            tokens.removeFirst();
-        } else {
-            tokens.set(0, afterColon);
-        }
-    } else if (colonIdx == 0) {
-        throw new AsmError(lineNo, "пустая метка");
-    } else if (startsAtCol1 && !isDirectiveOrKeyword(head, reservedCheck) && isValidIdent(head)) {
-        target.labelName = head;
-        validateSymbolName(target.labelName, lineNo, reservedCheck);
-        tokens.removeFirst();
-    }
-
-    if (tokens.isEmpty()) {
-        return null;
-    }
-
-    target.instruction = tokens.removeFirst();
-    final String upperOp = target.upperInstruction();
-
-    StringBuilder argBuf = null;
-    boolean trailingComma = false;
-    for (final String tok : tokens) {
-        if (",".equals(tok)) {
-            target.operands.add(argBuf == null ? "" : argBuf.toString());
-            argBuf = null;
-            trailingComma = true;
-        } else {
-            if (argBuf == null) {
-                argBuf = new StringBuilder(tok);
+        final String head = tokens.getFirst();
+        final int colonIdx = head.indexOf(':');
+        if (colonIdx > 0) {
+            target.labelName = head.substring(0, colonIdx);
+            validateSymbolName(target.labelName, lineNo, reservedCheck);
+            final String afterColon = head.substring(colonIdx + 1);
+            if (afterColon.isEmpty()) {
+                tokens.removeFirst();
             } else {
-                argBuf.append(' ').append(tok);
+                tokens.set(0, afterColon);
             }
-            trailingComma = false;
+        } else if (colonIdx == 0) {
+            throw new AsmError(lineNo, "пустая метка");
+        } else if (startsAtCol1 && !isDirectiveOrKeyword(head, reservedCheck) && isValidIdent(head)) {
+            target.labelName = head;
+            validateSymbolName(target.labelName, lineNo, reservedCheck);
+            tokens.removeFirst();
         }
-    }
 
-    if (argBuf != null) {
-        target.operands.add(argBuf.toString());
+        if (tokens.isEmpty()) {
+            return null;
+        }
+
+        target.instruction = tokens.removeFirst();
+        final String upperOp = target.upperInstruction();
+
+        StringBuilder argBuf = null;
+        boolean trailingComma = false;
+        for (final String tok : tokens) {
+            if (",".equals(tok)) {
+                target.operands.add(argBuf == null ? "" : argBuf.toString());
+                argBuf = null;
+                trailingComma = true;
+            } else {
+                if (argBuf == null) {
+                    argBuf = new StringBuilder(tok);
+                } else {
+                    argBuf.append(' ').append(tok);
+                }
+                trailingComma = false;
+            }
+        }
+
+        if (argBuf != null) {
+            target.operands.add(argBuf.toString());
+            return null;
+        }
+        if (trailingComma && ("DB".equals(upperOp) || "DEFB".equals(upperOp))) {
+            return "DB";
+        }
+        if (trailingComma && ("DW".equals(upperOp) || "DEFW".equals(upperOp))) {
+            return "DW";
+        }
         return null;
     }
-    if (trailingComma && ("DB".equals(upperOp) || "DEFB".equals(upperOp))) {
-        return "DB";
-    }
-    if (trailingComma && ("DW".equals(upperOp) || "DEFW".equals(upperOp))) {
-        return "DW";
-    }
-    return null;
-}
 
-private static boolean endsWithAf(final CharSequence buf) {
-    final int n = buf.length();
-    return n >= 2 && Character.toUpperCase(buf.charAt(n - 2)) == 'A'
-            && Character.toUpperCase(buf.charAt(n - 1)) == 'F'
-            && (n == 2 || !isIdentChar(buf.charAt(n - 3)));
-}
-static boolean isValidIdent(final String s) {
-    if (s.isEmpty() || "$".equals(s) || !isIdentStart(s.charAt(0))) return false;
-    for (int i = 1; i < s.length(); i++) if (!isIdentChar(s.charAt(i))) return false;
-    return true;
-}
-static String translateDiag(final String msg) {
-    String res = msg;
-    for (final var entry : DIAG_MAP.entrySet()) res = res.replace(entry.getKey(), entry.getValue());
-    return res;
-}
+    private static boolean endsWithAf(final CharSequence buf) {
+        final int n = buf.length();
+        return n >= 2 && Character.toUpperCase(buf.charAt(n - 2)) == 'A'
+                && Character.toUpperCase(buf.charAt(n - 1)) == 'F'
+                && (n == 2 || !isIdentChar(buf.charAt(n - 3)));
+    }
+
+    static boolean isValidIdent(final String s) {
+        if (s.isEmpty() || "$".equals(s) || !isIdentStart(s.charAt(0))) return false;
+        for (int i = 1; i < s.length(); i++) if (!isIdentChar(s.charAt(i))) return false;
+        return true;
+    }
+
+    static String translateDiag(final String msg) {
+        String res = msg;
+        for (final var entry : DIAG_MAP.entrySet()) res = res.replace(entry.getKey(), entry.getValue());
+        return res;
+    }
+
+    static String removeComment(final String line, final boolean allowAf) {
+        final var sb = new StringBuilder();
+        char q = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (q != 0) {
+                sb.append(c);
+                if (c == q) {
+                    if (i + 1 < line.length() && line.charAt(i + 1) == q) sb.append(line.charAt(++i));
+                    else q = 0;
+                }
+            } else if (c == ';') break;
+            else {
+                if (c == '"' || (c == '\'' && !(allowAf && endsWithAf(sb)))) q = c;
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
 
 }
