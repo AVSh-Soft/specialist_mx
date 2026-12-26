@@ -154,27 +154,28 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                         value = fValue;
                     }
                     switch (fAccess) {
-                        case RLM_LSB:
-                            fLatch        = ((value << 8) & 0xFF00) | (value & 0xFF);
+                        case RLM_LSB -> {
+                            fLatch = ((value << 8) & 0xFF00) | (value & 0xFF);
                             fLatchedCount = 1;
-                            break;
-                        case RLM_MSB:
-                            fLatch        = (value & 0xFF00) | ((value >> 8) & 0xFF);
+                        }
+                        case RLM_MSB -> {
+                            fLatch = (value & 0xFF00) | ((value >> 8) & 0xFF);
                             fLatchedCount = 1;
-                            break;
-                        case RLM_LSB_MSB:
-                            fLatch        = value;
+                        }
+                        case RLM_LSB_MSB -> {
+                            fLatch = value;
                             fLatchedCount = 2;
-                            break;
-                        default:
-                            break;
+                        }
+                        default -> {
+                            //
+                        }
                     }
                 }
             } else {
                 fPhase   =      0; // После установки режима всегда устанавливаем фазу 0
                 fAccess  = access;
                 fBCD     = (cmd  & 1) == 1;
-                fMode    = (cmd >> 1) & ((cmd & 0b100) != 0 ? 0b11 : 0b111);
+                fMode    = (cmd >> 1) & ((cmd & 0b100) == 0 ? 0b111 : 0b11);
                 fReadMSB = fLoadMSB = false;
                 if ((fMode == 2) || (fMode == 3)) {
                     fMinInitValue = 2; // В режимах "Mode 2" и "Mode 3" можно установить начальное значение счетчика >=2
@@ -205,14 +206,10 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                 } else {
                     value = fBCD ? binToDec(fValue    ) : fValue;
                 }
-                switch (fAccess){
-                    case RLM_LSB:
-                        data = value & 0xFF;
-                        break;
-                    case RLM_MSB:
-                        data = (value >> 8) & 0xFF;
-                        break;
-                    case RLM_LSB_MSB:
+                switch (fAccess) {
+                    case RLM_LSB     -> data =  value       & 0xFF;
+                    case RLM_MSB     -> data = (value >> 8) & 0xFF;
+                    case RLM_LSB_MSB -> {
                         // Чтение счетчика, после записи только LSB 16-битной записи, возвращает XOR версию LSB
                         if (fLoadMSB) {
                             data = fBCD ? binToDec(fLowByteValue ^ 0xFF) & 0xFF : fLowByteValue ^ 0xFF;
@@ -220,9 +217,10 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                             data = (value >> (fReadMSB ? 8 : 0)) & 0xFF;
                         }
                         fReadMSB = !fReadMSB;
-                        break;
-                    default:
-                        break;
+                    }
+                    default -> {
+                        //
+                    }
                 }
             }
             return data;
@@ -246,23 +244,20 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                 } else {
                     value = fBCD ? binToDec(fValue    ) : fValue;
                 }
-                switch (fAccess){
-                    case RLM_LSB:
-                        data = value & 0xFF;
-                        break;
-                    case RLM_MSB:
-                        data = (value >> 8) & 0xFF;
-                        break;
-                    case RLM_LSB_MSB:
+                switch (fAccess) {
+                    case RLM_LSB     -> data =  value &       0xFF;
+                    case RLM_MSB     -> data = (value >> 8) & 0xFF;
+                    case RLM_LSB_MSB -> {
                         // Чтение счетчика, после записи только LSB 16-битной записи, возвращает XOR версию LSB
                         if (fLoadMSB) {
                             data = fBCD ? binToDec(fLowByteValue ^ 0xFF) & 0xFF : fLowByteValue ^ 0xFF;
                         } else {
                             data = (value >> (fReadMSB ? 8 : 0)) & 0xFF;
                         }
-                        break;
-                    default:
-                        break;
+                    }
+                    default -> {
+                        //
+                    }
                 }
             }
             return data;
@@ -304,14 +299,10 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
             if (fBCD) {
                 data = decToBin(data) & 0xFF;
             }
-            switch (fAccess){
-                case RLM_LSB:
-                    loadInitValue(data);
-                    break;
-                case RLM_MSB:
-                    loadInitValue(data << 8);
-                    break;
-                case RLM_LSB_MSB:
+            switch (fAccess) {
+                case RLM_LSB     -> loadInitValue(data);
+                case RLM_MSB     -> loadInitValue(data << 8);
+                case RLM_LSB_MSB -> {
                     if (fLoadMSB) {
                         loadInitValue(fLowByteValue | (data << 8));
                     } else {
@@ -323,9 +314,10 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                         }
                     }
                     fLoadMSB = !fLoadMSB;
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
 
@@ -337,7 +329,7 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
             fOutChanged = false;
             // Выполняем один цикл счетчика
             switch (fMode) {
-                case 0:
+                case 0 -> {
                     /* Mode 0: (Interrupt on Terminal Count)
                               +------------------
                               |
@@ -356,12 +348,12 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                     Gate level sensitive only. Low disables counting, high enables it. */
                     if (fPhase > 0) {
                         switch (fPhase) {
-                            case 1:
+                            case 1 -> {
                                 fPhase = 2;
                                 fValue = fInitValue;
                                 setOut(false);
-                                break;
-                            case 2:
+                            }
+                            case 2 -> {
                                 if (fValue > 1) {
                                     fValue--;
                                 } else {
@@ -369,20 +361,21 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                                     fValue = fMaxInitValue;
                                     setOut(true);
                                 }
-                                break;
-                            case 3:
+                            }
+                            case 3 -> {
                                 if (fValue > 1) {
                                     fValue--;
                                 } else {
                                     fValue = fMaxInitValue;
                                 }
-                                break;
-                            default:
-                                break;
+                            }
+                            default -> {
+                                //
+                            }
                         }
                     }
-                    break;
-                case 1: // -= Для Gate = "H" счет в этом режиме не выполняется =-
+                }
+                case 1 -> {
                     /* Mode 1: (Hardware Retriggerable One-Shot a.k.a. Programmable One-Shot)
                     -----+       +------------------
                          |       |
@@ -400,8 +393,8 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
 
                     Gate rising-edge sensitive only.
                     Rising edge initiates counting and resets output after next clock. */
-                    break;
-                case 2:
+                }
+                case 2 -> {
                     /* Mode 2: (Rate Generator)
                     --------------+ +---------+ +----
                                   | |         | |
@@ -424,9 +417,8 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                     Gate low disables counting and sets output immediately high.
                     Rising-edge reloads count and initiates counting
                     Gate high enables counting. */
-
-                    break;
-                case 3:
+                }
+                case 3 -> {
                     /* Mode 3: (Square Wave Generator)
                     ----------------+           +-----------+           +----
                                     |           |           |           |
@@ -450,12 +442,12 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                     Gate high enables counting. */
                     if (fPhase > 0) {
                         switch (fPhase) {
-                            case 1:
+                            case 1 -> {
                                 fPhase      = 2;
                                 fValue      = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
                                 fOutChanged = true;                       // Для коррекции граничного значения при чтении начального значения счетчика
-                                break;
-                            case 2:
+                            }
+                            case 2 -> {
                                 if (fValue > fMinInitValue) {
                                     fValue -= 2;
                                 } else {
@@ -463,8 +455,8 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                                     fValue = fInitValue & 0x1FFFE; // Нечетные граничные значения заменяем на четные
                                     setOut(false);
                                 }
-                                break;
-                            case 3:
+                            }
+                            case 3 -> {
                                 if (fValue > fMinInitValue) {
                                     fValue -= 2;
                                 } else {
@@ -472,13 +464,14 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                                     fValue = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
                                     setOut(true);
                                 }
-                                break;
-                            default:
-                                break;
+                            }
+                            default -> {
+                                //
+                            }
                         }
                     }
-                    break;
-                case 4:
+                }
+                case 4 -> {
                     /* Mode 4: (Software Trigger Strobe)
                        Mode 5: (Hardware Trigger Strobe)
                     --------------+ +--------------------
@@ -501,11 +494,13 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
 
                     Mode 4 only: Gate level sensitive only. Low disables counting, high enables it.
                     Mode 5 only: Gate rising-edge sensitive only. Rising edge initiates counting */
-                    break;
-                case 5: // -= Для Gate = "H" счет в этом режиме не выполняется =-
-                    break;
-                default:
-                    break;
+                }
+                case 5 -> {
+                    // -= Для Gate = "H" счет в этом режиме не выполняется =-
+                }
+                default -> {
+                    //
+                }
             }
         }
     }
@@ -557,16 +552,12 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
     @Override
     public int readByte(int address) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
-            switch (address) {
-                case 0: // -> Counter #0
-                    return fCounter0.read();
-                case 1: // -> Counter #1
-                    return fCounter1.read();
-                case 2: // -> Counter #1
-                    return fCounter2.read();
-                default:
-                    return -1;
-            }
+            return switch (address) {
+                case 0  -> fCounter0.read(); // -> Counter #0
+                case 1  -> fCounter1.read(); // -> Counter #1
+                case 2  -> fCounter2.read(); // -> Counter #1
+                default -> -1;
+            };
         }
         return -1;
     }
@@ -574,16 +565,12 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
     @Override
     public int debugReadByte(int address) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
-            switch (address) {
-                case 0: // -> Counter #0
-                    return fCounter0.debugRead();
-                case 1: // -> Counter #1
-                    return fCounter1.debugRead();
-                case 2: // -> Counter #1
-                    return fCounter2.debugRead();
-                default:
-                    return -1;
-            }
+            return switch (address) {
+                case 0  -> fCounter0.debugRead(); // -> Counter #0
+                case 1  -> fCounter1.debugRead(); // -> Counter #1
+                case 2  -> fCounter2.debugRead(); // -> Counter #1
+                default -> -1;
+            };
         }
         return -1;
     }
@@ -592,32 +579,22 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0: // <- Counter #0
-                    fCounter0.load(value);
-                    break;
-                case 1: // <- Counter #1
-                    fCounter1.load(value);
-                    break;
-                case 2: // <- Counter #2
-                    fCounter2.load(value);
-                    break;
-                case 3: // <- Control Word
+                case 0 -> fCounter0.load(value); // <- Counter #0
+                case 1 -> fCounter1.load(value); // <- Counter #1
+                case 2 -> fCounter2.load(value); // <- Counter #2
+                case 3 -> {
                     switch (value >> 6) {
-                        case 0: // <- Counter #0
-                            fCounter0.setup(value);
-                            break;
-                        case 1: // <- Counter #1
-                            fCounter1.setup(value);
-                            break;
-                        case 2: // <- Counter #2
-                            fCounter2.setup(value);
-                            break;
-                        default:
-                            break;
+                        case 0  -> fCounter0.setup(value); // <- Counter #0
+                        case 1  -> fCounter1.setup(value); // <- Counter #1
+                        case 2  -> fCounter2.setup(value); // <- Counter #2
+                        default -> {
+                            //
+                        }
                     }
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
     }

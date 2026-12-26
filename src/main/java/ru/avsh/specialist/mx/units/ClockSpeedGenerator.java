@@ -109,7 +109,7 @@ public final class ClockSpeedGenerator implements Runnable {
                     }
                 }
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             // Restore the interrupted status
             Thread.currentThread().interrupt();
         }
@@ -122,10 +122,10 @@ public final class ClockSpeedGenerator implements Runnable {
      */
     public synchronized void addClockedUnit(final ClockedUnit clockedUnit) {
         if ((clockedUnit != null) && !fClockedUnits.contains(clockedUnit)) {
-            if ((clockedUnit instanceof CpuCore) && (fCPU == null)) {
+            if ((clockedUnit instanceof CpuCore cpuCore) && (fCPU == null)) {
                 // Первый зарегистрированный процессор считается активным до вызова setActiveCpu()
-                fCPU      = (CpuCore) clockedUnit;
-                fIndexCPU = fClockedUnits.size() ;
+                fCPU      = cpuCore;
+                fIndexCPU = fClockedUnits.size();
             }
             fClockedUnits.add(clockedUnit);
         }
@@ -241,7 +241,7 @@ public final class ClockSpeedGenerator implements Runnable {
                 for (int i = 1000; !fWaitFlag && (i > 0); i--) {
                     try {
                         Thread.sleep(1L); // спим 1мс
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     }
                 }

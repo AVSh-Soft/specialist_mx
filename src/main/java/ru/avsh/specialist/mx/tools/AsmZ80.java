@@ -1208,7 +1208,7 @@ public final class AsmZ80 {
                 return;
             }
             case OPD_MEM -> {
-                if (opd.isMem(2)) {                        // (HL)
+                if (opd.isMem(2)) { // (HL)
                     bytes.add(op.fBase() | 6);
                     return;
                 }
@@ -1241,7 +1241,7 @@ public final class AsmZ80 {
 
         final String mnemonic = stmt.opcodeUpper();
         if ("ADD".equals(mnemonic)) {
-            if (dst.fReg == 2) {                      // ADD HL,rp
+            if (dst.fReg == 2) { // ADD HL,rp
                 bytes.add(0x09 | rpSlot(src, stmt, "ADD") << 4);
                 return;
             }
@@ -1432,8 +1432,8 @@ public final class AsmZ80 {
                                 return;
 
                             case OPD_MEM:
-                                if (src.isMem(5)) {  //    rp,(nn)
-                                    if (dst.fReg == 2) {  // LD HL,(nn)
+                                if (src.isMem(5)) { //    rp,(nn)
+                                    if (dst.fReg == 2) { // LD HL,(nn)
                                         bytes.add(0x2A);
                                     } else {
                                         bytes.add(0xED);
@@ -1545,7 +1545,7 @@ public final class AsmZ80 {
                     }
                     case 5 -> { // (nn),...
                         final int addr = memAddress(dst, stmt);
-                        if (src.isReg8(7)) {   // (nn),A
+                        if (src.isReg8(7)) { // (nn),A
                             bytes.add(0x32);
                             putWord(bytes, addr);
                             return;

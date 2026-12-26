@@ -35,7 +35,7 @@ public final class MainMemory implements MemoryUnit {
      * @param screen      ссылка на объект класса Screen - "Экран 'Специалиста MX'"
      */
     public MainMemory(int numberPages, Screen screen) {
-         numberPages = Math.min(Math.max(numberPages, MIN_NUMBER_PAGES), MAX_NUMBER_PAGES);
+         numberPages = Math.clamp(numberPages, MIN_NUMBER_PAGES, MAX_NUMBER_PAGES);
         fNumberPages = numberPages;
              fScreen = screen;
                 fRAM = new byte[STORAGE_SIZE * numberPages + ROM_DISK_SIZE];
@@ -55,7 +55,7 @@ public final class MainMemory implements MemoryUnit {
             if ((fCurrentPage.get() < fNumberPages) || (address < ROM_DISK_SIZE)) {
                 address += fCurrentOffset.get();
             }
-            return (int) fRAM[address] & 0xFF;
+            return fRAM[address] & 0xFF;
         }
         return -1;
     }

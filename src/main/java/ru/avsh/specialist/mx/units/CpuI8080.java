@@ -207,15 +207,15 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public synchronized int getCommonRegPair(final int commonPair) {
-        switch (commonPair) {
-            case P_BC : return getRegPair(P_BC );
-            case P_DE : return getRegPair(P_DE );
-            case P_HL : return getRegPair(P_HL );
-            case P_PSW: return getRegPair(P_PSW);
-            case SP   : return getSP();
-            case PC   : return getPC();
-            default   : return 0;
-        }
+        return switch (commonPair) {
+            case P_BC  -> getRegPair(P_BC );
+            case P_DE  -> getRegPair(P_DE );
+            case P_HL  -> getRegPair(P_HL );
+            case P_PSW -> getRegPair(P_PSW);
+            case SP    -> getSP();
+            case PC    -> getPC();
+            default    -> 0;
+        };
     }
 
     /**
@@ -224,13 +224,15 @@ public final class CpuI8080 extends CpuDebugCore {
     @Override
     public synchronized void setCommonRegPair(final int commonPair, final int value) {
         switch (commonPair) {
-            case P_BC : setRegPair(P_BC,  value); break;
-            case P_DE : setRegPair(P_DE,  value); break;
-            case P_HL : setRegPair(P_HL,  value); break;
-            case P_PSW: setRegPair(P_PSW, value); break;
-            case SP   : setSP(value);             break;
-            case PC   : setPC(value);             break;
-            default   :                           break;
+            case P_BC  -> setRegPair(P_BC , value);
+            case P_DE  -> setRegPair(P_DE , value);
+            case P_HL  -> setRegPair(P_HL , value);
+            case P_PSW -> setRegPair(P_PSW, value);
+            case SP    -> setSP(value);
+            case PC    -> setPC(value);
+            default    -> {
+                //
+            }
         }
     }
 
@@ -245,21 +247,23 @@ public final class CpuI8080 extends CpuDebugCore {
             return true;
         }
         if (fCycles.get() <= 1)  {
-            switch (fHoldPhase.get()) {
-                case HOLD_IS_NOT_SET:
+            return switch (fHoldPhase.get()) {
+                case HOLD_IS_NOT_SET -> {
                     fCycles.set(cmdStart());
-                    return false;
-                case HOLD_IN_PROCESS:
+                    yield false;
+                }
+                case HOLD_IN_PROCESS -> {
                     fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
-                    return true;
-                case HOLD_ACKNOWLEDGE:
-                    return true;
-                default:
+                    yield true;
+                }
+                case HOLD_ACKNOWLEDGE -> true;
+                default -> {
                     // Если была установлена некорректная фаза
                     fHoldPhase.getAndSet(HOLD_IS_NOT_SET);
                     fCycles.set(cmdStart());
-                    return false;
-            }
+                    yield false;
+                }
+            };
         } else {
             if (fCycles.decrementAndGet() == 1) {
                 cmdFinish();
@@ -284,22 +288,15 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public synchronized int debugGetValRegPair(final DebugRegPair regPair) {
-        switch (regPair) {
-            case AF:
-                return (fRegs[A] << 8) | fRegs[F];
-            case BC:
-                return (fRegs[B] << 8) | fRegs[C];
-            case DE:
-                return (fRegs[D] << 8) | fRegs[E];
-            case HL:
-                return (fRegs[H] << 8) | fRegs[L];
-            case SP:
-                return fRegs[SP];
-            case PC:
-                return fRegs[PC];
-            default:
-                return -1;
-        }
+        return switch (regPair) {
+            case AF -> (fRegs[A ] << 8) | fRegs[F];
+            case BC -> (fRegs[B ] << 8) | fRegs[C];
+            case DE -> (fRegs[D ] << 8) | fRegs[E];
+            case HL -> (fRegs[H ] << 8) | fRegs[L];
+            case SP ->  fRegs[SP];
+            case PC ->  fRegs[PC];
+            default -> -1;
+        };
     }
 
     /**
@@ -308,30 +305,27 @@ public final class CpuI8080 extends CpuDebugCore {
     @Override
     public synchronized void debugSetValRegPair(final DebugRegPair regPair, final int value) {
         switch (regPair) {
-            case AF:
-                fRegs[A]  = (value >> 8) & 0xFF;
-                fRegs[F]  =  value & 0b1101_0111 | 0b10;
-                break;
-            case BC:
-                fRegs[B]  = (value >> 8) & 0xFF;
-                fRegs[C]  =  value & 0xFF;
-                break;
-            case DE:
-                fRegs[D]  = (value >> 8) & 0xFF;
-                fRegs[E]  =  value & 0xFF;
-                break;
-            case HL:
-                fRegs[H]  = (value >> 8) & 0xFF;
-                fRegs[L]  =  value & 0xFF;
-                break;
-            case SP:
-                fRegs[SP] = value & 0xFFFF;
-                break;
-            case PC:
-                fRegs[PC] = value & 0xFFFF;
-                break;
-            default:
-                break;
+            case AF -> {
+                fRegs[A] = (value >> 8) & 0xFF;
+                fRegs[F] =  value & 0b1101_0111 | 0b10;
+            }
+            case BC -> {
+                fRegs[B] = (value >> 8) & 0xFF;
+                fRegs[C] =  value & 0xFF;
+            }
+            case DE -> {
+                fRegs[D] = (value >> 8) & 0xFF;
+                fRegs[E] =  value & 0xFF;
+            }
+            case HL -> {
+                fRegs[H] = (value >> 8) & 0xFF;
+                fRegs[L] =  value & 0xFF;
+            }
+            case SP -> fRegs[SP] = value & 0xFFFF;
+            case PC -> fRegs[PC] = value & 0xFFFF;
+            default -> {
+                //
+            }
         }
     }
 
@@ -530,26 +524,18 @@ public final class CpuI8080 extends CpuDebugCore {
     private boolean testFlags(int codeCondition) {
         int f = fRegs[F];
 
-        switch (codeCondition) {
-            case 0:         //SZ0A_0P1C
-                return (f & 0b0100_0000) == 0;   // NZ
-            case 1:
-                return (f & 0b0100_0000) != 0;   // Z
-            case 2:
-                return (f & 0b0000_0001) == 0;   // NC
-            case 3:
-                return (f & 0b0000_0001) != 0;   // C
-            case 4:
-                return (f & 0b0000_0100) == 0;   // PO
-            case 5:
-                return (f & 0b0000_0100) != 0;   // PE
-            case 6:
-                return (f & 0b1000_0000) == 0;   // P
-            case 7:
-                return (f & 0b1000_0000) != 0;   // M
-            default:
-                return false;
-        }
+        return switch (codeCondition) {
+                            //SZ0A_0P1C
+            case 0  -> (f & 0b0100_0000) == 0; // NZ
+            case 1  -> (f & 0b0100_0000) != 0; // Z
+            case 2  -> (f & 0b0000_0001) == 0; // NC
+            case 3  -> (f & 0b0000_0001) != 0; // C
+            case 4  -> (f & 0b0000_0100) == 0; // PO
+            case 5  -> (f & 0b0000_0100) != 0; // PE
+            case 6  -> (f & 0b1000_0000) == 0; // P
+            case 7  -> (f & 0b1000_0000) != 0; // M
+            default -> false;
+        };
     }
 
     /**
@@ -659,24 +645,15 @@ public final class CpuI8080 extends CpuDebugCore {
         boolean f;
 
         switch (fOpCode) {
-            // NOP, 0x00, 00000000
-            case 0x00:
+            // NOP, 0x00, 00rrr000
             // Undocumented NOP.
-            case 0x08:
-            case 0x10:
-            case 0x18:
-            case 0x20:
-            case 0x28:
-            case 0x30:
-            case 0x38:
-                break;
+            case 0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38 -> {
+                //
+            }
 
             // LXI, 0x01, 00rr0001
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (SP)
-            case 0x01: // LXI  B, data16
-            case 0x11: // LXI  D, data16
-            case 0x21: // LXI  H, data16
-            case 0x31: // LXI SP, data16
+            case 0x01, 0x11, 0x21, 0x31 -> {
                 r = fOpCode >> 3;
                 if (r == 6) // SP
                 {
@@ -684,21 +661,15 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setRegPair(r, nextWordPC());
                 }
-                break;
+            }
 
             // STAX, 0x02, 00rr0010
             // rr - 00 (BC), 01 (DE)
-            case 0x02: // STAX B
-            case 0x12: // STAX D
-                fMemManager.writeByte(getRegPair(fOpCode >> 3), getReg(A));
-                break;
+            case 0x02, 0x12 -> fMemManager.writeByte(getRegPair(fOpCode >> 3), getReg(A));
 
             // INX, 0x03, 00rr0011
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (SP)
-            case 0x03: // INX B
-            case 0x13: // INX D
-            case 0x23: // INX H
-            case 0x33: // INX SP
+            case 0x03, 0x13, 0x23, 0x33 -> {
                 r = fOpCode >> 3;
                 if (r == 6) // SP
                 {
@@ -706,56 +677,32 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setRegPair(r, getRegPair(r) + 1);
                 }
-                break;
+            }
 
             // INR, 0x04, 00rrr100
             // rrr - B, C, D, E, H, L, M, A
-            case 0x04: // INR B
-            case 0x0C: // INR C
-            case 0x14: // INR D
-            case 0x1C: // INR E
-            case 0x24: // INR H
-            case 0x2C: // INR L
-            case 0x34: // INR M
-            case 0x3C: // INR A
+            case 0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C -> {
                 r = fOpCode >> 3;
                 v = (getReg(r) + 1) & 0xFF;
                 setReg(r, v);
                 setFlagAC((v & 0xF) == 0);
                 setFlagsSZP(v);
-                break;
+            }
 
             // DCR, 0x05, 00rrr101
             // rrr - B, C, D, E, H, L, M, A
-            case 0x05: // DCR B
-            case 0x0D: // DCR C
-            case 0x15: // DCR D
-            case 0x1D: // DCR E
-            case 0x25: // DCR H
-            case 0x2D: // DCR L
-            case 0x35: // DCR M
-            case 0x3D: // DCR A
+            case 0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D -> {
                 r = fOpCode >> 3;
                 v = (getReg(r) - 1) & 0xFF;
                 setReg(r, v);
                 setFlagAC((v & 0xF) != 0xF); // Тут флаг взводится наоборот
                 setFlagsSZP(v);
-                break;
+            }
 
             // MVI, 0x06, 00rrr110
             // rrr - B, C, D, E, H, L, M, A
-            case 0x06: // MVI B, data8
-            case 0x0E: // MVI C, data8
-            case 0x16: // MVI D, data8
-            case 0x1E: // MVI E, data8
-            case 0x26: // MVI H, data8
-            case 0x2E: // MVI L, data8
-            case 0x36: // MVI M, data8
-            case 0x3E: // MVI A, data8
-                setReg(fOpCode >> 3, nextBytePC());
-                break;
-
-            case 0x07: // RLC
+            case 0x06, 0x0E, 0x16, 0x1E, 0x26, 0x2E, 0x36, 0x3E -> setReg(fOpCode >> 3, nextBytePC());
+            case 0x07 -> {
                 v = getReg(A);
                 f = (v & 0x80) != 0;
                 v = (v << 1) & 0xFF;
@@ -765,33 +712,24 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setReg(A, v);
                 }
-                break;
+            }
 
             // DAD, 0x09, 00rr1001
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (SP)
-            case 0x09: // DAD B
-            case 0x19: // DAD D
-            case 0x29: // DAD H
-            case 0x39: // DAD SP (код = 6)
+            case 0x09, 0x19, 0x29, 0x39 -> {
                 r = (fOpCode & 0b0011_0000) >> 3;
                 v = getRegPair(P_HL) + (r == 6 ? getSP() : getRegPair(r));
                 setFlagC((v & 0x1_0000) != 0);
                 setRegPair(P_HL, v);
-                break;
+            }
 
             // LDAX, 0x0A, 00rr1010
             // rr - 00 (BC), 01 (DE)
-            case 0x0A: // LDAX B
-            case 0x1A: // LDAX D
-                setReg(A, fMemManager.readByte(getRegPair((fOpCode & 0b0011_0000) >> 3)));
-                break;
+            case 0x0A, 0x1A -> setReg(A, fMemManager.readByte(getRegPair((fOpCode & 0b0011_0000) >> 3)));
 
             // DCX, 0x0B, 00rr1011
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (SP)
-            case 0x0B: // DCX B
-            case 0x1B: // DCX D
-            case 0x2B: // DCX H
-            case 0x3B: // DCX SP
+            case 0x0B, 0x1B, 0x2B, 0x3B -> {
                 r = (fOpCode & 0b0011_0000) >> 3;
                 if (r == 6) // SP
                 {
@@ -799,9 +737,10 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setRegPair(r, getRegPair(r) - 1);
                 }
-                break;
+            }
 
-            case 0x0F: // RRC
+            // RRC
+            case 0x0F -> {
                 v = getReg(A);
                 f = (v & 1) != 0;
                 v = (v >> 1) & 0xFF;
@@ -811,9 +750,10 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setReg(A, v);
                 }
-                break;
+            }
 
-            case 0x17: // RAL
+            // RAL
+            case 0x17 -> {
                 v = getReg(A);
                 f = getFlagC();
                 setFlagC((v & 0x80) != 0);
@@ -823,9 +763,10 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setReg(A, v);
                 }
-                break;
+            }
 
-            case 0x1F: // RAR
+            // RAR
+            case 0x1F -> {
                 v = getReg(A);
                 f = getFlagC();
                 setFlagC((v & 1) != 0);
@@ -835,253 +776,107 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setReg(A, v);
                 }
-                break;
+            }
 
-            case 0x22: // SHLD addr
-                fMemManager.writeWord(nextWordPC(), getRegPair(P_HL));
-                break;
+            // SHLD addr
+            case 0x22 -> fMemManager.writeWord(nextWordPC(), getRegPair(P_HL));
 
-            case 0x27: // DAA
-                cmdDAA();
-                break;
+            // DAA
+            case 0x27 -> cmdDAA();
 
-            case 0x2A: // LHLD addr
-                setRegPair(P_HL, fMemManager.readWord(nextWordPC()));
-                break;
+            // LHLD addr
+            case 0x2A -> setRegPair(P_HL, fMemManager.readWord(nextWordPC()));
 
-            case 0x2F: // CMA
-                setReg(A, getReg(A) ^ 0xFF);
-                break;
+            // CMA
+            case 0x2F -> setReg(A, getReg(A) ^ 0xFF);
 
-            case 0x32: // STA addr
-                fMemManager.writeByte(nextWordPC(), getReg(A));
-                break;
+            // STA addr
+            case 0x32 -> fMemManager.writeByte(nextWordPC(), getReg(A));
 
-            case 0x37: // STC
-                setFlagC(true);
-                break;
+            // STC
+            case 0x37 -> setFlagC(true);
 
-            case 0x3A: // LDA addr
-                setReg(A, fMemManager.readByte(nextWordPC()));
-                break;
+            // LDA addr
+            case 0x3A -> setReg(A, fMemManager.readByte(nextWordPC()));
 
-            case 0x3F: // CMC
-                setFlagC(!getFlagC());
-                break;
+            // CMC
+            case 0x3F -> setFlagC(!getFlagC());
 
             // MOV, 0x40, 01dddsss
             // ddd, sss - B, C, D, E, H, L, M, A
-            case 0x40: // MOV B, B
-            case 0x41: // MOV B, C
-            case 0x42: // MOV B, D
-            case 0x43: // MOV B, E
-            case 0x44: // MOV B, H
-            case 0x45: // MOV B, L
-            case 0x46: // MOV B, M
-            case 0x47: // MOV B, A
+            case 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50,
+                 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61,
+                 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72,
+                 0x73, 0x74, 0x75, 0x77, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F ->
+                    setReg((fOpCode >> 3) & 0b111, getReg(fOpCode & 0b111));
 
-            case 0x48: // MOV C, B
-            case 0x49: // MOV C, C
-            case 0x4A: // MOV C, D
-            case 0x4B: // MOV C, E
-            case 0x4C: // MOV C, H
-            case 0x4D: // MOV C, L
-            case 0x4E: // MOV C, M
-            case 0x4F: // MOV C, A
-
-            case 0x50: // MOV D, B
-            case 0x51: // MOV D, C
-            case 0x52: // MOV D, D
-            case 0x53: // MOV D, E
-            case 0x54: // MOV D, H
-            case 0x55: // MOV D, L
-            case 0x56: // MOV D, M
-            case 0x57: // MOV D, A
-
-            case 0x58: // MOV E, B
-            case 0x59: // MOV E, C
-            case 0x5A: // MOV E, D
-            case 0x5B: // MOV E, E
-            case 0x5C: // MOV E, H
-            case 0x5D: // MOV E, L
-            case 0x5E: // MOV E, M
-            case 0x5F: // MOV E, A
-
-            case 0x60: // MOV H, B
-            case 0x61: // MOV H, C
-            case 0x62: // MOV H, D
-            case 0x63: // MOV H, E
-            case 0x64: // MOV H, H
-            case 0x65: // MOV H, L
-            case 0x66: // MOV H, M
-            case 0x67: // MOV H, A
-
-            case 0x68: // MOV L, B
-            case 0x69: // MOV L, C
-            case 0x6A: // MOV L, D
-            case 0x6B: // MOV L, E
-            case 0x6C: // MOV L, H
-            case 0x6D: // MOV L, L
-            case 0x6E: // MOV L, M
-            case 0x6F: // MOV L, A
-
-            case 0x70: // MOV M, B
-            case 0x71: // MOV M, C
-            case 0x72: // MOV M, D
-            case 0x73: // MOV M, E
-            case 0x74: // MOV M, H
-            case 0x75: // MOV M, L
-            case 0x77: // MOV M, A
-
-            case 0x78: // MOV A, B
-            case 0x79: // MOV A, C
-            case 0x7A: // MOV A, D
-            case 0x7B: // MOV A, E
-            case 0x7C: // MOV A, H
-            case 0x7D: // MOV A, L
-            case 0x7E: // MOV A, M
-            case 0x7F: // MOV A, A
-                setReg((fOpCode >> 3) & 0b111, getReg(fOpCode & 0b111));
-                break;
-
-            case 0x76: // HLT - halt запускает отладчик
+            // HLT - halt запускает отладчик
+            case 0x76 -> {
                 setPC(getPC() - 1);
-                startDebugger   ();
-                break;
+                startDebugger();
+            }
 
             // ADD, 0x80, 10000rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0x80: // ADD B
-            case 0x81: // ADD C
-            case 0x82: // ADD D
-            case 0x83: // ADD E
-            case 0x84: // ADD H
-            case 0x85: // ADD L
-            case 0x86: // ADD M
-            case 0x87: // ADD A
-                setReg(A, addByte(getReg(A), getReg(fOpCode & 0b111), 0));
-                break;
+            case 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 ->
+                    setReg(A, addByte(getReg(A), getReg(fOpCode & 0b111), 0));
 
             // ADC, 0x80, 10001rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0x88: // ADC B
-            case 0x89: // ADC C
-            case 0x8A: // ADC D
-            case 0x8B: // ADC E
-            case 0x8C: // ADC H
-            case 0x8D: // ADC L
-            case 0x8E: // ADC M
-            case 0x8F: // ADC A
-                setReg(A, addByte(getReg(A), getReg(fOpCode & 0b111), getFlagC() ? 1 : 0));
-                break;
+            case 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8D, 0x8E, 0x8F ->
+                    setReg(A, addByte(getReg(A), getReg(fOpCode & 0b111), getFlagC() ? 1 : 0));
+
 
             // SUB, 0x90, 10010rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0x90: // SUB B
-            case 0x91: // SUB C
-            case 0x92: // SUB D
-            case 0x93: // SUB E
-            case 0x94: // SUB H
-            case 0x95: // SUB L
-            case 0x96: // SUB M
-            case 0x97: // SUB A
-                setReg(A, subByte(getReg(A), getReg(fOpCode & 0b111), 0));
-                break;
+            case 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97 ->
+                    setReg(A, subByte(getReg(A), getReg(fOpCode & 0b111), 0));
 
             // SBB, 0x98, 10010rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0x98: // SBB B
-            case 0x99: // SBB C
-            case 0x9A: // SBB D
-            case 0x9B: // SBB E
-            case 0x9C: // SBB H
-            case 0x9D: // SBB L
-            case 0x9E: // SBB M
-            case 0x9F: // SBB A
-                setReg(A, subByte(getReg(A), getReg(fOpCode & 0b111), getFlagC() ? 1 : 0));
-                break;
+            case 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F ->
+                    setReg(A, subByte(getReg(A), getReg(fOpCode & 0b111), getFlagC() ? 1 : 0));
 
             // ANA, 0xA0, 10100rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0xA0: // ANA B
-            case 0xA1: // ANA C
-            case 0xA2: // ANA D
-            case 0xA3: // ANA E
-            case 0xA4: // ANA H
-            case 0xA5: // ANA L
-            case 0xA6: // ANA M
-            case 0xA7: // ANA A
-                setReg(A, anaByte(getReg(A), getReg(fOpCode & 0b111)));
-                break;
+            case 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7 ->
+                    setReg(A, anaByte(getReg(A), getReg(fOpCode & 0b111)));
 
             // XRA, 0xA0, 10101rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0xA8: // XRA B
-            case 0xA9: // XRA C
-            case 0xAA: // XRA D
-            case 0xAB: // XRA E
-            case 0xAC: // XRA H
-            case 0xAD: // XRA L
-            case 0xAE: // XRA M
-            case 0xAF: // XRA A
+            case 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF -> {
                 v = getReg(A) ^ getReg(fOpCode & 0b111);
                 setReg(A, v);
                 setFlagsSZP(v);
                 setFlagC (false);
                 setFlagAC(false);
-                break;
+            }
 
             // ORA, 0xB0, 10110rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0xB0: // ORA B
-            case 0xB1: // ORA C
-            case 0xB2: // ORA D
-            case 0xB3: // ORA E
-            case 0xB4: // ORA H
-            case 0xB5: // ORA L
-            case 0xB6: // ORA M
-            case 0xB7: // ORA A
+            case 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7 -> {
                 v = getReg(A) | getReg(fOpCode & 0b111);
                 setReg(A, v);
                 setFlagsSZP(v);
                 setFlagC (false);
                 setFlagAC(false);
-                break;
+            }
 
             // CMP, 0xB0, 10111rrr
             // rrr - B, C, D, E, H, L, M, A
-            case 0xB8: // CMP B
-            case 0xB9: // CMP C
-            case 0xBA: // CMP D
-            case 0xBB: // CMP E
-            case 0xBC: // CMP H
-            case 0xBD: // CMP L
-            case 0xBE: // CMP M
-            case 0xBF: // CMP A
-                subByte(getReg(A), getReg(fOpCode & 0b111), 0);
-                break;
+            case 0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF -> subByte(getReg(A), getReg(fOpCode & 0b111), 0);
 
             // RNZ, RZ, RNC, RC, RPO, RPE, R, RM, 0xC0, 11ccc000
             // ccc - NZ, Z, NC, C, PO, PE, P, M
-            case 0xC0: // RNZ
-            case 0xC8: // RZ
-            case 0xD0: // RNC
-            case 0xD8: // RC
-            case 0xE0: // RPO
-            case 0xE8: // RPE
-            case 0xF0: // R
-            case 0xF8: // RM
+            case 0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8 -> {
                 if (fTestResult) {
                     setPC(popWord());
                 }
-                break;
+            }
 
             // POP, 0xC1, 11rr0001
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (PSW)
-            case 0xC1: // POP B
-            case 0xD1: // POP D
-            case 0xE1: // POP H
-            case 0xF1: // POP PSW
+            case 0xC1, 0xD1, 0xE1, 0xF1 -> {
                 r = (fOpCode & 0b0011_0000) >> 3;
                 if (r == P_PSW) //                        PSW = SZ0A_0P1C
                 {
@@ -1089,166 +884,136 @@ public final class CpuI8080 extends CpuDebugCore {
                 } else {
                     setRegPair(r, popWord());
                 }
-                break;
+            }
 
             // JNZ, JZ, JNC, JC, JPO, JPE, JP, JM, 0xC2, 11ccc010
             // ccc - NZ, Z, NC, C, PO, PE, P, M
-            case 0xC2: // JNZ addr
-            case 0xCA: // JZ  addr
-            case 0xD2: // JNC addr
-            case 0xDA: // JC  addr
-            case 0xE2: // JPO addr
-            case 0xEA: // JPE addr
-            case 0xF2: // JP  addr
-            case 0xFA: // JM  addr
+            case 0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA -> {
                 v = nextWordPC();
                 if (fTestResult) {
                     setPC(v);
                 }
-                break;
+            }
 
             // JMP, 0xc3, 1100r011
-            case 0xC3: // JMP addr
-            case 0xCB: // JMP addr, undocumented
-                setPC(nextWordPC());
-                break;
+            // JMP addr
+            // JMP addr, undocumented
+            case 0xC3, 0xCB -> setPC(nextWordPC());
 
             // CNZ, CZ, CNC, CC, CPO, CPE, CP, CM, 0xC4, 11ccc100
             // ccc - NZ, Z, NC, C, PO, PE, P, M
-            case 0xC4: // CNZ addr
-            case 0xCC: // CZ  addr
-            case 0xD4: // CNC addr
-            case 0xDC: // CC  addr
-            case 0xE4: // CPO addr
-            case 0xEC: // CPE addr
-            case 0xF4: // CP  addr
-            case 0xFC: // CM  addr
+            case 0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC -> {
                 v = nextWordPC();
                 if (fTestResult) {
                     pushWord(getPC());
                     setPC(v);
                 }
-                break;
+            }
 
             // PUSH, 0xC5, 11rr0101
             // rr - 00 (BC), 01 (DE), 10 (HL), 11 (PSW)
-            case 0xC5: //* PUSH B
-            case 0xD5: //* PUSH D
-            case 0xE5: //* PUSH H
-            case 0xF5: //* PUSH PSW
-                pushWord(getRegPair((fOpCode & 0b0011_0000) >> 3));
-                break;
+            case 0xC5, 0xD5, 0xE5, 0xF5 -> pushWord(getRegPair((fOpCode & 0b0011_0000) >> 3));
 
-            case 0xC6: // ADI data8
-                setReg(A, addByte(getReg(A), nextBytePC(), 0));
-                break;
+            // ADI data8
+            case 0xC6 -> setReg(A, addByte(getReg(A), nextBytePC(), 0));
 
             // RST, 0xC7, 11aaa111
             // aaa - 000(0)-111(7), address = aaa*8 (0 to 0x38).
-            case 0xC7: //* RST 0
-            case 0xCF: //* RST 1
-            case 0xD7: //* RST 2
-            case 0xDF: //* RST 3
-            case 0xE7: //* RST 4
-            case 0xEF: //* RST 5
-            case 0xF7: //* RST 5
-            case 0xFF: //* RST 7
+            case 0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> {
                 pushWord(getPC());
                 setPC(fOpCode & 0b0011_1000);
-                break;
+            }
 
             // RET, 0xC9, 110r1001
-            case 0xC9: // RET
-            case 0xD9: // RET, undocumented
-                setPC(popWord());
-                break;
+            // RET
+            // RET, undocumented
+            case 0xC9, 0xD9 -> setPC(popWord());
 
             // CALL, 0xCD, 11rr1101
-            case 0xCD: // CALL addr
-            case 0xDD: // CALL, undocumented
-            case 0xED:
-            case 0xFD:
-                v = nextWordPC() ;
+            // CALL addr
+            // CALL, undocumented
+            case 0xCD, 0xDD, 0xED, 0xFD -> {
+                v = nextWordPC();
                 pushWord(getPC());
                 setPC(v);
-                break;
+            }
 
-            case 0xCE: // ACI data8
-                setReg(A, addByte(getReg(A), nextBytePC(), getFlagC() ? 1 : 0));
-                break;
+            // ACI data8
+            case 0xCE -> setReg(A, addByte(getReg(A), nextBytePC(), getFlagC() ? 1 : 0));
 
-            case 0xD3: // OUT port8
+            // OUT port8
+            case 0xD3 -> {
                 v = nextBytePC();
                 // I8080 выставляет порт и на младший, и на старший байт шины адреса
                 ((fIoManager == null) ? fMemManager : fIoManager).writeByte(v | (v << 8), getReg(A));
-                break;
+            }
 
-            case 0xD6: // SUI data8
-                setReg(A, subByte(getReg(A), nextBytePC(), 0));
-                break;
+            // SUI data8
+            case 0xD6 -> setReg(A, subByte(getReg(A), nextBytePC(), 0));
 
-            case 0xDB: // IN port8
+            // IN port8
+            case 0xDB -> {
                 v = nextBytePC();
                 // I8080 выставляет порт и на младший, и на старший байт шины адреса
                 setReg(A, ((fIoManager == null) ? fMemManager : fIoManager).readByte(v | (v << 8)));
-                break;
+            }
 
-            case 0xDE: // SBI data8
-                setReg(A, subByte(getReg(A), nextBytePC(), getFlagC() ? 1 : 0));
-                break;
+            // SBI data8
+            case 0xDE -> setReg(A, subByte(getReg(A), nextBytePC(), getFlagC() ? 1 : 0));
 
-            case 0xE3: // XTHL
+            // XTHL
+            case 0xE3 -> {
                 v = fMemManager.readWord(getSP());
                 fMemManager.writeWord(getSP(), getRegPair(P_HL));
                 setRegPair(P_HL, v);
-                break;
+            }
 
-            case 0xE6: // ANI data8
-                setReg(A, anaByte(getReg(A), nextBytePC()));
-                break;
+            // ANI data8
+            case 0xE6 -> setReg(A, anaByte(getReg(A), nextBytePC()));
 
-            case 0xE9: // PCHL
-                setPC(getRegPair(P_HL));
-                break;
+            // PCHL
+            case 0xE9 -> setPC(getRegPair(P_HL));
 
-            case 0xEB: // XCHG
+            // XCHG
+            case 0xEB -> {
                 r = getRegPair(P_DE);
                 setRegPair(P_DE, getRegPair(P_HL));
                 setRegPair(P_HL, r);
-                break;
+            }
 
-            case 0xEE: // XRI data8
+            // XRI data8
+            case 0xEE -> {
                 v = getReg(A) ^ nextBytePC();
                 setReg(A, v);
                 setFlagsSZP(v);
-                setFlagC (false);
+                setFlagC(false);
                 setFlagAC(false);
-                break;
+            }
 
             // DI/EI, 1111c011
             // C - 0 (DI), 1 (EI)
-            case 0xF3: // DI
-            case 0xFB: // EI
-                break;
+            case 0xF3, 0xFB -> {
+                //
+            }
 
-            case 0xF6: // ORI data8
+            // ORI data8
+            case 0xF6 -> {
                 v = getReg(A) | nextBytePC();
                 setReg(A, v);
                 setFlagsSZP(v);
-                setFlagC (false);
+                setFlagC(false);
                 setFlagAC(false);
-                break;
+            }
 
-            case 0xF9: // SPHL
-                setSP(getRegPair(P_HL));
-                break;
+            // SPHL
+            case 0xF9 -> setSP(getRegPair(P_HL));
 
-            case 0xFE: // CPI data8
-                subByte(getReg(A), nextBytePC(), 0);
-                break;
+            // CPI data8
+            case 0xFE -> subByte(getReg(A), nextBytePC(), 0);
 
-            default:
-                break;
+            default -> {
+                //
+            }
         }
         // Проверяем ловушку для следующей команды CPU
         checkTraps(getPC());

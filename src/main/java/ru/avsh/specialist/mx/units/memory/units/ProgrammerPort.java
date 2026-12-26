@@ -40,30 +40,29 @@ public final class ProgrammerPort implements MemoryUnit {
         if ((address  >= 0) && (address < STORAGE_SIZE)) {
             int result = 0;
             switch (address) {
-                case 0:
-                    if        ((fPR & 0b1101_0000) == 0b1000_0000) { // режим - 0 или 1, порт А - вывод
+                case 0 -> {
+                    if ((fPR & 0b1101_0000) == 0b1000_0000) { // режим - 0 или 1, порт А - вывод
                         result = fPA;
                     } else if ((fPR & 0b1101_0000) == 0b1001_0000) { // режим - 0 или 1, порт А - ввод
                         result |= fProgrammableTimer.getCounter2Out() ? 1 : 0;
                     }
-                    break;
-                case 1:
-                    if        ((fPR & 0b1000_0010) == 0b1000_0000) { // режим - 0 или 1, порт B - вывод
+                }
+                case 1 -> {
+                    if ((fPR & 0b1000_0010) == 0b1000_0000) { // режим - 0 или 1, порт B - вывод
                         result = fPB;
                     }
-                    break;
-                case 2:
-                    if        ((fPR & 0b1000_0101) == 0b1000_0000) { // режим - 0, порт C3-C0 - вывод
+                }
+                case 2 -> {
+                    if ((fPR & 0b1000_0101) == 0b1000_0000) { // режим - 0, порт C3-C0 - вывод
                         result |= fPC & 0x0F;
                     }
-                    if        ((fPR & 0b1000_1100) == 0b1000_0000) { // режим - 0, порт C7-C4 - вывод
+                    if ((fPR & 0b1000_1100) == 0b1000_0000) { // режим - 0, порт C7-C4 - вывод
                         result |= fPC | 0xF0;
                     }
-                    break;
-                //case 3:
-                //    break;~
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
             return result;
         }
@@ -74,17 +73,20 @@ public final class ProgrammerPort implements MemoryUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0: // режим - 0 или 1, порт А - вывод
+                // режим - 0 или 1, порт А - вывод
+                case 0 -> {
                     if ((fPR & 0b1101_0000) == 0b1000_0000) {
                         fPA = value;
                     }
-                    break;
-                case 1: // режим - 0 или 1, порт B - вывод
+                }
+                // режим - 0 или 1, порт B - вывод
+                case 1 -> {
                     if ((fPR & 0b1000_0010) == 0b1000_0000) {
                         fPB = value;
                     }
-                    break;
-                case 2: // режим - 0, порт C3-C0 - вывод
+                }
+                // режим - 0, порт C3-C0 - вывод
+                case 2 -> {
                     if ((fPR & 0b1000_0101) == 0b1000_0000) {
                         fPC = (fPC & 0xF0) | (value & 0xF);
                     }
@@ -92,11 +94,11 @@ public final class ProgrammerPort implements MemoryUnit {
                     if ((fPR & 0b1000_1100) == 0b1000_0000) {
                         fPC = (fPC & 0xF) | (value & 0xF0);
                     }
-                    break;
-                case 3:
+                }
+                case 3 -> {
                     if ((value & 0b1000_0000) == 0) {
                         if ((value & 1) != 0) {
-                            fPC |=  1 << ((value >> 1) & 0b111);
+                            fPC |= 1 << ((value >> 1) & 0b111);
                         } else {
                             fPC &= (1 << ((value >> 1) & 0b111)) ^ 0xFF;
                         }
@@ -104,9 +106,10 @@ public final class ProgrammerPort implements MemoryUnit {
                         fPR = value;
                         fPA = fPB = fPC = 0;
                     }
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
     }

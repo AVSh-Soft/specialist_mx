@@ -33,17 +33,12 @@ public final class MainMemoryPort implements MemoryUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0:  // 0 - основная память
-                    value = 0;
-                    break;
-                case 1:  // от 1 до 8 - RAM-диск
-                    value = (value & 0b111) + 1;
-                    break;
-                case 2:  // 9 - ROM-диск
-                    value = MainMemory.ROM_DISK;
-                    break;
-                default:
+                case 0  -> value = 0;                   // 0 - основная память
+                case 1  -> value = (value & 0b111) + 1; // от 1 до 8 - RAM-диск
+                case 2  -> value = MainMemory.ROM_DISK; // 9 - ROM-диск
+                default -> {
                     return;
+                }
             }
             // Переключает страницы памяти
             fRAM.setPage(value);
