@@ -13,8 +13,10 @@ import java.util.*;
 import java.util.function.BiFunction;
 
 abstract class AbstractAsm {
-    protected static final int MAX_CONV_PASSES = 32;
-    protected static final int BYTES_PER_LST_LINE = 8;
+    /** Максимум раундов разрешения зависимостей EQU/DS. */
+    protected static final int MAX_CONV_PASSES    = 32;
+    /** Наибольшее число байтов в одной строке листинга. */
+    protected static final int BYTES_PER_LST_LINE =  8;
 
     protected final Charset cs;
     protected final List<AsmLexer.SourceLine> program;
