@@ -12,6 +12,17 @@ import java.nio.file.Paths;
 import java.util.*;
 import java.util.function.BiFunction;
 
+/**
+ * Базовый многораундовый ассемблер с разрешением зависимостей {@code EQU}/{@code DS},
+ * вычислением арифметических выражений (включая унарные {@code +}/{@code -} и сокращения RAMFOS
+ * {@code Cxx}/{@code Txx}), генерацией листинга и сборкой непрерывного образа памяти.
+ * Наследники ({@link Asm8080}, {@link AsmZ80}) реализуют только кодирование инструкций CPU.
+ *
+ * @see AsmLexer
+ * @see AsmResult
+ *
+ * @author AVSh
+ */
 abstract class AbstractAsm {
     /** Максимум раундов разрешения зависимостей EQU/DS. */
     protected static final int MAX_CONV_PASSES    = 32;
@@ -39,8 +50,162 @@ abstract class AbstractAsm {
         this.program = program;
     }
 
+    private static boolean isSingleQuotedString(final @NotNull String s) {
+        final char q = s.charAt(0);
+        int pos = 1;
+        while (pos < s.length()) {
+            if (s.charAt(pos) != q) {
+                pos++;
+            } else if ((pos + 1 < s.length()) && (s.charAt(pos + 1) == q)) {
+                pos += 2;
+            } else {
+                return s.substring(pos + 1).trim().isEmpty();
+            }
+        }
+        return false;
+    }
+
+    @NotNull
+    private static String stripQuotes(final @NotNull String s, final int lineNo) {
+        final char q = s.charAt(0);
+        if ((s.length() < 2) || (s.charAt(s.length() - 1) != q)) {
+            throw new AsmError(lineNo, "испорченная строка " + s);
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 1; i < s.length() - 1; i++) {
+            final char c = s.charAt(i);
+            sb.append(c);
+            if ((c == q) && (i + 1 < s.length() - 1) && (s.charAt(i + 1) == q)) {
+                i++;
+            }
+        }
+        return sb.toString();
+    }
+
+    @NotNull
+    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull AsmLexer.SourceLine line) {
+        final String a = (addr < 0) ? "    " : String.format("%04X", addr & 0xFFFF);
+        return String.format("%s  %-23s %5d  %s", a, hex, line.lineNumber, line.rawLine);
+    }
+
+    protected static void addWord(final @NotNull List<Integer> bytes, final int val) {
+        bytes.add(val & 0xFF);
+        bytes.add((val >> 8) & 0xFF);
+    }
+
+    @NotNull
+    protected static String hex16(final int val) {
+        return String.format("%04Xh", val & 0xFFFF);
+    }
+
+    /**
+     * Общий обработчик запуска ассемблера из командной строки ({@code --enc}, {@code -o}, {@code --lst}).
+     *
+     * @param tool     имя утилиты для справки об использовании
+     * @param args     аргументы командной строки
+     * @param compiler функция трансляции исходного текста в {@link AsmResult}
+     */
+    static void executeCli(final @NotNull String tool,
+                           final @NotNull String[] args,
+                           final @NotNull BiFunction<String, Charset, AsmResult> compiler) {
+        try {
+            runCliInternal(tool, args, compiler);
+        } catch (final AsmLexer.CliError | IOException e) {
+            System.err.println(AsmLexer.translateDiag(e.getMessage()));
+            System.exit(2);
+        }
+    }
+
+    private static void runCliInternal(final @NotNull String tool,
+                                       final @NotNull String[] args,
+                                       final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
+
+        String src = null;
+        String out = null;
+        String lst = null;
+        String enc = AsmLexer.DEFAULT_CHARSET.name();
+
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--enc" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("--enc требует кодировку");
+                    enc = args[i];
+                }
+                case "-o" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("-o требует файл");
+                    out = args[i];
+                }
+                case "--lst" -> {
+                    if (++i >= args.length) throw new AsmLexer.CliError("--lst требует файл");
+                    lst = args[i];
+                }
+                default -> {
+                    if (args[i].startsWith("-")) throw new AsmLexer.CliError("неизвестный ключ " + args[i]);
+                    if (src != null) throw new AsmLexer.CliError("задано несколько файлов");
+                    src = args[i];
+                }
+            }
+        }
+        if (src == null) {
+            throw new AsmLexer.CliError("использование: " + tool + " файл [--enc имя] [-o файл] [--lst файл]");
+        }
+        finishCli(src, out, lst, enc, compiler);
+    }
+
+    private static void finishCli(final @NotNull String src,
+                                  final @Nullable String out,
+                                  final @Nullable String lst,
+                                  final @NotNull String enc,
+                                  final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
+
+        final Charset cs;
+        try {
+            cs = Charset.forName(enc);
+        } catch (final Exception _) {
+            throw new AsmLexer.CliError("кодировка '" + enc + "' неизвестна");
+        }
+        final Path srcPath = Paths.get(src);
+        final AsmResult res = compiler.apply(AsmLexer.loadText(Files.readAllBytes(srcPath), cs, src), cs);
+        if (!res.isOk()) {
+            res.getErrors().forEach(e -> System.err.println(AsmLexer.translateDiag(e)));
+            System.err.println("FAIL: " + res.getErrors().size() + " error(s)");
+            System.exit(1);
+        }
+        final String fileName = srcPath.getFileName().toString();
+        final int dot = fileName.lastIndexOf('.');
+        final String binName = (out != null) ? out : ((dot > 0 ? fileName.substring(0, dot) : fileName) + ".bin");
+        final Path binPath = resolveOutPath(srcPath, binName);
+        Files.write(binPath, res.getImage());
+        System.out.println("OK origin=" + hex16(res.getOrigin()) + " size=" + res.getImage().length
+                + " end=" + hex16(res.getOrigin() + res.getImage().length - 1)
+                + " symbols=" + res.getSymbols().size() + " overwritten=" + res.getOverwritten() + " -> " + binPath);
+        if (lst != null) {
+            final List<String> lines = new ArrayList<>();
+            lines.add("; " + src);
+            lines.addAll(res.getListing());
+            Files.write(resolveOutPath(srcPath, lst), lines, StandardCharsets.UTF_8);
+        }
+    }
+
+    @NotNull
+    private static Path resolveOutPath(final @NotNull Path src, final @NotNull String target) {
+        final Path p = Paths.get(target);
+        return ((target.indexOf('/') >= 0) || (target.indexOf('\\') >= 0) || p.isAbsolute()) ? p : src.resolveSibling(target);
+    }
+
+    /**
+     * Кодирует машинную инструкцию целевого процессора и записывает её байты через {@link #emitBytes}.
+     *
+     * @param line разобранная строка исходника
+     */
     protected abstract void emitInstruction(@NotNull AsmLexer.SourceLine line);
 
+    /**
+     * Выполняет цикл схождения символов и два строгих прохода трансляции,
+     * возвращая итоговый образ и диагностику в {@link AsmResult}.
+     *
+     * @return результат ассемблирования
+     */
     @NotNull
     protected final AsmResult compile() {
         String prevSnap = symTable.toString();
@@ -223,38 +388,6 @@ abstract class AbstractAsm {
         emitBytes(line, out);
     }
 
-    private static boolean isSingleQuotedString(final @NotNull String s) {
-        final char q = s.charAt(0);
-        int pos = 1;
-        while (pos < s.length()) {
-            if (s.charAt(pos) != q) {
-                pos++;
-            } else if ((pos + 1 < s.length()) && (s.charAt(pos + 1) == q)) {
-                pos += 2;
-            } else {
-                return s.substring(pos + 1).trim().isEmpty();
-            }
-        }
-        return false;
-    }
-
-    @NotNull
-    private static String stripQuotes(final @NotNull String s, final int lineNo) {
-        final char q = s.charAt(0);
-        if ((s.length() < 2) || (s.charAt(s.length() - 1) != q)) {
-            throw new AsmError(lineNo, "испорченная строка " + s);
-        }
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 1; i < s.length() - 1; i++) {
-            final char c = s.charAt(i);
-            sb.append(c);
-            if ((c == q) && (i + 1 < s.length() - 1) && (s.charAt(i + 1) == q)) {
-                i++;
-            }
-        }
-        return sb.toString();
-    }
-
     protected final void emitBytes(final @NotNull AsmLexer.SourceLine line, final @NotNull List<Integer> bytes) {
         final int start = curAddr;
         stepAddr(start, bytes.size(), line.lineNumber);
@@ -321,12 +454,6 @@ abstract class AbstractAsm {
         }
     }
 
-    @NotNull
-    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull AsmLexer.SourceLine line) {
-        final String a = (addr < 0) ? "    " : String.format("%04X", addr & 0xFFFF);
-        return String.format("%s  %-23s %5d  %s", a, hex, line.lineNumber, line.rawLine);
-    }
-
     private void registerSymbol(final @NotNull String name, final int val, final int lineNo) {
         final Integer old = symTable.get(name);
         if ((old != null) && !strictMode && (old != val)) {
@@ -337,16 +464,6 @@ abstract class AbstractAsm {
             throw new AsmError(lineNo, "повтор имени " + name + ": " + hex16(old) + " и " + hex16(val));
         }
         symTable.put(name, val);
-    }
-
-    protected static void addWord(final @NotNull List<Integer> bytes, final int val) {
-        bytes.add(val & 0xFF);
-        bytes.add((val >> 8) & 0xFF);
-    }
-
-    @NotNull
-    protected static String hex16(final int val) {
-        return String.format("%04Xh", val & 0xFFFF);
     }
 
     private byte[] packBinary() {
@@ -450,87 +567,6 @@ abstract class AbstractAsm {
         return val;
     }
 
-    static void executeCli(final @NotNull String tool,
-                           final @NotNull String[] args,
-                           final @NotNull BiFunction<String, Charset, AsmResult> compiler) {
-        try {
-            runCliInternal(tool, args, compiler);
-        } catch (final AsmLexer.CliError | IOException e) {
-            System.err.println(AsmLexer.translateDiag(e.getMessage()));
-            System.exit(2);
-        }
-    }
-
-    private static void runCliInternal(final @NotNull String tool,
-                                       final @NotNull String[] args,
-                                       final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
-        String src = null, out = null, lst = null, enc = AsmLexer.DEFAULT_CHARSET.name();
-        for (int i = 0; i < args.length; i++) {
-            switch (args[i]) {
-                case "--enc" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("--enc требует кодировку");
-                    enc = args[i];
-                }
-                case "-o" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("-o требует файл");
-                    out = args[i];
-                }
-                case "--lst" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("--lst требует файл");
-                    lst = args[i];
-                }
-                default -> {
-                    if (args[i].startsWith("-")) throw new AsmLexer.CliError("неизвестный ключ " + args[i]);
-                    if (src != null) throw new AsmLexer.CliError("задано несколько файлов");
-                    src = args[i];
-                }
-            }
-        }
-        if (src == null)
-            throw new AsmLexer.CliError("использование: " + tool + " файл [--enc имя] [-o файл] [--lst файл]");
-        finishCli(src, out, lst, enc, compiler);
-    }
-
-    private static void finishCli(final @NotNull String src,
-                                  final @Nullable String out,
-                                  final @Nullable String lst,
-                                  final @NotNull String enc,
-                                  final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
-        final Charset cs;
-        try {
-            cs = Charset.forName(enc);
-        } catch (final Exception _) {
-            throw new AsmLexer.CliError("кодировка '" + enc + "' неизвестна");
-        }
-        final Path srcPath = Paths.get(src);
-        final AsmResult res = compiler.apply(AsmLexer.loadText(Files.readAllBytes(srcPath), cs, src), cs);
-        if (!res.isOk()) {
-            res.getErrors().forEach(e -> System.err.println(AsmLexer.translateDiag(e)));
-            System.err.println("FAIL: " + res.getErrors().size() + " error(s)");
-            System.exit(1);
-        }
-        final String fileName = srcPath.getFileName().toString();
-        final int dot = fileName.lastIndexOf('.');
-        final String binName = (out != null) ? out : ((dot > 0 ? fileName.substring(0, dot) : fileName) + ".bin");
-        final Path binPath = resolveOutPath(srcPath, binName);
-        Files.write(binPath, res.getImage());
-        System.out.println("OK origin=" + hex16(res.getOrigin()) + " size=" + res.getImage().length
-                + " end=" + hex16(res.getOrigin() + res.getImage().length - 1)
-                + " symbols=" + res.getSymbols().size() + " overwritten=" + res.getOverwritten() + " -> " + binPath);
-        if (lst != null) {
-            final List<String> lines = new ArrayList<>();
-            lines.add("; " + src);
-            lines.addAll(res.getListing());
-            Files.write(resolveOutPath(srcPath, lst), lines, StandardCharsets.UTF_8);
-        }
-    }
-
-    @NotNull
-    private static Path resolveOutPath(final @NotNull Path src, final @NotNull String target) {
-        final Path p = Paths.get(target);
-        return ((target.indexOf('/') >= 0) || (target.indexOf('\\') >= 0) || p.isAbsolute()) ? p : src.resolveSibling(target);
-    }
-
     private final class ExprParser {
         private final String rawExpr;
         private final int lineNo;
@@ -543,6 +579,18 @@ abstract class AbstractAsm {
             this.lineNo = lineNo;
             this.hereAddr = hereAddr;
             tokenize();
+        }
+
+        private static boolean isRadixDigits(final @NotNull String s, final int radix) {
+            if (s.isEmpty()) {
+                return false;
+            }
+            for (int i = 0; i < s.length(); i++) {
+                if (Character.digit(s.charAt(i), radix) < 0) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         int eval() {
@@ -653,18 +701,6 @@ abstract class AbstractAsm {
             } catch (final NumberFormatException _) {
                 throw new AsmError(lineNo, "число не помещается в 32 бита '" + orig + "'");
             }
-        }
-
-        private static boolean isRadixDigits(final @NotNull String s, final int radix) {
-            if (s.isEmpty()) {
-                return false;
-            }
-            for (int i = 0; i < s.length(); i++) {
-                if (Character.digit(s.charAt(i), radix) < 0) {
-                    return false;
-                }
-            }
-            return true;
         }
 
         private boolean matchOp(final @NotNull String op) {

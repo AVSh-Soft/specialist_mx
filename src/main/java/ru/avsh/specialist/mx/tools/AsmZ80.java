@@ -12,7 +12,19 @@ import static ru.avsh.specialist.mx.tools.AsmLexer.*;
 import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.Op;
 import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.get;
 
-public class AsmZ80 extends AbstractAsm {
+/**
+ * Двухпроходный кросс-ассемблер процессора Zilog Z80 (NMOS) на базе {@link AbstractAsm}.
+ * Поддерживает полный набор документированных инструкций Z80 (включая префиксы {@code CB}, {@code ED},
+ * индексные регистры {@code IX}/{@code IY} и теневой аккумулятор {@code AF'}), синтаксис CP/M
+ * с символами {@code $}, {@code ?}, {@code @} в метках, директивы {@code ORG}, {@code EQU},
+ * {@code DS}, {@code DB}, {@code DW} и строгую проверку кодировок через {@link AsmLexer}.
+ *
+ * @see AbstractAsm
+ * @see AsmZ80OpTable
+ * @see AsmResult
+ */
+public final class AsmZ80 extends AbstractAsm {
+    /** Кодировка исходников по умолчанию (KOI8-R). */
     public static final Charset KOI8_R = DEFAULT_CHARSET;
 
     // -= Команды Z80 =-
@@ -37,6 +49,7 @@ public class AsmZ80 extends AbstractAsm {
         super(cs, lines);
     }
 
+    /** Транслирует текст программы Z80 в бинарный образ и листинг ({@link AsmResult}). */
     @NotNull
     public static AsmResult assemble(final @NotNull String text, final @NotNull Charset cs) {
         final String src = text.startsWith("\uFEFF") ? text.substring(1) : text;
@@ -44,10 +57,12 @@ public class AsmZ80 extends AbstractAsm {
         return new AsmZ80(cs, parsed).compile();
     }
 
+    /** Запускает ассемблер Z80 из командной строки ({@code источник [--enc имя] [-o файл] [--lst файл]}). */
     static void main(final @NotNull String[] args) {
         executeCli("AsmZ80", args, AsmZ80::assemble);
     }
 
+    /** Разбирает косвенный операнд {@code (nn)}, {@code (rp)}, {@code (IX+d)} или арифметическое выражение со скобками. */
     @NotNull
     private Operand indirect(final @NotNull String token, final @NotNull SourceLine line) {
         int depth  =  0;

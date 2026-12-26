@@ -141,7 +141,7 @@ public final class CpmImageBuilderSelfTest {
      * @throws IOException если ресурс не читается
      */
     private static void e2eBuild(final byte[] reference) throws IOException {
-        final Asm8080.Result bios = assemble(BIOS14);
+        final AsmResult bios = assemble(BIOS14);
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-selftest-", ".odi");
         final String report = CpmImageBuilder.buildSystem(new File(BIOS14), out.toFile());
         final byte[] image = Files.readAllBytes(out);
@@ -332,7 +332,7 @@ public final class CpmImageBuilderSelfTest {
         final Path out = Files.createTempFile(Paths.get("target"), "spmx-res-", ".odi");
         final String report = CpmImageBuilder.buildSystem(out.toFile());
         final byte[] image = Files.readAllBytes(out);
-        final Asm8080.Result bios = assemble(BUILDER_DIR + "/biosV1.6.ASM");
+        final AsmResult bios = assemble(BUILDER_DIR + "/biosV1.6.ASM");
         final int biosOffset = bios.getOrigin() - SYSTEM_BASE;
         check(image.length == 819_200, "ресурсная сборка - полная дискета 800К");
         zoneEqualsExact(image, bios.getImage(), biosOffset,
@@ -382,7 +382,7 @@ public final class CpmImageBuilderSelfTest {
      * счётчик адреса не должен отставать от занятого места.
      */
     private static void dsTailKept() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "\tORG  0C300h\n\tDS   5\n\tDB   0AAh\n", ASM_CHARSET);
         check(result.isOk(), "исходник с резервом DS собирается: " + result.getErrors());
         final byte[] image = result.getImage();
@@ -402,7 +402,7 @@ public final class CpmImageBuilderSelfTest {
         try {
             CpmImageBuilder.buildSystem(src.toFile(), out.toFile());
             fail("исходник в UTF-8 обязан быть отвергнут");
-        } catch (final Asm8080.UsageError e) {
+        } catch (final AsmLexer.CliError e) {
             check(e.getMessage().contains("--enc utf-8"),
                     "отказ называет кодировку исходника: " + e.getMessage());
         } finally {
@@ -432,9 +432,9 @@ public final class CpmImageBuilderSelfTest {
      * @return результат трансляции
      * @throws IOException если файл не читается
      */
-    private static Asm8080.Result assemble(final String path) throws IOException {
-        final Asm8080.Result result = Asm8080.assemble(
-                Asm8080.readSource(Files.readAllBytes(Paths.get(path)), ASM_CHARSET, path),
+    private static AsmResult assemble(final String path) throws IOException {
+        final AsmResult result = Asm8080.assemble(
+                AsmLexer.loadText(Files.readAllBytes(Paths.get(path)), ASM_CHARSET, path),
                 ASM_CHARSET);
         if (!result.isOk()) {
             throw new IllegalStateException("самопроверка не смогла собрать " + path);

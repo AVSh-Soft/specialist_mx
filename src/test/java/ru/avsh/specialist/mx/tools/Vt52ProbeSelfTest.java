@@ -207,8 +207,8 @@ public final class Vt52ProbeSelfTest {
      * @throws IOException если исходник или образ не читаются
      */
     private static void runChecks() throws IOException {
-        final String source = Asm8080.readSource(Files.readAllBytes(SOURCE), SOURCE_CHARSET, SOURCE.toString());
-        final Asm8080.Result result = Asm8080.assemble(source, SOURCE_CHARSET);
+        final String source = AsmLexer.loadText(Files.readAllBytes(SOURCE), SOURCE_CHARSET, SOURCE.toString());
+        final AsmResult result = Asm8080.assemble(source, SOURCE_CHARSET);
 
         if (!result.isOk()) {
             check(false, "исходник транслируется без ошибок");

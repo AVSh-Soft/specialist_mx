@@ -7,45 +7,40 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import static ru.avsh.specialist.mx.tools.AsmLexer.*;
+
 /**
- * Двухпроходный ассемблер процессора Intel 8080A (КР580ВМ80А): консольный
- * инструмент трансляции исходников (BIOS CP/M, RAMFOS, загрузчики) в образ.
+ * Кросс-ассемблер процессора Intel 8080A (КР580ВМ80А) на базе {@link AbstractAsm}.
+ * Поддерживает синтаксис CP/M с символами {@code $}, {@code ?}, {@code @} в метках,
+ * директивы {@code ORG}, {@code EQU}, {@code DS}, {@code DB}, {@code DW} и строгую
+ * проверку однобайтовых кодировок через {@link AsmLexer} (по умолчанию {@link #KOI8_R}).
  *
- * <pre>
- * java -cp specialist_mx.jar ru.avsh.specialist.mx.tools.Asm8080 файл.asm \
- *      --enc koi8-r -o файл.bin --lst файл.lst
- * </pre>
- *
- * <p>Кодировка по умолчанию — KOI8-R; {@code --enc} принимает любое имя
- * из {@code java.nio.charset}. Автоподмены нет: файл в UTF-8 при
- * однобайтовой кодировке отвергается с подсказкой.</p>
- *
- * <p>Синтаксис, формы чисел, сокращения RAMFOS и правила сборки образа —
- * {@code docs/asm8080.md} в репозитории.</p>
- *
- * @author AVSh
+ * @see AbstractAsm
+ * @see AsmResult
  */
 public final class Asm8080 extends AbstractAsm {
+    /** Кодировка исходников по умолчанию (KOI8-R). */
+    public static final Charset KOI8_R = DEFAULT_CHARSET;
 
-    public static final Charset KOI8_R = AsmLexer.DEFAULT_CHARSET;
-
-    private Asm8080(final @NotNull Charset cs, final @NotNull List<AsmLexer.SourceLine> lines) {
+    private Asm8080(final @NotNull Charset cs, final @NotNull List<SourceLine> lines) {
         super(cs, lines);
     }
 
+    /** Транслирует текст программы i8080 в бинарный образ и листинг ({@link AsmResult}). */
     @NotNull
     public static AsmResult assemble(final @NotNull String text, final @NotNull Charset cs) {
         final String src = text.startsWith("\uFEFF") ? text.substring(1) : text;
-        final var parsed = AsmLexer.parseLines(src, false, AsmOpTable::isReservedWord);
+        final var parsed = parseLines(src, false, AsmOpTable::isReservedWord);
         return new Asm8080(cs, parsed).compile();
     }
 
-    public static void main(final @NotNull String[] args) {
+    /** Запускает ассемблер из командной строки ({@code источник [--enc имя] [-o файл] [--lst файл]}). */
+    static void main(final @NotNull String[] args) {
         executeCli("Asm8080", args, Asm8080::assemble);
     }
 
     @Override
-    protected void emitInstruction(final @NotNull AsmLexer.SourceLine line) {
+    protected void emitInstruction(final @NotNull SourceLine line) {
         final AsmOpTable.Op op = AsmOpTable.get(line.instruction);
         if (op == null) {
             throw new AsmError(line.lineNumber, "неизвестная команда '" + line.instruction + "'");
@@ -132,7 +127,7 @@ public final class Asm8080 extends AbstractAsm {
     }
 
     @NotNull
-    private static String forbidString(final @NotNull String opd, final @NotNull AsmLexer.SourceLine line) {
+    private static String forbidString(final @NotNull String opd, final @NotNull SourceLine line) {
         if (!opd.isEmpty() && ((opd.charAt(0) == '\'') || (opd.charAt(0) == '\"'))) {
             throw new AsmError(line.lineNumber, "строка в операнде " + line.instruction);
         }
@@ -140,7 +135,7 @@ public final class Asm8080 extends AbstractAsm {
     }
 
     @NotNull
-    private static String aluArg(final @NotNull AsmLexer.SourceLine line, final @NotNull List<String> args) {
+    private static String aluArg(final @NotNull SourceLine line, final @NotNull List<String> args) {
         if (args.size() == 1) {
             return args.getFirst();
         }

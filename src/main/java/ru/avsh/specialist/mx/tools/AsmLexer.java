@@ -10,6 +10,17 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
+/**
+ * Лексический анализатор и декодер исходников ассемблеров {@link Asm8080} и {@link AsmZ80}.
+ *
+ * <p>Отвечает за строгое чтение байтов в выбранной кодировке (с защитой от случайной
+ * подмены UTF-8 на однобайтовую кодировку), удаление комментариев с учётом строковых
+ * литералов и регистра {@code AF'}, объединение многострочных списков {@code DB}/{@code DW}
+ * после висячей запятой (с пропуском пустых строк и комментариев), проверку идентификаторов
+ * в стиле CP/M ({@code _}, {@code $}, {@code ?}, {@code @}) и перевод диагностики в латиницу.</p>
+ *
+ * @author AVSh
+ */
 final class AsmLexer {
     static final Charset DEFAULT_CHARSET = Charset.forName("KOI8-R");
     private static final Map<String, Boolean> SINGLE_BYTE_MAP = new ConcurrentHashMap<>();
@@ -44,6 +55,15 @@ final class AsmLexer {
         return Collections.unmodifiableMap(m);
     }
 
+    /**
+     * Декодирует байты исходника указанной кодировкой без автоподстановки.
+     *
+     * @param raw  содержимое файла в байтах
+     * @param cs   целевая кодировка
+     * @param file имя файла для диагностических сообщений
+     * @return декодированный текст без BOM
+     * @throws CliError при неверной кодировке или при попытке прочитать UTF-8 как однобайтовую
+     */
     @NotNull
     static String loadText(final byte @NotNull [] raw, final @NotNull Charset cs, final @NotNull String file) {
         final CharsetDecoder dec = cs.newDecoder()
@@ -94,6 +114,14 @@ final class AsmLexer {
         }
     }
 
+    /**
+     * Разбирает текст исходника на список строк {@link SourceLine} до директивы {@code END}.
+     *
+     * @param text          исходный текст программы
+     * @param allowAfPrime  разрешать ли апостроф после имени регистра {@code AF'} (режим Z80)
+     * @param reservedCheck проверка зарезервированных мнемоник и регистров целевого процессора
+     * @return список разобранных строк с метками, мнемониками и операндами
+     */
     @NotNull
     static List<SourceLine> parseLines(final @NotNull String text,
                                        final boolean allowAfPrime,
