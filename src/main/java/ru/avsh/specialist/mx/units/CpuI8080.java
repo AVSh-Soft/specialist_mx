@@ -742,7 +742,7 @@ public final class CpuI8080 extends CpuDebugCore {
             // RRC
             case 0x0F -> {
                 v = getReg(A);
-                f = (v & 1) != 0;
+                f = (v &  1) != 0;
                 v = (v >> 1) & 0xFF;
                 setFlagC(f);
                 if (f) {
@@ -986,7 +986,7 @@ public final class CpuI8080 extends CpuDebugCore {
                 v = getReg(A) ^ nextBytePC();
                 setReg(A, v);
                 setFlagsSZP(v);
-                setFlagC(false);
+                setFlagC (false);
                 setFlagAC(false);
             }
 
@@ -1001,7 +1001,7 @@ public final class CpuI8080 extends CpuDebugCore {
                 v = getReg(A) | nextBytePC();
                 setReg(A, v);
                 setFlagsSZP(v);
-                setFlagC(false);
+                setFlagC (false);
                 setFlagAC(false);
             }
 
