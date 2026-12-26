@@ -105,8 +105,8 @@ public final class FreqSyncSelfTest {
      * @throws IOException если исходник не читается
      */
     private static void runChecks() throws IOException {
-        final String source = Asm8080.readSource(Files.readAllBytes(SOURCE), StandardCharsets.UTF_8, SOURCE.toString());
-        final Asm8080.Result result = Asm8080.assemble(source, StandardCharsets.UTF_8);
+        final String source = AsmLexer.loadText(Files.readAllBytes(SOURCE), StandardCharsets.UTF_8, SOURCE.toString());
+        final AsmResult result = Asm8080.assemble(source, StandardCharsets.UTF_8);
 
         check(result.isOk(), "исходник транслируется без ошибок " + result.getErrors());
         if (!result.isOk()) {

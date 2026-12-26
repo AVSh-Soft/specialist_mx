@@ -167,7 +167,7 @@ class Asm8080Test {
                 continue;
             }
             final String line = normalize(text) + '\n';
-            final Asm8080.Result result = Asm8080.assemble(line, StandardCharsets.ISO_8859_1);
+            final AsmResult result = Asm8080.assemble(line, StandardCharsets.ISO_8859_1);
             assertTrue(result.isOk(), () -> "не транслируется: '" + text + "': " + result.getErrors());
             assertEquals(len, result.getImage().length, () -> "длина: '" + text + "'");
             final byte[] got = result.getImage();
@@ -196,7 +196,7 @@ class Asm8080Test {
 
     @Test
     void test_directives_org_equ() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "ORG 0DA00h\nK43:JMP q00\nq00:EQU K43+5h\nDW q00\n", StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertEquals(0xDA00, result.getOrigin());
@@ -206,13 +206,13 @@ class Asm8080Test {
 
     @Test
     void test_second_org_and_ds() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "ORG 100h\nNOP\nDS 3h\nRET\n", StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertArrayEquals(bytes("00 00 00 00 C9"), result.getImage());
 
         // второй ORG вплотную — без дыр
-        final Asm8080.Result chained = Asm8080.assemble(
+        final AsmResult chained = Asm8080.assemble(
                 "ORG 100h\nNOP\nORG 101h\nRET\n", StandardCharsets.ISO_8859_1);
         assertTrue(chained.isOk(), () -> chained.getErrors().toString());
         assertArrayEquals(bytes("00 C9"), chained.getImage());
@@ -220,7 +220,7 @@ class Asm8080Test {
 
     @Test
     void test_hole_is_error() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "ORG 100h\nNOP\nORG 300h\nRET\n", StandardCharsets.ISO_8859_1);
         assertFalse(result.isOk());
         assertTrue(result.getErrors().toString().contains("дыр"));
@@ -229,7 +229,7 @@ class Asm8080Test {
     /** Повторная запись адреса не отвергается, но видна в листинге пометкой. */
     @Test
     void test_overwrite_is_noted_in_listing() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "ORG 100h\nL:\tDB 1\n\tDB 2\n\tORG L\n\tDB 3\n", StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertArrayEquals(bytes("03 02"), result.getImage());
@@ -246,7 +246,7 @@ class Asm8080Test {
         assertFalse(firstLine.contains("перезапись"), firstLine::toString);
 
         // второй ORG вплотную свободен — пометки нет
-        final Asm8080.Result chained = Asm8080.assemble(
+        final AsmResult chained = Asm8080.assemble(
                 "ORG 100h\nNOP\nORG 101h\nRET\n", StandardCharsets.ISO_8859_1);
         assertTrue(chained.getListing().stream().noneMatch(s -> s.contains("перезапись")),
                 chained.getListing()::toString);
@@ -293,26 +293,26 @@ class Asm8080Test {
 
     @Test
     void test_db_strings_and_continuation() {
-        final Asm8080.Result one = Asm8080.assemble(
+        final AsmResult one = Asm8080.assemble(
                 "DB 'Copyright (C) 1995, A.V.Shevcov',0h\n", StandardCharsets.ISO_8859_1);
         assertTrue(one.isOk(), () -> one.getErrors().toString());
         // 31 символ строки + завершающий байт
         assertEquals(32, one.getImage().length);
 
-        final Asm8080.Result two = Asm8080.assemble(
+        final AsmResult two = Asm8080.assemble(
                 "DB 1Fh,\nDB 0Ah,7Fh\n", StandardCharsets.ISO_8859_1);
         assertTrue(two.isOk(), () -> two.getErrors().toString());
         assertArrayEquals(bytes("1F 0A 7F"), two.getImage());
 
         // смешанный список: элемент с продолжением после кавычки — выражение,
         // чистая строка — как была
-        final Asm8080.Result mix = Asm8080.assemble(
+        final AsmResult mix = Asm8080.assemble(
                 "DB 'E'+80H,'ND',0Dh\n", StandardCharsets.ISO_8859_1);
         assertTrue(mix.isOk(), () -> mix.getErrors().toString());
         assertArrayEquals(bytes("C5 4E 44 0D"), mix.getImage());
 
         // кириллица через выбранную кодировку исходника
-        final Asm8080.Result rus = Asm8080.assemble("DB 'юа'\n", KOI8);
+        final AsmResult rus = Asm8080.assemble("DB 'юа'\n", KOI8);
         assertTrue(rus.isOk(), () -> rus.getErrors().toString());
         assertArrayEquals(new byte[]{(byte) 0xC0, (byte) 0xC1}, rus.getImage());
     }
@@ -321,7 +321,7 @@ class Asm8080Test {
 
     @Test
     void test_ramfos_shortcuts() {
-        final Asm8080.Result result = Asm8080.assemble(
+        final AsmResult result = Asm8080.assemble(
                 "ORG 100h\nCALL C18\nLXI H,T36\nDB 0C5h\nDW T24\n", StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertArrayEquals(bytes("CD 18 C8 21 36 F8 C5 24 F8"), result.getImage());
@@ -330,7 +330,7 @@ class Asm8080Test {
         assertTrue(errorsOf("DB C5\n").stream().anyMatch(s -> s.contains("неизвестный символ")));
 
         // явное EQU перекрывает зарезервированное значение
-        final Asm8080.Result own = Asm8080.assemble(
+        final AsmResult own = Asm8080.assemble(
                 "ORG 100h\nT36:EQU 1234h\nLXI H,T36\nC36:EQU 1234h\nCALL C36\n",
                 StandardCharsets.ISO_8859_1);
         assertTrue(own.isOk(), () -> own.getErrors().toString());
@@ -362,13 +362,13 @@ class Asm8080Test {
         assertTrue(errorsOf("loop:\n  RRA\n  RET\n").stream()
                 .anyMatch(s -> s.contains("неизвестная команда 'RRA'")));
         // известная команда с отступом по-прежнему собирается, метка берётся из первой колонки
-        final Asm8080.Result code = Asm8080.assemble(
+        final AsmResult code = Asm8080.assemble(
                 "ORG 100h\nloop:  RAR\n  JMP loop\n", StandardCharsets.ISO_8859_1);
         assertTrue(code.isOk(), () -> code.getErrors().toString());
         assertArrayEquals(bytes("1F C3 00 01"), code.getImage());
 
         // метка без двоеточия из первой колонки работает как раньше
-        final Asm8080.Result bare = Asm8080.assemble(
+        final AsmResult bare = Asm8080.assemble(
                 "ORG 100h\nloop NOP\nJMP loop\n", StandardCharsets.ISO_8859_1);
         assertTrue(bare.isOk(), () -> bare.getErrors().toString());
         assertArrayEquals(bytes("00 C3 00 01"), bare.getImage());
@@ -383,13 +383,13 @@ class Asm8080Test {
     /** Ссылка вперёд в EQU законна: ошибки промежуточных раундов в итог не попадают. */
     @Test
     void test_forward_equ_settles() {
-        final Asm8080.Result equToEqu = Asm8080.assemble(
+        final AsmResult equToEqu = Asm8080.assemble(
                 "ORG 100h\nVAL EQU BASE+1\nDB VAL\nBASE EQU 5\n", StandardCharsets.ISO_8859_1);
         assertTrue(equToEqu.isOk(), () -> equToEqu.getErrors().toString());
         assertArrayEquals(bytes("06"), equToEqu.getImage());
 
         // ссылка вперёд на метку: адрес помещается в слово
-        final Asm8080.Result equToLabel = Asm8080.assemble(
+        final AsmResult equToLabel = Asm8080.assemble(
                 "ORG 100h\nPTR EQU TBL\nDW PTR\nTBL: DB 2\n", StandardCharsets.ISO_8859_1);
         assertTrue(equToLabel.isOk(), () -> equToLabel.getErrors().toString());
         assertArrayEquals(bytes("02 01 02"), equToLabel.getImage());
@@ -465,7 +465,7 @@ class Asm8080Test {
                 {Charset.forName("windows-1251"), hex(0xFE, 0xE0)}};
         for (final Object[] item : cases) {
             final Charset charset = (Charset) item[0];
-            final Asm8080.Result result = Asm8080.assemble(source, charset);
+            final AsmResult result = Asm8080.assemble(source, charset);
             assertTrue(result.isOk(), () -> charset.name() + ": " + result.getErrors());
             assertArrayEquals(bytes((String) item[1]), result.getImage(), charset::name);
         }
@@ -475,24 +475,24 @@ class Asm8080Test {
     @Test
     void test_read_source_rejects_bad_bytes() {
         final byte[] utf8 = "DB 'юа'\nNOP\n".getBytes(StandardCharsets.UTF_8);
-        final Asm8080.UsageError foreign = assertThrows(Asm8080.UsageError.class,
-                () -> Asm8080.readSource(utf8, Asm8080.KOI8_R, "a.asm"));
+        final AsmLexer.CliError foreign = assertThrows(AsmLexer.CliError.class,
+                () -> AsmLexer.loadText(utf8, Asm8080.KOI8_R, "a.asm"));
         assertTrue(foreign.getMessage().contains("--enc utf-8"), foreign::getMessage);
 
         final byte[] truncated = {'N', 'O', 'P', '\n', (byte) 0xD1};
-        final Asm8080.UsageError broken = assertThrows(Asm8080.UsageError.class,
-                () -> Asm8080.readSource(truncated, StandardCharsets.UTF_8, "b.asm"));
+        final AsmLexer.CliError broken = assertThrows(AsmLexer.CliError.class,
+                () -> AsmLexer.loadText(truncated, StandardCharsets.UTF_8, "b.asm"));
         assertTrue(broken.getMessage().contains("строке 2"), broken::getMessage);
     }
 
     /** Своя кодировка проходит; маркер порядка байтов отрезается. */
     @Test
     void test_read_source_accepts_matching_charset() {
-        assertEquals("NOP\n", Asm8080.readSource("NOP\n".getBytes(StandardCharsets.US_ASCII),
+        assertEquals("NOP\n", AsmLexer.loadText("NOP\n".getBytes(StandardCharsets.US_ASCII),
                 Asm8080.KOI8_R, "c.asm"));
-        assertEquals("DB 'юа'\n", Asm8080.readSource("DB 'юа'\n".getBytes(Asm8080.KOI8_R),
+        assertEquals("DB 'юа'\n", AsmLexer.loadText("DB 'юа'\n".getBytes(Asm8080.KOI8_R),
                 Asm8080.KOI8_R, "d.asm"));
-        assertEquals("NOP\n", Asm8080.readSource("\uFEFFNOP\n".getBytes(StandardCharsets.UTF_8),
+        assertEquals("NOP\n", AsmLexer.loadText("\uFEFFNOP\n".getBytes(StandardCharsets.UTF_8),
                 StandardCharsets.UTF_8, "e.asm"));
     }
 
@@ -500,12 +500,12 @@ class Asm8080Test {
     @Test
     void test_read_source_hints_utf8() {
         final byte[] utf8 = "DB 'юа'\n".getBytes(StandardCharsets.UTF_8);
-        final Asm8080.UsageError hint = assertThrows(Asm8080.UsageError.class,
-                () -> Asm8080.readSource(utf8, Asm8080.KOI8_R, "f.asm"));
+        final AsmLexer.CliError hint = assertThrows(AsmLexer.CliError.class,
+                () -> AsmLexer.loadText(utf8, Asm8080.KOI8_R, "f.asm"));
         assertTrue(hint.getMessage().contains("--enc utf-8"), hint::getMessage);
 
         final byte[] koi8 = "DB 'юа'\n".getBytes(Asm8080.KOI8_R);
-        assertEquals("DB 'юа'\n", Asm8080.readSource(koi8, Asm8080.KOI8_R, "g.asm"));
+        assertEquals("DB 'юа'\n", AsmLexer.loadText(koi8, Asm8080.KOI8_R, "g.asm"));
     }
 
     // ------------------------------------------------------------------ реальные исходники
@@ -518,8 +518,8 @@ class Asm8080Test {
     void test_sinclair_v303_matches_reference() throws Exception {
         final Path source = Paths.get(RESOURCE_DIR, "Sinclair_V3.03.ASM");
         final Path reference = Paths.get(RESOURCE_DIR, "Sinclair_V3.03.i80");
-        final Asm8080.Result result = Asm8080.assemble(
-                Asm8080.readSource(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
+        final AsmResult result = Asm8080.assemble(
+                AsmLexer.loadText(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertEquals(0xDD00, result.getOrigin());
         assertArrayEquals(Files.readAllBytes(reference), result.getImage());
@@ -532,13 +532,52 @@ class Asm8080Test {
     @Test
     void test_bios_v14_assembles() throws Exception {
         final Path source = Paths.get(RESOURCE_DIR, "biosV1.4.ASM");
-        final Asm8080.Result result = Asm8080.assemble(
-                Asm8080.readSource(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
+        final AsmResult result = Asm8080.assemble(
+                AsmLexer.loadText(Files.readAllBytes(source), KOI8, source.toString()), KOI8);
         assertTrue(result.isOk(), () -> result.getErrors().toString());
         assertEquals(0xDA00, result.getOrigin());
         assertEquals(2546, result.getImage().length);
         final byte[] digest = MessageDigest.getInstance("SHA-256").digest(result.getImage());
         assertEquals(BIOS14_SHA256, hexString(digest));
+    }
+
+    // ------------------------------------------------------------------ расширения и рефакторинг
+
+    @Test
+    void test_low_high_and_unary_plus() {
+        expectBytes("34 12", "DB LOW 1234h, HIGH 1234h");
+        expectBytes("05 FE", "DB +5, +-2");
+        expectBytes("3E 06 06 01", "ORG 100h\nMVI A, LOW (LBL + 2)\nMVI B, HIGH (LBL + 2)\nLBL:");
+        assertTrue(errorsOf("LOW: NOP\n").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+        assertTrue(errorsOf("HIGH: NOP\n").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+    }
+
+    @Test
+    void test_ds_with_fill_byte() {
+        expectBytes("2E 2E 2E FF", "DS 3, '.'\nDB 0FFh");
+        expectBytes("AA AA", "DEFS 2, 0AAh");
+        expectBytes("C9", "DS 0, 55h\nRET");
+        assertTrue(errorsOf("DS 1, 2, 3\n").stream().anyMatch(s -> s.contains("операнд")));
+        assertTrue(errorsOf("DS 2, 300\n").stream().anyMatch(s -> s.contains("не байт")));
+    }
+
+    @Test
+    void test_cpm_identifiers_with_special_chars() {
+        final AsmResult res = Asm8080.assemble(
+                "ORG 100h\n@BDOS EQU 5\n$INIT: LXI H, FCB$DN\n?LOOP: CALL @BDOS\nJMP $INIT\nFCB$DN: DB 0\n",
+                StandardCharsets.ISO_8859_1);
+        assertTrue(res.isOk(), () -> res.getErrors().toString());
+        assertArrayEquals(bytes("21 09 01 CD 05 00 C3 00 01 00"), res.getImage());
+        assertEquals(Integer.valueOf(0x0103), res.getSymbols().get("?LOOP"));
+    }
+
+    @Test
+    void test_continuation_skips_blank_lines_and_comments() {
+        final AsmResult res = Asm8080.assemble(
+                "DB 1, 2,\n\n; комментарий между строками списка\n   3, 4\n",
+                StandardCharsets.ISO_8859_1);
+        assertTrue(res.isOk(), () -> res.getErrors().toString());
+        assertArrayEquals(bytes("01 02 03 04"), res.getImage());
     }
 
     private static String hexString(final byte[] data) {
@@ -557,7 +596,7 @@ class Asm8080Test {
     }
 
     private static void expectBytes(final String expectedHex, final String source) {
-        final Asm8080.Result result = Asm8080.assemble(source + '\n', StandardCharsets.ISO_8859_1);
+        final AsmResult result = Asm8080.assemble(source + '\n', StandardCharsets.ISO_8859_1);
         assertTrue(result.isOk(), () -> "'" + source + "': " + result.getErrors());
         assertArrayEquals(bytes(expectedHex), result.getImage(),
                 () -> "'" + source + "': ожидалось " + expectedHex);

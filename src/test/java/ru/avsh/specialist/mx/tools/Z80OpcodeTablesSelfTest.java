@@ -271,8 +271,7 @@ public final class Z80OpcodeTablesSelfTest {
             asmSkipped++;
             return;
         }
-        final AsmZ80.Result result =
-                AsmZ80.assemble(instantiateForAsm(adapted), AsmZ80.KOI8_R);
+        final AsmResult result = AsmZ80.assemble(instantiateForAsm(adapted), AsmZ80.KOI8_R);
         boolean ok = result.isOk();
         if (ok) {
             final byte[] image = result.getImage();

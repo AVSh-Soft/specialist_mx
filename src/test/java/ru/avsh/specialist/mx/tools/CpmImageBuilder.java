@@ -113,7 +113,7 @@ public final class CpmImageBuilder {
     static void main(final String[] args) throws Exception {
         try {
             runMain(args);
-        } catch (final IllegalArgumentException | Asm8080.UsageError e) {
+        } catch (final IllegalArgumentException | AsmLexer.CliError e) {
             System.err.println("ОШИБКА: " + e.getMessage());
             System.exit(1);
         }
@@ -186,7 +186,7 @@ public final class CpmImageBuilder {
         checkHeader(image,  report);
 
         // 1. boot1: заголовок 32 байта, дальше - код и заполнение E5 до 256.
-        final Asm8080.Result boot1 = assemble(new File(BUILDER_DIR, BOOT1_SOURCE));
+        final AsmResult boot1 = assemble(new File(BUILDER_DIR, BOOT1_SOURCE));
         if (boot1.getOrigin() != BOOT1_ADDRESS) {
             throw new IllegalArgumentException(String.format(
                     "boot1: ORG=%04Xh вместо %04Xh",
@@ -204,10 +204,10 @@ public final class CpmImageBuilder {
                 boot1.getOrigin(), boot1.getImage().length, HEADER_SIZE));
 
         // 2. Cursor - собирается как есть.
-        final Asm8080.Result cursor = assemble(new File(BUILDER_DIR, CURSOR_SOURCE));
+        final AsmResult cursor = assemble(new File(BUILDER_DIR, CURSOR_SOURCE));
 
         // 3. Биос - внешний параметр или ресурс; смещение считает база из ячеек boot2.2.
-        final Asm8080.Result bios = assemble(biosSource);
+        final AsmResult bios = assemble(biosSource);
         final int biosOffset = bios.getOrigin() - SYSTEM_BASE;
         checkBiosPlacement(bios, biosOffset);
         report.append(String.format("биос (%s): %04Xh, %d байтов, конец %04Xh -> смещение %d.%n",
@@ -218,7 +218,7 @@ public final class CpmImageBuilder {
         // 4. boot2.2: ячейка ADBIO получает адрес входа биоса.
         final String boot22Text = patchDw(readText(new File(BUILDER_DIR, BOOT22_SOURCE)),
                 "ADBIO", hex(bios.getOrigin()));
-        final Asm8080.Result boot22 = assembleText(boot22Text, BOOT22_SOURCE);
+        final AsmResult boot22 = assembleText(boot22Text, BOOT22_SOURCE);
 
         // 5. boot2.1: четыре ячейки получают реальные адреса и размеры.
         String boot21Text = readText(new File(BUILDER_DIR, BOOT21_SOURCE));
@@ -226,7 +226,7 @@ public final class CpmImageBuilder {
         boot21Text = patchDw(boot21Text, "ADRBT2", hex(boot22.getOrigin()));
         boot21Text = patchDw(boot21Text, "LNCCUR", decimal(cursor.getImage().length));
         boot21Text = patchDw(boot21Text, "LNCBT2", decimal(boot22.getImage().length));
-        final Asm8080.Result boot21 = assembleText(boot21Text, BOOT21_SOURCE);
+        final AsmResult boot21 = assembleText(boot21Text, BOOT21_SOURCE);
 
         // 6. Ступень одним сектором: код boot2.1 + Cursor + Boot2.2.
         final byte[] stage = new byte[boot21.getImage().length + cursor.getImage().length + boot22.getImage().length];
@@ -355,7 +355,7 @@ public final class CpmImageBuilder {
      */
     private static int[] resolveBoot22Mapping() {
         try {
-            final Asm8080.Result boot22 = assemble(new File(BUILDER_DIR, BOOT22_SOURCE));
+            final AsmResult boot22 = assemble(new File(BUILDER_DIR, BOOT22_SOURCE));
             return new int[]{dwValue(boot22, "ADLDS") - dwValue(boot22, "OFSLD"),
                              dwValue(boot22, "OFSLD")};
         } catch (final IOException e) {
@@ -373,7 +373,7 @@ public final class CpmImageBuilder {
      * @return значение слова (little-endian)
      * @throws IllegalArgumentException если метки нет
      */
-    private static int dwValue(final Asm8080.Result result, final String label) {
+    private static int dwValue(final AsmResult result, final String label) {
         return word(result.getImage(), symbol(result, label) - result.getOrigin());
     }
 
@@ -396,7 +396,7 @@ public final class CpmImageBuilder {
      * @return значение
      * @throws IllegalArgumentException если символа нет
      */
-    private static int symbol(final Asm8080.Result result, final String name) {
+    private static int symbol(final AsmResult result, final String name) {
         final Integer value = result.getSymbols().get(name);
         if (value == null) {
             throw new IllegalArgumentException("в " + BOOT22_SOURCE + " нет символа " + name);
@@ -414,7 +414,7 @@ public final class CpmImageBuilder {
      * @param biosOffset смещение биоса в образе
      * @throws IllegalArgumentException если рамки нарушены
      */
-    private static void checkBiosPlacement(final Asm8080.Result bios, final int biosOffset) {
+    private static void checkBiosPlacement(final AsmResult bios, final int biosOffset) {
         final String title = "биос";
         if (biosOffset < LOADER_WINDOW_OFFSET) {
             throw new IllegalArgumentException(String.format(
@@ -517,10 +517,10 @@ public final class CpmImageBuilder {
      * @param file файл
      * @return текст
      * @throws IOException если файл не читается
-     * @throws Asm8080.UsageError если исходник записан в чужой кодировке
+     * @throws AsmLexer.CliError если исходник записан в чужой кодировке
      */
     private static String readText(final File file) throws IOException {
-        return Asm8080.readSource(Files.readAllBytes(file.toPath()), ASM_CHARSET, file.getName());
+        return AsmLexer.loadText(Files.readAllBytes(file.toPath()), ASM_CHARSET, file.getName());
     }
 
     /**
@@ -530,9 +530,9 @@ public final class CpmImageBuilder {
      * @return результат трансляции
      * @throws IOException              если файл не читается
      * @throws IllegalArgumentException если трансляция дала ошибки
-     * @throws Asm8080.UsageError       если исходник записан в чужой кодировке
+     * @throws AsmLexer.CliError       если исходник записан в чужой кодировке
      */
-    private static Asm8080.Result assemble(final File file) throws IOException {
+    private static AsmResult assemble(final File file) throws IOException {
         return assembleText(readText(file), file.getName());
     }
 
@@ -544,8 +544,8 @@ public final class CpmImageBuilder {
      * @return результат трансляции
      * @throws IllegalArgumentException если трансляция дала ошибки
      */
-    private static Asm8080.Result assembleText(final String source, final String name) {
-        final Asm8080.Result result = Asm8080.assemble(source, ASM_CHARSET);
+    private static AsmResult assembleText(final String source, final String name) {
+        final AsmResult result = Asm8080.assemble(source, ASM_CHARSET);
         if (!result.isOk()) {
             final List<String> errors = result.getErrors();
             final StringBuilder message = new StringBuilder("ошибки ассемблирования " + name + ":");
