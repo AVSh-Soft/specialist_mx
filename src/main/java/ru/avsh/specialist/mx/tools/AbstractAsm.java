@@ -327,8 +327,16 @@ abstract class AbstractAsm {
     }
 
     private void processDs(final @NotNull AsmLexer.SourceLine line) {
-        checkOperandCount(line, 1);
+        if (line.operands.isEmpty() || (line.operands.size() > 2)) {
+            throw new AsmError(line.lineNumber, line.instruction + ": требует 1..2 операнд(ов), есть " + line.operands.size());
+        }
         final int size = evalNonNeg(line.operands.getFirst(), line.lineNumber, "DS");
+        if (line.operands.size() == 2) {
+            final int fill = evalByte(line.operands.get(1), line.lineNumber);
+            final List<Integer> bytes = Collections.nCopies(size, fill);
+            emitBytes(line, bytes);
+            return;
+        }
         final int base = curAddr;
         stepAddr(curAddr, size, line.lineNumber);
         if (size > 0) {
@@ -672,7 +680,8 @@ abstract class AbstractAsm {
                 return parseIntRadix(w, 10, w);
             }
             final String up = w.toUpperCase(Locale.ROOT);
-            if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up) || "MOD".equals(up)) {
+            if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up)
+                    || "MOD".equals(up) || "LOW".equals(up) || "HIGH".equals(up)) {
                 return up;
             }
             final Integer val = symTable.get(w);
@@ -782,6 +791,12 @@ abstract class AbstractAsm {
             }
             if (matchOp("+")) {
                 return parseUnary();
+            }
+            if (matchOp("LOW")) {
+                return parseUnary() & 0xFF;
+            }
+            if (matchOp("HIGH")) {
+                return (parseUnary() >> 8) & 0xFF;
             }
             return parsePrimary();
         }

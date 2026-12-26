@@ -541,6 +541,45 @@ class Asm8080Test {
         assertEquals(BIOS14_SHA256, hexString(digest));
     }
 
+    // ------------------------------------------------------------------ расширения и рефакторинг
+
+    @Test
+    void test_low_high_and_unary_plus() {
+        expectBytes("34 12", "DB LOW 1234h, HIGH 1234h");
+        expectBytes("05 FE", "DB +5, +-2");
+        expectBytes("3E 06 06 01", "ORG 100h\nMVI A, LOW (LBL + 2)\nMVI B, HIGH (LBL + 2)\nLBL:");
+        assertTrue(errorsOf("LOW: NOP\n").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+        assertTrue(errorsOf("HIGH: NOP\n").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+    }
+
+    @Test
+    void test_ds_with_fill_byte() {
+        expectBytes("2E 2E 2E FF", "DS 3, '.'\nDB 0FFh");
+        expectBytes("AA AA", "DEFS 2, 0AAh");
+        expectBytes("C9", "DS 0, 55h\nRET");
+        assertTrue(errorsOf("DS 1, 2, 3\n").stream().anyMatch(s -> s.contains("операнд")));
+        assertTrue(errorsOf("DS 2, 300\n").stream().anyMatch(s -> s.contains("не байт")));
+    }
+
+    @Test
+    void test_cpm_identifiers_with_special_chars() {
+        final AsmResult res = Asm8080.assemble(
+                "ORG 100h\n@BDOS EQU 5\n$INIT: LXI H, FCB$DN\n?LOOP: CALL @BDOS\nJMP $INIT\nFCB$DN: DB 0\n",
+                StandardCharsets.ISO_8859_1);
+        assertTrue(res.isOk(), () -> res.getErrors().toString());
+        assertArrayEquals(bytes("21 09 01 CD 05 00 C3 00 01 00"), res.getImage());
+        assertEquals(Integer.valueOf(0x0103), res.getSymbols().get("?LOOP"));
+    }
+
+    @Test
+    void test_continuation_skips_blank_lines_and_comments() {
+        final AsmResult res = Asm8080.assemble(
+                "DB 1, 2,\n\n; комментарий между строками списка\n   3, 4\n",
+                StandardCharsets.ISO_8859_1);
+        assertTrue(res.isOk(), () -> res.getErrors().toString());
+        assertArrayEquals(bytes("01 02 03 04"), res.getImage());
+    }
+
     private static String hexString(final byte[] data) {
         final StringBuilder sb = new StringBuilder(data.length * 2);
         for (final byte b : data) {

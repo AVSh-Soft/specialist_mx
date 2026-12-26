@@ -399,7 +399,8 @@ final class AsmLexer {
         }
         final String upper = name.toUpperCase(Locale.ROOT);
         if (isDirectiveOrKeyword(upper, reservedCheck) || "AND".equals(upper)
-                || "OR".equals(upper) || "XOR".equals(upper) || "MOD".equals(upper)) {
+                || "OR".equals(upper) || "XOR".equals(upper) || "MOD".equals(upper)
+                || "LOW".equals(upper) || "HIGH".equals(upper)) {
             throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
         }
     }

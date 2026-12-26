@@ -818,6 +818,18 @@ class AsmZ80Test {
         assertEquals("DB 'юа'\n", AsmLexer.loadText(koi8, AsmZ80.KOI8_R, "g.asm"));
     }
 
+    @Test
+    void test_z80_parenthesized_expressions_and_quotes() {
+        // Арифметическое выражение, начинающееся со скобки, не путается с косвенным (nn)
+        expectBytes("3E 09", "LD A, (2 + 1) * 3");
+        expectBytes("21 09 01", "ORG 100h\nLD HL, (TBL + 2) + 4\nTBL:");
+        // Скобки внутри символьных литералов не сбивают баланс скобок в indirect()
+        expectBytes("3A 29 01", "LD A, (100h + ')')");
+        expectBytes("DD 7E 28", "LD A, (IX + '(')");
+        // Регистр AF' с пробелами и комментариями
+        expectBytes("08", "EX AF, AF' ; теневой аккумулятор");
+    }
+
     // ------------------------------------------------------------------ помощники
 
     /** Одна команда без ORG — образ с адреса 0000h. */
