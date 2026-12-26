@@ -73,12 +73,42 @@ final class AsmLexer {
         try {
             decoded = dec.decode(ByteBuffer.wrap(raw)).toString();
         } catch (final CharacterCodingException ex) {
-            throw new CliError(file + ": неверная кодировка " + cs.name() + " (" + ex.getClass().getSimpleName() + ")");
+            throw new CliError(formatDecodeError(ex, raw, cs, file));
         }
         if (isOneByte(cs) && !cs.equals(StandardCharsets.UTF_8) && isStrictUtf8(raw)) {
             throw new CliError(file + ": обнаружен UTF-8 вместо " + cs.name() + ", добавьте --enc utf-8");
         }
         return decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded;
+    }
+
+    private static String formatDecodeError(final CharacterCodingException ex,
+                                            final byte[] raw,
+                                            final Charset cs,
+                                            final String file) {
+        final StringBuilder msg = new StringBuilder(file)
+                .append(": байты не читаются как ")
+                .append(cs.name());
+        if (ex instanceof MalformedInputException) {
+            final CharsetDecoder probe = cs.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+            final ByteBuffer buf = ByteBuffer.wrap(raw);
+            final CoderResult res = probe.decode(buf, java.nio.CharBuffer.allocate(raw.length + 1), true);
+            if (res.isError()) {
+                msg.append(" (недопустимая последовательность байтов) в строке ").append(countLine(raw, buf.position()));
+            }
+        }
+        return msg.toString();
+    }
+
+    private static int countLine(final byte[] raw, final int offset) {
+        int line = 1;
+        for (int i = 0; (i < offset) && (i < raw.length); i++) {
+            if (raw[i] == '\n') {
+                line++;
+            }
+        }
+        return line;
     }
 
     private static boolean isOneByte(final @NotNull Charset cs) {

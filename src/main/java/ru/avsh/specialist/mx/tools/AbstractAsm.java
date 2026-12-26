@@ -319,7 +319,7 @@ abstract class AbstractAsm {
                 throw new AsmError(line.lineNumber, "EQU " + label + " не сходится: было "
                         + hex16(prev) + ", стало " + hex16(val) + " (цикл?)");
             }
-        } else if (unresolvedRef && strictMode) {
+        } else if (unresolvedRef) {
             throw new AsmError(line.lineNumber, "EQU " + label + " ссылается на ещё не определённое имя (цикл?)");
         }
         registerSymbol(label, val, line.lineNumber);
