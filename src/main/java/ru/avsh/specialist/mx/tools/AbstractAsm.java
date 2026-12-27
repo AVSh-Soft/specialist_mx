@@ -12,6 +12,8 @@ import java.nio.file.Paths;
 import java.util.*;
 import java.util.function.BiFunction;
 
+import static ru.avsh.specialist.mx.tools.AsmLexer.*;
+
 /**
  * Базовый многораундовый ассемблер с разрешением зависимостей {@code EQU}/{@code DS},
  * вычислением арифметических выражений (включая унарные {@code +}/{@code -} и сокращения RAMFOS
@@ -30,23 +32,23 @@ abstract class AbstractAsm {
     protected static final int BYTES_PER_LST_LINE =  8;
 
     protected final Charset cs;
-    protected final List<AsmLexer.SourceLine> program;
-    protected final Map<String, Integer> symTable = new TreeMap<>();
+    protected final List<SourceLine> program;
+    protected final Map<String, Integer> symTable           = new TreeMap<>();
     protected final NavigableMap<Integer, Integer> memBytes = new TreeMap<>();
-    protected final List<int[]> dsZones = new ArrayList<>();
-    protected final Set<String> equNames = new LinkedHashSet<>();
-    protected final List<String> lstLines = new ArrayList<>();
-    protected final Set<String> diagList = new LinkedHashSet<>();
+    protected final List<int[] > dsZones  = new ArrayList    <>();
+    protected final  Set<String> equNames = new LinkedHashSet<>();
+    protected final List<String> lstLines = new ArrayList    <>();
+    protected final  Set<String> diagList = new LinkedHashSet<>();
 
-    protected boolean unresolvedRef;
-    protected int minOrigin = -1;
-    protected int overwriteCount;
-    protected int curAddr;
+    protected boolean unresolvedRef ;
+    protected int     minOrigin = -1;
+    protected int     overwriteCount;
+    protected int     curAddr   ;
     protected boolean strictMode;
-    protected boolean emitMode;
+    protected boolean emitMode  ;
 
-    protected AbstractAsm(final @NotNull Charset cs, final @NotNull List<AsmLexer.SourceLine> program) {
-        this.cs = cs;
+    protected AbstractAsm(final @NotNull Charset cs, final @NotNull List<SourceLine> program) {
+        this.cs      = cs;
         this.program = program;
     }
 
@@ -83,13 +85,13 @@ abstract class AbstractAsm {
     }
 
     @NotNull
-    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull AsmLexer.SourceLine line) {
+    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull SourceLine line) {
         final String a = (addr < 0) ? "    " : String.format("%04X", addr & 0xFFFF);
         return String.format("%s  %-23s %5d  %s", a, hex, line.lineNumber, line.rawLine);
     }
 
     protected static void addWord(final @NotNull List<Integer> bytes, final int val) {
-        bytes.add(val & 0xFF);
+        bytes.add( val       & 0xFF);
         bytes.add((val >> 8) & 0xFF);
     }
 
@@ -105,80 +107,95 @@ abstract class AbstractAsm {
      * @param args     аргументы командной строки
      * @param compiler функция трансляции исходного текста в {@link AsmResult}
      */
-    static void executeCli(final @NotNull String tool,
+    static void executeCli(final @NotNull String   tool,
                            final @NotNull String[] args,
                            final @NotNull BiFunction<String, Charset, AsmResult> compiler) {
         try {
             runCliInternal(tool, args, compiler);
-        } catch (final AsmLexer.CliError | IOException e) {
-            System.err.println(AsmLexer.translateDiag(e.getMessage()));
+        } catch (final CliError | IOException e) {
+            System.err.println(translateDiag(e.getMessage()));
             System.exit(2);
         }
     }
 
-    private static void runCliInternal(final @NotNull String tool,
+    private static void runCliInternal(final @NotNull String   tool,
                                        final @NotNull String[] args,
                                        final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
 
         String src = null;
         String out = null;
         String lst = null;
-        String enc = AsmLexer.DEFAULT_CHARSET.name();
+        String enc = DEFAULT_CHARSET.name();
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--enc" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("--enc требует кодировку");
+                    if (++i >= args.length) {
+                        throw new CliError("--enc требует кодировку");
+                    }
                     enc = args[i];
                 }
                 case "-o" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("-o требует файл");
+                    if (++i >= args.length) {
+                        throw new CliError("-o требует файл");
+                    }
                     out = args[i];
                 }
                 case "--lst" -> {
-                    if (++i >= args.length) throw new AsmLexer.CliError("--lst требует файл");
+                    if (++i >= args.length) {
+                        throw new CliError("--lst требует файл");
+                    }
                     lst = args[i];
                 }
                 default -> {
-                    if (args[i].startsWith("-")) throw new AsmLexer.CliError("неизвестный ключ " + args[i]);
-                    if (src != null) throw new AsmLexer.CliError("задано несколько файлов");
+                    if (args[i].startsWith("-")) {
+                        throw new CliError("неизвестный ключ " + args[i]);
+                    }
+                    if (src != null) {
+                        throw new CliError("задано несколько файлов");
+                    }
                     src = args[i];
                 }
             }
         }
         if (src == null) {
-            throw new AsmLexer.CliError("использование: " + tool + " файл [--enc имя] [-o файл] [--lst файл]");
+            throw new CliError("использование: " + tool + " файл [--enc имя] [-o файл] [--lst файл]");
         }
         finishCli(src, out, lst, enc, compiler);
     }
 
-    private static void finishCli(final @NotNull String src,
+    private static void finishCli(final @NotNull  String src,
                                   final @Nullable String out,
                                   final @Nullable String lst,
-                                  final @NotNull String enc,
-                                  final @NotNull BiFunction<String, Charset, AsmResult> compiler) throws IOException {
+                                  final @NotNull  String enc,
+                                  final @NotNull  BiFunction<String, Charset, AsmResult> compiler) throws IOException {
 
         final Charset cs;
         try {
             cs = Charset.forName(enc);
         } catch (final Exception _) {
-            throw new AsmLexer.CliError("кодировка '" + enc + "' неизвестна");
+            throw new CliError("кодировка '" + enc + "' неизвестна");
         }
-        final Path srcPath = Paths.get(src);
-        final AsmResult res = compiler.apply(AsmLexer.loadText(Files.readAllBytes(srcPath), cs, src), cs);
+
+        final Path srcPath  = Paths.get(src);
+        final AsmResult res = compiler.apply(loadText(Files.readAllBytes(srcPath), cs, src), cs);
         if (!res.isOk()) {
-            res.getErrors().forEach(e -> System.err.println(AsmLexer.translateDiag(e)));
+            res.getErrors().forEach(e -> System.err.println(translateDiag(e)));
             System.err.println("FAIL: " + res.getErrors().size() + " error(s)");
             System.exit(1);
         }
+
         final String fileName = srcPath.getFileName().toString();
-        final int dot = fileName.lastIndexOf('.');
-        final String binName = (out != null) ? out : ((dot > 0 ? fileName.substring(0, dot) : fileName) + ".bin");
-        final Path binPath = resolveOutPath(srcPath, binName);
+        final int    dot      = fileName.lastIndexOf('.');
+        final String binName  = (out != null) ? out : ((dot > 0 ? fileName.substring(0, dot) : fileName) + ".bin");
+        final Path binPath    = resolveOutPath(srcPath, binName);
         Files.write(binPath, res.getImage());
-        System.out.println("OK origin=" + hex16(res.getOrigin()) + " size=" + res.getImage().length
-                + " end=" + hex16(res.getOrigin() + res.getImage().length - 1)
-                + " symbols=" + res.getSymbols().size() + " overwritten=" + res.getOverwritten() + " -> " + binPath);
+        System.out.println("OK origin=" + hex16(res.getOrigin())
+                + " size="        + res.getImage().length
+                + " end="         + hex16(res.getOrigin() + res.getImage().length - 1)
+                + " symbols="     + res.getSymbols().size()
+                + " overwritten=" + res.getOverwritten()
+                + " -> " + binPath);
         if (lst != null) {
             final List<String> lines = new ArrayList<>();
             lines.add("; " + src);
@@ -198,7 +215,7 @@ abstract class AbstractAsm {
      *
      * @param line разобранная строка исходника
      */
-    protected abstract void emitInstruction(@NotNull AsmLexer.SourceLine line);
+    protected abstract void emitInstruction(@NotNull SourceLine line);
 
     /**
      * Выполняет цикл схождения символов и два строгих прохода трансляции,
@@ -224,31 +241,32 @@ abstract class AbstractAsm {
         }
 
         executePass(true, false);
-        executePass(true, true);
+        executePass(true, true );
 
         final byte[] blob = packBinary();
         return new AsmResult(
-                blob,
+                 blob,
                 (blob.length == 0) ? 0 : minOrigin,
-                new TreeMap<>(symTable),
+                new TreeMap  <>(symTable),
                 new ArrayList<>(lstLines),
                 new ArrayList<>(diagList),
                 overwriteCount);
     }
 
     private void executePass(final boolean strict, final boolean emit) {
-        curAddr = 0;
-        minOrigin = -1;
+        curAddr    =  0;
+        minOrigin  = -1;
         strictMode = strict;
-        emitMode = emit;
-        memBytes.clear();
-        dsZones.clear();
-        equNames.clear();
-        overwriteCount = 0;
+        emitMode   = emit  ;
+        memBytes.clear()   ;
+        dsZones .clear()   ;
+        equNames.clear()   ;
+        overwriteCount = 0 ;
+
         if (emit) {
             lstLines.clear();
         }
-        for (final AsmLexer.SourceLine line : program) {
+        for (final SourceLine line : program) {
             try {
                 if (processLine(line)) {
                     break;
@@ -259,14 +277,14 @@ abstract class AbstractAsm {
         }
     }
 
-    private boolean processLine(final @NotNull AsmLexer.SourceLine line) {
+    private boolean processLine(final @NotNull SourceLine line) {
         if (line.syntaxError != null) {
             throw line.syntaxError;
         }
         final String op = line.upperInstruction();
         if (line.labelName != null) {
             if ("EQU".equals(op)) {
-                processEqu(line.labelName, line);
+                processEqu   (line.labelName, line);
                 appendListing(-1, line);
                 return false;
             }
@@ -307,7 +325,7 @@ abstract class AbstractAsm {
         };
     }
 
-    private void processEqu(final @NotNull String label, final @NotNull AsmLexer.SourceLine line) {
+    private void processEqu(final @NotNull String label, final @NotNull SourceLine line) {
         checkOperandCount(line, 1);
         if (strictMode && equNames.contains(label)) {
             throw new AsmError(line.lineNumber, "повторное объявление EQU " + label);
@@ -317,16 +335,17 @@ abstract class AbstractAsm {
             final Integer prev = symTable.get(label);
             if ((prev != null) && (prev != val)) {
                 throw new AsmError(line.lineNumber, "EQU " + label + " не сходится: было "
-                        + hex16(prev) + ", стало " + hex16(val) + " (цикл?)");
+                        + hex16(prev) + ", стало "
+                        + hex16(val ) + " (цикл?)");
             }
         } else if (unresolvedRef) {
             throw new AsmError(line.lineNumber, "EQU " + label + " ссылается на ещё не определённое имя (цикл?)");
         }
         registerSymbol(label, val, line.lineNumber);
-        equNames.add(label);
+        equNames.add  (label);
     }
 
-    private void processDs(final @NotNull AsmLexer.SourceLine line) {
+    private void processDs(final @NotNull SourceLine line) {
         if (line.operands.isEmpty() || (line.operands.size() > 2)) {
             throw new AsmError(line.lineNumber, line.instruction + ": требует 1..2 операнд(ов), есть " + line.operands.size());
         }
@@ -342,7 +361,7 @@ abstract class AbstractAsm {
         if (size > 0) {
             dsZones.add(new int[]{base, size});
             if ((minOrigin > base) || (minOrigin < 0)) {
-                minOrigin = base;
+                 minOrigin = base;
             }
         }
         if (emitMode) {
@@ -352,13 +371,14 @@ abstract class AbstractAsm {
 
     protected final void stepAddr(final int from, final int len, final int lineNo) {
         if ((from + len) > 0x10000) {
-            throw new AsmError(lineNo, "адрес " + hex16(from + len)
-                    + " выходит за 64 КБ (начало " + hex16(from) + ", байтов " + len + ")");
+            throw new AsmError(lineNo, "адрес "
+                    + hex16(from + len) + " выходит за 64 КБ (начало "
+                    + hex16(from) + ", байтов " + len + ")");
         }
         curAddr = from + len;
     }
 
-    private void processDb(final @NotNull AsmLexer.SourceLine line) {
+    private void processDb(final @NotNull SourceLine line) {
         if (line.operands.isEmpty()) {
             throw new AsmError(line.lineNumber, line.instruction + ": нет операндов");
         }
@@ -379,7 +399,7 @@ abstract class AbstractAsm {
         emitBytes(line, out);
     }
 
-    private void processDw(final @NotNull AsmLexer.SourceLine line) {
+    private void processDw(final @NotNull SourceLine line) {
         if (line.operands.isEmpty()) {
             throw new AsmError(line.lineNumber, line.instruction + ": нет операндов");
         }
@@ -396,14 +416,14 @@ abstract class AbstractAsm {
         emitBytes(line, out);
     }
 
-    protected final void emitBytes(final @NotNull AsmLexer.SourceLine line, final @NotNull List<Integer> bytes) {
+    protected final void emitBytes(final @NotNull SourceLine line, final @NotNull List<Integer> bytes) {
         final int start = curAddr;
         stepAddr(start, bytes.size(), line.lineNumber);
         if (bytes.isEmpty()) {
             return;
         }
         if ((minOrigin > start) || (minOrigin < 0)) {
-            minOrigin = start;
+             minOrigin = start;
         }
         if (emitMode) {
             int firstOver = -1;
@@ -422,28 +442,29 @@ abstract class AbstractAsm {
         }
     }
 
-    protected final void appendListing(final int addr, final @NotNull AsmLexer.SourceLine line) {
+    protected final void appendListing(final int addr, final @NotNull SourceLine line) {
         lstLines.add(formatLstRow(addr, "", line));
     }
 
-    private void appendReserveListing(final int addr, final int len, final @NotNull AsmLexer.SourceLine line) {
+    private void appendReserveListing(final int addr, final int len, final @NotNull SourceLine line) {
         lstLines.add(formatLstRow(addr, "(рез " + hex16(len) + ')', line));
     }
 
     private void appendBytesListing(final int addr,
                                     final @NotNull List<Integer> bytes,
-                                    final @NotNull AsmLexer.SourceLine line,
+                                    final @NotNull SourceLine    line ,
                                     final int firstOver) {
-        final String note = (firstOver < 0) ? "" : (" ;!!! перезапись " + hex16(firstOver));
+
+        final String      note = (firstOver < 0) ? "" : (" ;!!! перезапись " + hex16(firstOver));
         final StringBuilder sb = new StringBuilder();
         for (final int b : bytes) {
             if (!sb.isEmpty()) {
-                sb.append(' ');
+                 sb.append(' ');
             }
             sb.append(String.format("%02X", b & 0xFF));
         }
         final String full = sb.toString();
-        if (bytes.size() > BYTES_PER_LST_LINE) {
+        if (bytes.size()  > BYTES_PER_LST_LINE) {
             final int cut = BYTES_PER_LST_LINE * 3 - 1;
             lstLines.add(formatLstRow(addr, full.substring(0, cut), line) + note);
             for (int off = BYTES_PER_LST_LINE; off < bytes.size(); off += BYTES_PER_LST_LINE) {
@@ -479,7 +500,7 @@ abstract class AbstractAsm {
             diagList.add("образ не заполнялся");
             return new byte[0];
         }
-        int low = minOrigin;
+        int low  = minOrigin;
         int high = memBytes.isEmpty() ? Integer.MIN_VALUE : memBytes.lastKey();
         for (final int[] zone : dsZones) {
             high = Math.max(high, zone[0] + zone[1] - 1);
@@ -488,11 +509,11 @@ abstract class AbstractAsm {
             diagList.add("адрес " + hex16(high) + " выходит за 64 КБ (начало " + hex16(low) + ")");
             return new byte[0];
         }
-        final byte[] blob = new byte[high - low + 1];
+        final    byte[] blob     = new    byte[high - low + 1];
         final boolean[] reserved = new boolean[blob.length];
         for (final int[] zone : dsZones) {
             final int from = Math.max(zone[0], low);
-            final int to = Math.min(zone[0] + zone[1] - 1, high);
+            final int to   = Math.min(zone[0] + zone[1] - 1, high);
             for (int a = from; a <= to; a++) {
                 reserved[a - low] = true;
             }
@@ -531,10 +552,11 @@ abstract class AbstractAsm {
         return blob;
     }
 
-    protected final void checkOperandCount(final @NotNull AsmLexer.SourceLine line, final int expected) {
+    protected final void checkOperandCount(final @NotNull SourceLine line, final int expected) {
         if (line.operands.size() != expected) {
-            throw new AsmError(line.lineNumber, line.instruction + ": требует " + expected
-                    + " операнд(ов), есть " + line.operands.size());
+            throw new AsmError(
+                    line.lineNumber,
+                    line.instruction + ": требует " + expected + " операнд(ов), есть " + line.operands.size());
         }
     }
 
@@ -576,15 +598,15 @@ abstract class AbstractAsm {
     }
 
     private final class ExprParser {
-        private final String rawExpr;
-        private final int lineNo;
-        private final int hereAddr;
+        private final String rawExpr ;
+        private final int    lineNo  ;
+        private final int    hereAddr;
         private final List<Object> tokens = new ArrayList<>();
         private int pos;
 
         ExprParser(final @NotNull String rawExpr, final int lineNo, final int hereAddr) {
-            this.rawExpr = rawExpr;
-            this.lineNo = lineNo;
+            this.rawExpr  = rawExpr ;
+            this.lineNo   = lineNo  ;
             this.hereAddr = hereAddr;
             tokenize();
         }
@@ -620,7 +642,7 @@ abstract class AbstractAsm {
                     i++;
                 } else if ((ch == '\'') || (ch == '\"')) {
                     i = readCharLiteral(i);
-                } else if ((ch == '$') && ((i + 1 >= rawExpr.length()) || !AsmLexer.isIdentChar(rawExpr.charAt(i + 1)))) {
+                } else if ((ch == '$') && ((i + 1 >= rawExpr.length()) || !isIdentChar(rawExpr.charAt(i + 1)))) {
                     tokens.add(hereAddr);
                     i++;
                 } else {
@@ -680,15 +702,22 @@ abstract class AbstractAsm {
                 return parseIntRadix(w, 10, w);
             }
             final String up = w.toUpperCase(Locale.ROOT);
-            if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up)
-                    || "MOD".equals(up) || "LOW".equals(up) || "HIGH".equals(up)) {
+            if (   "AND" .equals(up)
+                || "OR"  .equals(up)
+                || "XOR" .equals(up)
+                || "MOD" .equals(up)
+                || "LOW" .equals(up)
+                || "HIGH".equals(up)) {
                 return up;
             }
             final Integer val = symTable.get(w);
             if (val != null) {
                 return val;
             }
-            if ((w.length() == 3) && ((w.charAt(0) == 'C') || (w.charAt(0) == 'T')) && isRadixDigits(w.substring(1), 16)) {
+            // RAMFOS метки
+            if (   ( w.length()  ==   3)
+                && ((w.charAt(0) == 'C') || (w.charAt(0) == 'T'))
+                && isRadixDigits(w.substring(1), 16)) {
                 return ((w.charAt(0) == 'C') ? 0xC800 : 0xF800) + Integer.parseInt(w.substring(1), 16);
             }
             if (strictMode) {
@@ -820,4 +849,3 @@ abstract class AbstractAsm {
         }
     }
 }
-

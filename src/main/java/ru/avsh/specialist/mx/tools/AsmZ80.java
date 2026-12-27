@@ -22,12 +22,13 @@ import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.get;
  * @see AbstractAsm
  * @see AsmZ80OpTable
  * @see AsmResult
+ *
+ * @author AVSh
  */
 public final class AsmZ80 extends AbstractAsm {
     /** Кодировка исходников по умолчанию (KOI8-R). */
     public static final Charset KOI8_R = DEFAULT_CHARSET;
 
-    // -= Команды Z80 =-
     // Виды разобранных операндов
     /** 8-битный регистр: слот кодировки B=0..L=5, A=7. */
     private static final int OPD_REG8  = 0;
@@ -867,7 +868,6 @@ public final class AsmZ80 extends AbstractAsm {
         bytes.add(code);
     }
 
-    // -= Операнды =-
     /** Разбирает все операнды строки. */
     @NotNull
     private Operand[] operandsOf(final @NotNull SourceLine line) {

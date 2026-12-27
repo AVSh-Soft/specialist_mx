@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Locale;
 
 import static ru.avsh.specialist.mx.tools.AsmLexer.*;
+import static ru.avsh.specialist.mx.tools.AsmOpTable.Op;
+import static ru.avsh.specialist.mx.tools.AsmOpTable.get;
 
 /**
  * Кросс-ассемблер процессора Intel 8080A (КР580ВМ80А) на базе {@link AbstractAsm}.
@@ -17,6 +19,8 @@ import static ru.avsh.specialist.mx.tools.AsmLexer.*;
  *
  * @see AbstractAsm
  * @see AsmResult
+ *
+ * @author AVSh
  */
 public final class Asm8080 extends AbstractAsm {
     /** Кодировка исходников по умолчанию (KOI8-R). */
@@ -41,11 +45,11 @@ public final class Asm8080 extends AbstractAsm {
 
     @Override
     protected void emitInstruction(final @NotNull SourceLine line) {
-        final AsmOpTable.Op op = AsmOpTable.get(line.instruction);
+        final Op op = get(line.instruction);
         if (op == null) {
             throw new AsmError(line.lineNumber, "неизвестная команда '" + line.instruction + "'");
         }
-        final List<String> args = line.operands;
+        final List<String>  args  = line.operands;
         final List<Integer> bytes = new ArrayList<>();
 
         switch (op.fForm()) {
@@ -169,11 +173,11 @@ public final class Asm8080 extends AbstractAsm {
 
     private static int parseRp16(final @NotNull String tok, final int lineNo) {
         return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B" -> 0;
-            case "D" -> 1;
-            case "H" -> 2;
+            case "B"  -> 0;
+            case "D"  -> 1;
+            case "H"  -> 2;
             case "SP" -> 3;
-            default -> throw new AsmError(lineNo, "не регистровая пара '" + tok + "'");
+            default   -> throw new AsmError(lineNo, "не регистровая пара '" + tok + "'");
         };
     }
 
@@ -181,17 +185,17 @@ public final class Asm8080 extends AbstractAsm {
         return switch (tok.toUpperCase(Locale.ROOT)) {
             case "B" -> 0;
             case "D" -> 1;
-            default -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + tok + "'");
+            default  -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + tok + "'");
         };
     }
 
     private static int parseRpPsw(final @NotNull String tok, final int lineNo) {
         return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B" -> 0;
-            case "D" -> 1;
-            case "H" -> 2;
+            case "B"   -> 0;
+            case "D"   -> 1;
+            case "H"   -> 2;
             case "PSW" -> 3;
-            default -> throw new AsmError(lineNo, "не пара PUSH/POP '" + tok + "'");
+            default    -> throw new AsmError(lineNo, "не пара PUSH/POP '" + tok + "'");
         };
     }
 }
