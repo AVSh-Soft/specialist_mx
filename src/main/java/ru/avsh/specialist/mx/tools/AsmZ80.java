@@ -9,17 +9,20 @@ import java.util.List;
 import java.util.Locale;
 
 import static ru.avsh.specialist.mx.tools.AsmLexer.*;
-import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.Op;
-import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.get;
+import static ru.avsh.specialist.mx.tools.AsmZ80OpTable.*;
 
 /**
  * Двухпроходный кросс-ассемблер процессора Zilog Z80 (NMOS) на базе {@link AbstractAsm}.
  * Поддерживает полный набор документированных инструкций Z80 (включая префиксы {@code CB}, {@code ED},
  * индексные регистры {@code IX}/{@code IY} и теневой аккумулятор {@code AF'}), синтаксис CP/M
  * с символами {@code $}, {@code ?}, {@code @} в метках, директивы {@code ORG}, {@code EQU},
- * {@code DS}, {@code DB}, {@code DW} и строгую проверку кодировок через {@link AsmLexer}.
+ * {@code DS}, {@code DB}, {@code DW}, строгую проверку кодировок через {@link AsmLexer}
+ * и общий с {@link Asm8080} макро-диалект: {@code macro/endm} с подстановкой аргументов,
+ * {@code local}, условную сборку {@code if/else/endif}, блок повтора {@code rept},
+ * директиву {@code error} и операторы сравнения {@code eq/ne/lt/le/gt/ge}.
  *
  * @see AbstractAsm
+ * @see AsmMacro
  * @see AsmZ80OpTable
  * @see AsmResult
  *
@@ -46,6 +49,32 @@ public final class AsmZ80 extends AbstractAsm {
     /** Буква C — и регистр (слот 1), и условие C (номер 3): контекст решает. */
     private static final int OPD_C     = 7;
 
+    // Слоты пар и ячеек — два независимых пространства: одна цифра значит разное
+    // (isReg16(6) — это AF, а isMem(6) — это (IX+d)).
+    /** Слоты пар в операнде-регистре (OPD_REG16): BC, DE, HL, SP — порядок кодирования команд; IX/IY идут под префиксом DD/FD, AF — только стек, AF' — только EX. */
+    private static final int RP_BC       = 0;
+    private static final int RP_DE       = 1;
+    private static final int RP_HL       = 2;
+    private static final int RP_SP       = 3;
+    private static final int RP_IX       = 4;
+    private static final int RP_IY       = 5;
+    private static final int RP_AF       = 6;
+    /** Теневая пара AF' (EX AF,AF'). */
+    private static final int RP_AF_SHADOW = 7;
+
+    /** Слоты косвенных ячеек (OPD_MEM): (BC), (DE), (HL), (C), (SP), (nn), (IX+d), (IY+d). */
+    private static final int IM_BC = 0;
+    private static final int IM_DE = 1;
+    private static final int IM_HL = 2;
+    private static final int IM_C  = 3;
+    private static final int IM_SP = 4;
+    private static final int IM_NN = 5;
+    private static final int IM_IX = 6;
+    private static final int IM_IY = 7;
+
+    /** Слот аккумулятора A в восьмибитных операндах (остальные: B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6). */
+    private static final int RG_A = 7;
+
     private AsmZ80(final @NotNull Charset cs, final @NotNull List<SourceLine> lines) {
         super(cs, lines);
     }
@@ -54,7 +83,8 @@ public final class AsmZ80 extends AbstractAsm {
     @NotNull
     public static AsmResult assemble(final @NotNull String text, final @NotNull Charset cs) {
         final String src = text.startsWith("\uFEFF") ? text.substring(1) : text;
-        final var parsed = parseLines(src, true, AsmZ80OpTable::isReservedWord);
+        final var parsed = AsmMacro.expand(
+                parseLines(src, true, AsmZ80OpTable::isReservedWord), true, AsmZ80OpTable::isReservedWord);
         return new AsmZ80(cs, parsed).compile();
     }
 
@@ -63,71 +93,49 @@ public final class AsmZ80 extends AbstractAsm {
         executeCli("AsmZ80", args, AsmZ80::assemble);
     }
 
-    /** Разбирает косвенный операнд {@code (nn)}, {@code (rp)}, {@code (IX+d)} или арифметическое выражение со скобками. */
-    @NotNull
-    private Operand indirect(final @NotNull String token, final @NotNull SourceLine line) {
-        int depth  =  0;
-        int close  = -1;
-        char quote =  0;
-        for (int i = 0; i < token.length(); i++) {
-            final char ch = token.charAt(i);
-            if (quote != 0) {
-                if (ch == quote) {
-                    if ((i + 1 < token.length()) && (token.charAt(i + 1) == quote)) {
-                        i++;
-                    } else {
-                        quote = 0;
-                    }
-                }
-            } else if ((ch == '\'') || (ch == '\"')) {
-                quote = ch;
-            } else if (ch == '(') {
-                depth++;
-            } else if (ch == ')') {
-                depth--;
-                if (depth == 0) {
-                    close = i;
-                    break;
-                }
-            }
+    /** Записывает команду из префикса и кода (без операндов). */
+    private static void addCode(final @NotNull Op op, final @NotNull List<Integer> bytes) {
+        if (op.fPrefix() != 0) {
+            bytes.add(op.fPrefix());
         }
-        if (close < 0) {
-            throw new AsmError(line.lineNumber, "нет ')' в '" + token + "'");
-        }
-        if (close != token.length() - 1) {
-            return new Operand(OPD_IMM, 0, token, token);
-        }
-        final String inner = token.substring(1, close).trim();
-        int nameEnd = 0;
-        while ((nameEnd < inner.length())
-                && (isIdentChar(inner.charAt(nameEnd)) || (inner.charAt(nameEnd) == '\''))) {
-            nameEnd++;
-        }
-        final String name = inner.substring(0, nameEnd).toUpperCase(Locale.ROOT);
-        return switch (name) {
-            case "BC" -> new Operand(OPD_MEM, 0, null, token);
-            case "DE" -> new Operand(OPD_MEM, 1, null, token);
-            case "HL" -> new Operand(OPD_MEM, 2, null, token);
-            case "C"  -> new Operand(OPD_MEM, 3, null, token);
-            case "SP" -> new Operand(OPD_MEM, 4, null, token);
-            case "IX", "IY" -> {
-                final String rest = inner.substring(nameEnd).trim();
-                final int slot = "IX".equals(name) ? 6 : 7;
-                if (rest.isEmpty()) {
-                    yield new Operand(OPD_MEM, slot, null, token);
-                }
-                final char sign = rest.charAt(0);
-                if ((sign != '+') && (sign != '-')) {
-                    throw new AsmError(line.lineNumber, "некосвенная ячейка '" + token + "'");
-                }
-                yield new Operand(OPD_MEM, slot, rest, token);
-            }
-            default -> new Operand(OPD_MEM, 5, inner, token);
-        };
+        bytes.add(op.fBase());
+    }
+
+    /** Пара в первом операнде: только HL/IX/IY участвуют в 16-битных ADD/ADC/SBC. */
+    private static boolean isPairOperand(final @Nullable Operand opd) {
+        return (opd != null) && (opd.fKind == OPD_REG16)
+                && ((opd.fReg == RP_HL) || (opd.fReg == RP_IX) || (opd.fReg == RP_IY));
+    }
+
+    /** Индексная пара IX/IY в операнде-регистре (слоты RP_IX/RP_IY). */
+    private static boolean isIndexPair(final @Nullable Operand opd) {
+        return (opd != null) && (opd.fKind == OPD_REG16)
+                && ((opd.fReg == RP_IX) || (opd.fReg == RP_IY));
+    }
+
+    /** Индексная ячейка (IX+d)/(IY+d) (слоты IM_IX/IM_IY). */
+    private static boolean isIndexMem(final @Nullable Operand opd) {
+        return (opd != null) && (opd.fKind == OPD_MEM)
+                && ((opd.fReg == IM_IX) || (opd.fReg == IM_IY));
+    }
+
+    /** Префикс DD/FD ячейки (IX+d)/(IY+d): слоты IM_IX и IM_IY. */
+    private static int prefixOfCell(final @NotNull Operand opd) {
+        return (opd.fReg == IM_IX) ? 0xDD : 0xFD;
+    }
+
+    /** Префикс DD/FD индексной пары IX/IY: слоты RP_IX и RP_IY. */
+    private static int prefixOfPair(final @NotNull Operand opd) {
+        return (opd.fReg == RP_IX) ? 0xDD : 0xFD;
     }
 
     @Override
-    protected void emitInstruction(@NotNull SourceLine line) {
+    protected boolean targetsZ80() {
+        return true;
+    }
+
+    @Override
+    void emitInstruction(@NotNull SourceLine line) {
         final Op op = get(line.instruction);
         if (op == null) {
             throw new AsmError(line.lineNumber, "неизвестная команда '" + line.instruction + "'");
@@ -157,6 +165,76 @@ public final class AsmZ80 extends AbstractAsm {
         emitBytes(line, bytes);
     }
 
+    /** Разбирает косвенный операнд {@code (nn)}, {@code (rp)}, {@code (IX+d)} или арифметическое выражение со скобками. */
+    @NotNull
+    private Operand indirect(final @NotNull String token, final @NotNull SourceLine line) {
+        int depth  =  0;
+        int close  = -1;
+        char quote =  0;
+        int i = 0;
+        while (i < token.length()) {
+            final char ch = token.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) {
+                    if ((i + 1 < token.length()) && (token.charAt(i + 1) == quote)) {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                i++;
+            } else if ((ch == '\'') || (ch == '\"')) {
+                quote = ch;
+                i++;
+            } else if (ch == '(') {
+                depth++;
+                i++;
+            } else if (ch == ')') {
+                depth--;
+                if (depth == 0) {
+                    close = i;
+                    break;
+                }
+                i++;
+            } else {
+                i++;
+            }
+        }
+        if (close < 0) {
+            throw new AsmError(line.lineNumber, "нет ')' в '" + token + "'");
+        }
+        if (close != token.length() - 1) {
+            return new Operand(OPD_IMM, 0, token, token);
+        }
+        final String inner = token.substring(1, close).trim();
+        int nameEnd = 0;
+        while ((nameEnd < inner.length())
+                && (isIdentChar(inner.charAt(nameEnd)) || (inner.charAt(nameEnd) == '\''))) {
+            nameEnd++;
+        }
+        final String name = inner.substring(0, nameEnd).toUpperCase(Locale.ROOT);
+        return switch (name) {
+            case REG_BC -> new Operand(OPD_MEM, 0, null, token);
+            case REG_DE -> new Operand(OPD_MEM, 1, null, token);
+            case REG_HL -> new Operand(OPD_MEM, 2, null, token);
+            case REG_C  -> new Operand(OPD_MEM, 3, null, token);
+            case REG_SP -> new Operand(OPD_MEM, 4, null, token);
+            case REG_IX, REG_IY -> {
+                final String rest = inner.substring(nameEnd).trim();
+                final int slot = REG_IX.equals(name) ? 6 : 7;
+                if (rest.isEmpty()) {
+                    yield new Operand(OPD_MEM, slot, null, token);
+                }
+                final char sign = rest.charAt(0);
+                if ((sign != '+') && (sign != '-')) {
+                    throw new AsmError(line.lineNumber, "некосвенная ячейка '" + token + "'");
+                }
+                yield new Operand(OPD_MEM, slot, rest, token);
+            }
+            default -> new Operand(OPD_MEM, 5, inner, token);
+        };
+    }
+
     /**
      * АЛУ с 8-битным операндом и (для ADD/ADC/SBC) с парой: первый операнд A
      * опционален (так печатает дизассемблер для SUB/AND/XOR/OR/CP и допускает
@@ -172,7 +250,7 @@ public final class AsmZ80 extends AbstractAsm {
                 doAlu16(line, ops[0], ops[1], bytes);
                 return;
             }
-            if (!ops[0].isReg8(7)) {
+            if (!ops[0].isReg8(RG_A)) {
                 throw new AsmError(line.lineNumber, line.instruction
                         + ": ожидался аккумулятор A, есть '" + ops[0].fText + "'");
             }
@@ -208,11 +286,11 @@ public final class AsmZ80 extends AbstractAsm {
                 return;
             }
             case OPD_MEM -> {
-                if (opd.isMem(2)) { // (HL)
+                if (opd.isMem(IM_HL)) { // (HL)
                     bytes.add(inc ? 0x34 : 0x35);
                     return;
                 }
-                if (opd.isMem(6) || opd.isMem(7)) { // (IX+d)/(IY+d)
+                if (isIndexMem(opd)) {
                     bytes.add(prefixOfCell(opd));
                     bytes.add(inc ? 0x34 : 0x35);
                     bytes.add(displacement(opd, line) & 0xFF);
@@ -220,11 +298,11 @@ public final class AsmZ80 extends AbstractAsm {
                 }
             }
             case OPD_REG16 -> {
-                if (opd.fReg <= 3) {
+                if (opd.fReg <= RP_SP) {
                     bytes.add((inc ? 0x03 : 0x0B) | opd.fReg << 4);
                     return;
                 }
-                if ((opd.fReg == 4) || (opd.fReg == 5)) { // INC/DEC IX|IY
+                if (isIndexPair(opd)) {
                     bytes.add(prefixOfPair(opd));
                     bytes.add(inc ? 0x23 : 0x2B);
                     return;
@@ -248,15 +326,15 @@ public final class AsmZ80 extends AbstractAsm {
 
         switch (dst.fKind) {
             case OPD_REG8, OPD_C -> {
-                final int slot = wantReg8(dst, line, "LD");
+                final int slot = wantReg8(dst, line, MN_LD);
                 switch (src.fKind) {
                     case OPD_REG8, OPD_C -> {
-                        bytes.add(0x40 | slot << 3 | wantReg8(src, line, "LD"));
+                        bytes.add(0x40 | slot << 3 | wantReg8(src, line, MN_LD));
                         return;
                     }
                     case OPD_REG_I, OPD_REG_R -> {
                         // LD A,I / LD A,R — приемник обязан быть аккумулятором
-                        if (slot == 7) {
+                        if (slot == RG_A) {
                             bytes.add(0xED);
                             bytes.add((src.fKind == OPD_REG_I) ? 0x57 : 0x5F);
                             return;
@@ -264,23 +342,23 @@ public final class AsmZ80 extends AbstractAsm {
                     }
                     case OPD_MEM -> {
                         switch (src.fReg) {
-                            case 2 -> {
+                            case IM_HL -> {
                                 bytes.add(0x40 | slot << 3 | 6);
                                 return;
                             }
-                            case 6, 7 -> {
+                            case IM_IX, IM_IY -> {
                                 bytes.add(prefixOfCell(src));
                                 bytes.add(0x40 | slot << 3 | 6);
                                 bytes.add(displacement(src, line) & 0xFF);
                                 return;
                             }
-                            case 0, 1, 5 -> {
-                                if (slot == 7) {
-                                    if (src.fReg == 0) {
+                            case IM_BC, IM_DE, IM_NN -> {
+                                if (slot == RG_A) {
+                                    if (src.fReg == IM_BC) {
                                         bytes.add(0x0A);
                                         return;
                                     }
-                                    if (src.fReg == 1) {
+                                    if (src.fReg == IM_DE) {
                                         bytes.add(0x1A);
                                         return;
                                     }
@@ -308,7 +386,7 @@ public final class AsmZ80 extends AbstractAsm {
             }
             case OPD_REG_I, OPD_REG_R -> {
                 // LD I,A / LD R,A — источник обязан быть аккумулятором
-                if (src.isReg8(7)) {
+                if (src.isReg8(RG_A)) {
                     bytes.add(0xED);
                     bytes.add((dst.fKind == OPD_REG_I) ? 0x47 : 0x4F);
                     return;
@@ -316,7 +394,7 @@ public final class AsmZ80 extends AbstractAsm {
             }
             case OPD_REG16 -> {
                 switch (dst.fReg) {
-                    case 0, 1, 2, 3 -> {
+                    case RP_BC, RP_DE, RP_HL, RP_SP -> {
                         switch (src.fKind) {
                             case OPD_IMM:
                                 bytes.add(0x01 | dst.fReg << 4);
@@ -326,8 +404,8 @@ public final class AsmZ80 extends AbstractAsm {
                                 return;
 
                             case OPD_MEM:
-                                if (src.isMem(5)) { //    rp,(nn)
-                                    if (dst.fReg == 2) { // LD HL,(nn)
+                                if (src.isMem(IM_NN)) { //    rp,(nn)
+                                    if (dst.fReg == RP_HL) { // LD HL,(nn)
                                         bytes.add(0x2A);
                                     } else {
                                         bytes.add(0xED);
@@ -339,11 +417,11 @@ public final class AsmZ80 extends AbstractAsm {
                                 break;
 
                             case OPD_REG16:
-                                if ((dst.fReg == 3) && (src.fReg == 2)) { // LD SP,HL
+                                if ((dst.fReg == RP_SP) && (src.fReg == RP_HL)) { // LD SP,HL
                                     bytes.add(0xF9);
                                     return;
                                 }
-                                if ((dst.fReg == 3) && ((src.fReg == 4) || (src.fReg == 5))) { // LD SP,IX/IY
+                                if ((dst.fReg == RP_SP) && isIndexPair(src)) { // LD SP,IX/IY
                                     bytes.add(prefixOfPair(src));
                                     bytes.add(0xF9);
                                     return;
@@ -354,8 +432,8 @@ public final class AsmZ80 extends AbstractAsm {
                                 break;
                         }
                     }
-                    case 4, 5 -> {
-                        final int prefix = (dst.fReg == 4) ? 0xDD : 0xFD;
+                    case RP_IX, RP_IY -> {
+                        final int prefix = prefixOfPair(dst);
                         switch (src.fKind) {
                             case OPD_IMM -> {
                                 bytes.add(prefix);
@@ -366,7 +444,7 @@ public final class AsmZ80 extends AbstractAsm {
                                 return;
                             }
                             case OPD_MEM -> {
-                                if (src.isMem(5)) { // IX,(nn)
+                                if (src.isMem(IM_NN)) { // IX,(nn)
                                     bytes.add(prefix);
                                     bytes.add(0x2A);
                                     addWord(bytes, memAddress(src, line));
@@ -384,12 +462,12 @@ public final class AsmZ80 extends AbstractAsm {
             }
             case OPD_MEM -> {
                 switch (dst.fReg) {
-                    case 6, 7 -> { // (IX+d)/(IY+d)
+                    case IM_IX, IM_IY -> { // (IX+d)/(IY+d)
                         final int prefix = prefixOfCell(dst);
                         switch (src.fKind) {
                             case OPD_REG8, OPD_C -> {
                                 bytes.add(prefix);
-                                bytes.add(0x70 | wantReg8(src, line, "LD"));
+                                bytes.add(0x70 | wantReg8(src, line, MN_LD));
                                 bytes.add(displacement(dst, line) & 0xFF);
                                 return;
                             }
@@ -407,22 +485,22 @@ public final class AsmZ80 extends AbstractAsm {
                             }
                         }
                     }
-                    case 0 -> {
-                        if (src.isReg8(7)) {
+                    case IM_BC -> {
+                        if (src.isReg8(RG_A)) {
                             bytes.add(0x02);
                             return;
                         }
                     }
-                    case 1 -> {
-                        if (src.isReg8(7)) {
+                    case IM_DE -> {
+                        if (src.isReg8(RG_A)) {
                             bytes.add(0x12);
                             return;
                         }
                     }
-                    case 2 -> {
+                    case IM_HL -> {
                         switch (src.fKind) {
                             case OPD_REG8, OPD_C -> {
-                                bytes.add(0x70 | wantReg8(src, line, "LD"));
+                                bytes.add(0x70 | wantReg8(src, line, MN_LD));
                                 return;
                             }
                             case OPD_IMM -> {
@@ -437,25 +515,25 @@ public final class AsmZ80 extends AbstractAsm {
                             }
                         }
                     }
-                    case 5 -> { // (nn),...
+                    case IM_NN -> { // (nn),...
                         final int addr = memAddress(dst, line);
-                        if (src.isReg8(7)) { // (nn),A
+                        if (src.isReg8(RG_A)) { // (nn),A
                             bytes.add(0x32);
                             addWord(bytes, addr);
                             return;
                         }
-                        if (src.isReg16(2)) { // (nn),HL
+                        if (src.isReg16(RP_HL)) { // (nn),HL
                             bytes.add(0x22);
                             addWord(bytes, addr);
                             return;
                         }
-                        if ((src.isReg16(4)) || (src.isReg16(5))) { // (nn),IX|IY
+                        if (isIndexPair(src)) { // (nn),IX|IY
                             bytes.add(prefixOfPair(src));
                             bytes.add(0x22);
                             addWord(bytes, addr);
                             return;
                         }
-                        if ((src.isReg16(0)) || (src.isReg16(1)) || (src.isReg16(3))) {
+                        if ((src.isReg16(RP_BC)) || (src.isReg16(RP_DE)) || (src.isReg16(RP_SP))) {
                             bytes.add(0xED); // (nn),rp
                             bytes.add(0x43 | src.fReg << 4);
                             addWord(bytes, addr);
@@ -483,15 +561,15 @@ public final class AsmZ80 extends AbstractAsm {
             throw new AsmError(line.lineNumber, line.instruction + ": ждал 1 операнда, есть " + ops.length);
         }
         final Operand opd = ops[0];
-        if (opd.isReg16(6)) { // AF — четвёртая пара стека
+        if (opd.isReg16(RP_AF)) { // AF — четвёртая пара стека
             bytes.add(op.fBase() | 3 << 4);
             return;
         }
-        if ((opd.fKind == OPD_REG16) && (opd.fReg <= 3)) {
+        if ((opd.fKind == OPD_REG16) && (opd.fReg <= RP_SP)) {
             bytes.add(op.fBase() | opd.fReg << 4);
             return;
         }
-        if ((opd.isReg16(4)) || (opd.isReg16(5))) { // PUSH IX / POP IY:
+        if (isIndexPair(opd)) { // PUSH IX / POP IY:
             bytes.add(prefixOfPair(opd)); // второй байт - форма HL той же команды
             bytes.add(op.fBase() | 2 << 4);
             return;
@@ -507,24 +585,24 @@ public final class AsmZ80 extends AbstractAsm {
         }
         final Operand a = ops[0];
         final Operand b = ops[1];
-        if (a.isReg16(1) && b.isReg16(2)) { // EX DE,HL
+        if (a.isReg16(RP_DE) && b.isReg16(RP_HL)) { // EX DE,HL
             bytes.add(0xEB);
             return;
         }
-        if (a.isReg16(6) && b.isReg16(7)) { // EX AF,AF'
+        if (a.isReg16(RP_AF) && b.isReg16(RP_AF_SHADOW)) { // EX AF,AF'
             bytes.add(0x08);
             return;
         }
-        if (a.isReg16(7) && b.isReg16(6)) { // обратный порядок той же пары
+        if (a.isReg16(RP_AF_SHADOW) && b.isReg16(RP_AF)) { // обратный порядок той же пары
             bytes.add(0x08);
             return;
         }
-        if (a.isMem(4)) { // EX (SP),pair
-            if (b.isReg16(2)) {
+        if (a.isMem(IM_SP)) { // EX (SP),pair
+            if (b.isReg16(RP_HL)) {
                 bytes.add(0xE3);
                 return;
             }
-            if ((b.isReg16(4)) || (b.isReg16(5))) {
+            if (isIndexPair(b)) {
                 bytes.add(prefixOfPair(b));
                 bytes.add(0xE3);
                 return;
@@ -547,7 +625,7 @@ public final class AsmZ80 extends AbstractAsm {
     private void doJp(final @NotNull SourceLine line, final @NotNull List<Integer> bytes) {
         final Operand[] ops = operandsOf(line);
         if (ops.length == 2) {
-            bytes.add(0xC2 | wantCond(ops[0], line, "JP") << 3);
+            bytes.add(0xC2 | wantCond(ops[0], line, MN_JP) << 3);
             addWord(bytes, jumpTarget(ops[1], line));
             return;
         }
@@ -561,11 +639,11 @@ public final class AsmZ80 extends AbstractAsm {
             return;
         }
         if (opd.fKind == OPD_MEM) {
-            if (opd.isMem(2)) { // JP (HL)
+            if (opd.isMem(IM_HL)) { // JP (HL)
                 bytes.add(0xE9);
                 return;
             }
-            if ((opd.isMem(6)) || (opd.isMem(7))) { // JP (IX)/(IY) — без смещения
+            if (isIndexMem(opd)) { // JP (IX)/(IY) — без смещения
                 if (opd.fExpr != null) {
                     throw new AsmError(line.lineNumber, "JP: не индексный регистр '" + opd.fText + "'");
                 }
@@ -593,7 +671,7 @@ public final class AsmZ80 extends AbstractAsm {
                 opcode = 0x18;
                 offset = relativeOffset(ops[0], line);
             } else if (ops.length == 2) {
-                opcode = 0x20 | wantCond(ops[0], line, "JR") << 3;
+                opcode = 0x20 | wantCond(ops[0], line, MN_JR) << 3;
                 offset = relativeOffset(ops[1], line);
             } else {
                 throw new AsmError(line.lineNumber, "JR: ждал 1..2 операндов, есть " + ops.length);
@@ -640,24 +718,24 @@ public final class AsmZ80 extends AbstractAsm {
         checkOperandCount(line, 2);
         final Operand a = operand(line.operands.get(0), line);
         final Operand b = operand(line.operands.get(1), line);
-        if ("IN".equals(line.upperInstruction())) {
-            if (b.isMem(3)) { // IN r,(C) - любой 8-битный регистр
+        if (MN_IN.equals(line.upperInstruction())) {
+            if (b.isMem(IM_C)) { // IN r,(C) - любой 8-битный регистр
                 bytes.add(0xED);
-                bytes.add(0x40 | wantReg8(a, line, "IN") << 3);
+                bytes.add(0x40 | wantReg8(a, line, MN_IN) << 3);
                 return;
             }
-            if (b.isMem(5) && a.isReg8(7)) { // IN A,(n) - только аккумулятор
+            if (b.isMem(IM_NN) && a.isReg8(RG_A)) { // IN A,(n) - только аккумулятор
                 bytes.add(0xDB);
                 bytes.add(portNumber(b, line));
                 return;
             }
         } else {
-            if (a.isMem(3)) { // OUT (C),r
+            if (a.isMem(IM_C)) { // OUT (C),r
                 bytes.add(0xED);
                 bytes.add(0x41 | wantReg8(b, line, "OUT") << 3);
                 return;
             }
-            if (a.isMem(5) && b.isReg8(7)) { // OUT (n),A
+            if (a.isMem(IM_NN) && b.isReg8(RG_A)) { // OUT (n),A
                 bytes.add(0xD3);
                 bytes.add(portNumber(a, line));
                 return;
@@ -729,11 +807,11 @@ public final class AsmZ80 extends AbstractAsm {
                 return;
             }
             case OPD_MEM -> {
-                if (opd.isMem(2)) { // (HL)
+                if (opd.isMem(IM_HL)) { // (HL)
                     bytes.add(op.fBase() | 6);
                     return;
                 }
-                if (opd.isMem(6)   || opd.isMem(7)) { // (IX+d)/(IY+d)
+                if (isIndexMem(opd)) {
                     bytes.add(prefixOfCell(opd));
                     bytes.add(op.fBase() | 6);
                     bytes.add(displacement(opd, line) & 0xFF);
@@ -764,19 +842,19 @@ public final class AsmZ80 extends AbstractAsm {
 
         final String mnemonic = line.upperInstruction();
         if ("ADD".equals(mnemonic)) {
-            if (dst.fReg == 2) { // ADD HL,rp
+            if (dst.fReg == RP_HL) { // ADD HL,rp
                 bytes.add(0x09 | rpSlot(src, line, "ADD") << 4);
                 return;
             }
-            if ((dst.fReg == 4) || (dst.fReg == 5)) { // ADD IX/IY,pp
-                bytes.add((dst.fReg == 4) ? 0xDD : 0xFD);
+            if (isIndexPair(dst)) { // ADD IX/IY,pp
+                bytes.add(prefixOfPair(dst));
                 bytes.add(0x09 | indexRpSlot(src, line, "ADD") << 4);
                 return;
             }
             throw new AsmError(line.lineNumber, "ADD: не регистровая пара '" + dst.fText + "'");
         }
         if ("ADC".equals(mnemonic) || "SBC".equals(mnemonic)) {
-            if (dst.fReg != 2) {
+            if (dst.fReg != RP_HL) {
                 throw new AsmError(line.lineNumber, line.instruction + ": не пара HL '" + dst.fText + "'");
             }
             bytes.add(0xED);
@@ -789,7 +867,7 @@ public final class AsmZ80 extends AbstractAsm {
 
     /** Слот пары 0..3 (BC,DE,HL,SP). */
     private int rpSlot(final @Nullable Operand opd, final @NotNull SourceLine line, final @NotNull String what) {
-        if ((opd != null) && (opd.fKind == OPD_REG16) && (opd.fReg <= 3)) {
+        if ((opd != null) && (opd.fKind == OPD_REG16) && (opd.fReg <= RP_SP)) {
             return opd.fReg;
         }
         throw new AsmError(line.lineNumber, what + ": не регистровая пара '"
@@ -800,14 +878,14 @@ public final class AsmZ80 extends AbstractAsm {
     private int indexRpSlot(final @Nullable Operand opd, final @NotNull SourceLine line, final @NotNull String what) {
         if ((opd != null) && (opd.fKind == OPD_REG16)) {
             switch (opd.fReg) {
-                case 0, 1 -> {
+                case RP_BC, RP_DE -> {
                     return opd.fReg;
                 }
-                case 4, 5 -> {
-                    return 2;
+                case RP_IX, RP_IY -> {
+                    return RP_HL;
                 }
-                case 3 -> {
-                    return 3;
+                case RP_SP -> {
+                    return RP_SP;
                 }
                 default -> {
                     //
@@ -852,12 +930,12 @@ public final class AsmZ80 extends AbstractAsm {
                         final @NotNull List<Integer> bytes) {
 
         int slot = 6;
-        if (!cell.isMem(2) && !cell.isMem(6) && !cell.isMem(7) && (line.instruction != null)) {
+        if (!cell.isMem(IM_HL) && !isIndexMem(cell) && (line.instruction != null)) {
             slot = wantReg8(cell, line, line.instruction);
         }
 
         final int code = op.fBase() | (hasBit ? bit << 3 : 0) | slot;
-        if (cell.isMem(6) || cell.isMem(7)) {
+        if (isIndexMem(cell)) {
             bytes.add(prefixOfCell(cell));
             bytes.add(0xCB);
             bytes.add(displacement(cell, line) & 0xFF);
@@ -891,35 +969,39 @@ public final class AsmZ80 extends AbstractAsm {
         if (token.charAt(0) == '(') {
             return indirect(token, line);
         }
-        return switch (token.toUpperCase()) {
-            case "B"   -> new Operand(OPD_REG8 , 0, null, token);
-            case "C"   -> new Operand(OPD_C    , 1, null, token);
-            case "D"   -> new Operand(OPD_REG8 , 2, null, token);
-            case "E"   -> new Operand(OPD_REG8 , 3, null, token);
-            case "H"   -> new Operand(OPD_REG8 , 4, null, token);
-            case "L"   -> new Operand(OPD_REG8 , 5, null, token);
-            case "A"   -> new Operand(OPD_REG8 , 7, null, token);
-            case "BC"  -> new Operand(OPD_REG16, 0, null, token);
-            case "DE"  -> new Operand(OPD_REG16, 1, null, token);
-            case "HL"  -> new Operand(OPD_REG16, 2, null, token);
-            case "SP"  -> new Operand(OPD_REG16, 3, null, token);
-            case "IX"  -> new Operand(OPD_REG16, 4, null, token);
-            case "IY"  -> new Operand(OPD_REG16, 5, null, token);
-            case "AF"  -> new Operand(OPD_REG16, 6, null, token);
-            case "AF'" -> new Operand(OPD_REG16, 7, null, token);
-            case "NZ"  -> new Operand(OPD_COND , 0, null, token);
-            case "Z"   -> new Operand(OPD_COND , 1, null, token);
-            case "NC"  -> new Operand(OPD_COND , 2, null, token);
-            case "PO"  -> new Operand(OPD_COND , 4, null, token);
-            case "PE"  -> new Operand(OPD_COND , 5, null, token);
-            case "P"   -> new Operand(OPD_COND , 6, null, token);
-            case "M"   -> new Operand(OPD_COND , 7, null, token);
-            case "I"   -> new Operand(OPD_REG_I, 0, null, token);
-            case "R"   -> new Operand(OPD_REG_R, 0, null, token);
+        return switch (token.toUpperCase(Locale.ROOT)) {
+            case REG_B -> new Operand(OPD_REG8 , 0, null, token);
+            case REG_C -> new Operand(OPD_C    , 1, null, token);
+            case REG_D -> new Operand(OPD_REG8 , 2, null, token);
+            case REG_E -> new Operand(OPD_REG8 , 3, null, token);
+            case REG_H -> new Operand(OPD_REG8 , 4, null, token);
+            case REG_L -> new Operand(OPD_REG8 , 5, null, token);
+            case REG_A -> new Operand(OPD_REG8 , 7, null, token);
+            case REG_BC       -> new Operand(OPD_REG16, 0, null, token);
+            case REG_DE       -> new Operand(OPD_REG16, 1, null, token);
+            case REG_HL       -> new Operand(OPD_REG16, 2, null, token);
+            case REG_SP       -> new Operand(OPD_REG16, 3, null, token);
+            case REG_IX       -> new Operand(OPD_REG16, 4, null, token);
+            case REG_IY       -> new Operand(OPD_REG16, 5, null, token);
+            case REG_AF       -> new Operand(OPD_REG16, 6, null, token);
+            case REG_AF_PRIME -> new Operand(OPD_REG16, 7, null, token);
+            case COND_NZ -> new Operand(OPD_COND , 0, null, token);
+            case COND_Z  -> new Operand(OPD_COND , 1, null, token);
+            case COND_NC -> new Operand(OPD_COND , 2, null, token);
+            case COND_PO -> new Operand(OPD_COND , 4, null, token);
+            case COND_PE -> new Operand(OPD_COND , 5, null, token);
+            case COND_P  -> new Operand(OPD_COND , 6, null, token);
+            case COND_M  -> new Operand(OPD_COND , 7, null, token);
+            case REG_I -> new Operand(OPD_REG_I, 0, null, token);
+            case REG_R -> new Operand(OPD_REG_R, 0, null, token);
             default    -> new Operand(OPD_IMM  , 0, token, token);
         };
     }
 
+    /**
+     * Требует 8-битный регистр; вид «C» годится как регистр (слот 1).
+     * Там, где нужен не регистр, а условие C, контекст вызывает {@link #wantCond}.
+     */
     private int wantReg8(final @Nullable Operand opd, final @NotNull SourceLine line, final @NotNull String what) {
         if (opd != null) {
             if (opd.fKind == OPD_REG8) {
@@ -932,6 +1014,7 @@ public final class AsmZ80 extends AbstractAsm {
         throw new AsmError(line.lineNumber, what + ": не 8-битный регистр '" + ((opd == null) ? "" : opd.fText) + "'");
     }
 
+    /** Требует условие перехода; вид «C» даёт условие C (номер 3) — двойник регистра C. */
     private int wantCond(final @Nullable Operand opd, final @NotNull SourceLine line, final @NotNull String what) {
         if (opd != null) {
             if (opd.fKind == OPD_COND) {
@@ -986,28 +1069,6 @@ public final class AsmZ80 extends AbstractAsm {
             }
         }
         return (operand == null) ? "" : operand;
-    }
-
-    /** Записывает команду из префикса и кода (без операндов). */
-    private static void addCode(final @NotNull Op op, final @NotNull List<Integer> bytes) {
-        if (op.fPrefix() != 0) {
-            bytes.add(op.fPrefix());
-        }
-        bytes.add(op.fBase());
-    }
-
-    /** Пара в первом операнде: только HL/IX/IY участвуют в 16-битных ADD/ADC/SBC. */
-    private static boolean isPairOperand(final @Nullable Operand opd) {
-        return (opd != null) && (opd.fKind == OPD_REG16)
-                && ((opd.fReg == 2) || (opd.fReg == 4) || (opd.fReg == 5));
-    }
-
-    private static int prefixOfCell(final @NotNull Operand opd) {
-        return (opd.fReg == 6) ? 0xDD : 0xFD;
-    }
-
-    private static int prefixOfPair(final @NotNull Operand opd) {
-        return (opd.fReg == 4) ? 0xDD : 0xFD;
     }
 
     /**

@@ -353,7 +353,9 @@ public final class SpecialistMX {
      * @return считанный из устройства памяти байт (байт представлен как int)
      */
     public int readByte(final int address) {
-        return fMemoryManager.readByte(address);
+        synchronized (fMemoryManager) {
+            return fMemoryManager.readByte(address);
+        }
     }
 
     /**
@@ -366,7 +368,9 @@ public final class SpecialistMX {
      * @return считанный из устройства памяти байт (байт представлен как int)
      */
     public int debugReadByte(final int address) {
-        return fMemoryManager.debugReadByte(address);
+        synchronized (fMemoryManager) {
+            return fMemoryManager.debugReadByte(address);
+        }
     }
 
     /**
@@ -376,7 +380,9 @@ public final class SpecialistMX {
      * @param value   записываемый байт (байт представлен как int)
      */
     public void writeByte(final int address, final int value) {
-        fMemoryManager.writeByte(address, value);
+        synchronized (fMemoryManager) {
+            fMemoryManager.writeByte(address, value);
+        }
     }
 
     /**

@@ -25,37 +25,66 @@ import java.util.function.Predicate;
 final class AsmLexer {
     static final Charset DEFAULT_CHARSET = Charset.forName("KOI8-R");
 
+    /**
+     * Словарь имён директив: лексер собирает из него наборы запрещённых слов,
+     * {@link AbstractAsm} и {@link AsmMacro} сверяют команды строк. Общий дом
+     * исключает расхождение написания между классами.
+     */
+    static final String DIR_ORG   = "ORG";
+    static final String DIR_END   = "END";
+    static final String DIR_EQU   = "EQU";
+    static final String DIR_DS    = "DS";
+    static final String DIR_DEFS  = "DEFS";
+    static final String DIR_DB    = "DB";
+    static final String DIR_DEFB  = "DEFB";
+    static final String DIR_DW    = "DW";
+    static final String DIR_DEFW  = "DEFW";
+
+    static final String DIR_MACRO = "MACRO";
+    static final String DIR_ENDM  = "ENDM";
+    static final String DIR_REPT  = "REPT";
+    static final String DIR_LOCAL = "LOCAL";
+    static final String DIR_IF    = "IF";
+    static final String DIR_ELSE  = "ELSE";
+    static final String DIR_ENDIF = "ENDIF";
+    static final String DIR_ERROR = "ERROR";
+
+    /** Имена операторов выражений: ключи вычислителя в {@link AbstractAsm}. */
+    static final String OP_AND  = "AND";
+    static final String OP_OR   = "OR";
+    static final String OP_XOR  = "XOR";
+    static final String OP_MOD  = "MOD";
+    static final String OP_LOW  = "LOW";
+    static final String OP_HIGH = "HIGH";
+    static final String OP_EQ   = "EQ";
+    static final String OP_NE   = "NE";
+    static final String OP_LT   = "LT";
+    static final String OP_LE   = "LE";
+    static final String OP_GT   = "GT";
+    static final String OP_GE   = "GE";
+
+    /**
+     * Операторы выражений (регистр не важен): перехватываются вычислителем выражений
+     * раньше символов, поэтому в именах меток и {@code EQU} запрещены. Со словами
+     * диалекта и директивами не сливать: у мест проверки разная семантика — например,
+     * метка с двоеточием может называться {@code ORG}, но не {@code AND}.
+     */
+    static final Set<String> OPERATOR_WORDS = Set.of(
+            OP_AND, OP_OR, OP_XOR, OP_MOD, OP_LOW, OP_HIGH,
+            OP_EQ,  OP_NE, OP_LT,  OP_LE,  OP_GT,  OP_GE);
+
+    /**
+     * Служебные слова макро-диалекта: в именах запрещены наравне с операторами.
+     */
+    static final Set<String> DIALECT_WORDS = Set.of(
+            DIR_MACRO, DIR_ENDM, DIR_REPT, DIR_LOCAL,
+            DIR_IF, DIR_ELSE, DIR_ENDIF, DIR_ERROR, "TITLE", "ASEG");
+
     private static final Map<String, Boolean> SINGLE_BYTE_MAP = new ConcurrentHashMap<>();
     private static final Map<String, String > DIAG_MAP        = buildDiagMap();
 
     private AsmLexer() {
         //
-    }
-
-    private static Map<String, String> buildDiagMap() {
-        final Map<String, String> m = new LinkedHashMap<>();
-        m.put("висячая запятая без продолжения списка", "dangling comma without continuation");
-        m.put("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved symbol");
-        m.put("зависимости EQU/DS не сходятся", "EQU/DS dependencies did not converge");
-        m.put("недопустимая последовательность байтов", "invalid byte sequence");
-        m.put("символ не представим этой кодировкой", "unmappable character for charset");
-        m.put("не закрыт символьный литерал", "unclosed character literal");
-        m.put("неподдержанная форма команды", "unsupported instruction form");
-        m.put("повторное объявление EQU", "duplicate EQU definition");
-        m.put("зарезервированное имя", "reserved identifier");
-        m.put("неизвестная команда", "unknown instruction");
-        m.put("неизвестный символ", "unknown identifier");
-        m.put("некорректный размер", "invalid size");
-        m.put("пустой элемент списка", "empty list item");
-        m.put("лишние операнды", "too many operands");
-        m.put("операндов", "operands");
-        m.put("операнда", "operand");
-        m.put("операнд", "operand");
-        m.put("повтор имени", "duplicate label");
-        m.put("плохое имя", "invalid identifier");
-        m.put("пустая метка", "empty label");
-        m.put("строка", "line");
-        return Collections.unmodifiableMap(m);
     }
 
     /**
@@ -129,7 +158,7 @@ final class AsmLexer {
 
             try {
                 final String nextCont = parseSingleLine(trimmed, lineNo, startsAtCol1, allowAfPrime, reservedCheck, item);
-                if ("END".equals(item.upperInstruction())) {
+                if (DIR_END.equals(item.upperInstruction())) {
                     parsed.add(item);
                     break;
                 }
@@ -147,6 +176,268 @@ final class AsmLexer {
             }
         }
         return parsed;
+    }
+
+    /**
+     * Разбирает строку без комментария: выделяет метку (с двоеточием или
+     * по первой позиции), мнемонику и список операндов, результат кладёт
+     * в {@code target}. Возвращает имя директивы для продолжения списка
+     * по висячей запятой ({@code DB}/{@code DW}) либо {@code null}.
+     * Пакетная видимость — развёртка макросов пере-разбирает подставленный
+     * текст строк тела этим же парсером.
+     */
+    @Nullable
+    static String parseSingleLine(final @NotNull String trimmed,
+                                          final int     lineNo      ,
+                                          final boolean startsAtCol1,
+                                          final boolean allowAfPrime,
+                                          final @NotNull Predicate<String> reservedCheck,
+                                          final @NotNull SourceLine target) {
+
+        final List<String> tokens = tokenizeLine(trimmed, allowAfPrime);
+        if (tokens.isEmpty()) {
+            return null;
+        }
+
+        final String head  = tokens.getFirst();
+        final int colonIdx = head.indexOf(':');
+        if (colonIdx > 0) {
+            target.labelName = head.substring(0, colonIdx);
+            // Метка с двоеточием однозначна: мнемоники и регистры разрешены
+            // (корпус zexall.mac метит секции daa:, neg:, rld:), запрещены
+            // только операторы выражений и служебные слова макро-диалекта.
+            validateColonLabel(target.labelName, lineNo);
+            final String afterColon = head.substring(colonIdx + 1);
+            if (afterColon.isEmpty()) {
+                tokens.removeFirst();
+            } else {
+                tokens.set(0, afterColon);
+            }
+        } else if (colonIdx == 0) {
+            throw new AsmError(lineNo, "пустая метка");
+        } else if (startsAtCol1 && !isDirectiveOrKeyword(head, reservedCheck) && isValidIdent(head)) {
+            target.labelName = head;
+            validateSymbolName(target.labelName, lineNo, reservedCheck);
+            tokens.removeFirst();
+        }
+
+        if (tokens.isEmpty()) {
+            return null;
+        }
+
+        target.instruction   = tokens.removeFirst();
+        final String upperOp = target.upperInstruction();
+
+        StringBuilder argBuf  = null ;
+        boolean trailingComma = false;
+        for (final String tok : tokens) {
+            if (",".equals(tok)) {
+                target.operands.add(argBuf == null ? "" : argBuf.toString());
+                argBuf = null;
+                trailingComma = true;
+            } else {
+                if (argBuf == null) {
+                    argBuf = new StringBuilder(tok);
+                } else {
+                    argBuf.append(' ').append(tok);
+                }
+                trailingComma = false;
+            }
+        }
+
+        if (argBuf != null) {
+            target.operands.add(argBuf.toString());
+            return null;
+        }
+        if (trailingComma && (DIR_DB.equals(upperOp) || DIR_DEFB.equals(upperOp))) {
+            return DIR_DB;
+        }
+        if (trailingComma && (DIR_DW.equals(upperOp) || DIR_DEFW.equals(upperOp))) {
+            return DIR_DW;
+        }
+        return null;
+    }
+
+    /**
+     * Проверяет идентификатор в стиле CP/M: первый символ — буква,
+     * {@code _}, {@code $}, {@code ?}, {@code @}; дальше плюс цифры.
+     * Одиночный {@code $} не имя, а текущий адрес в выражениях.
+     */
+    static boolean isValidIdent(final String s) {
+        if (s.isEmpty() || "$".equals(s) || !isIdentStart(s.charAt(0))) {
+            return false;
+        }
+        for (int i = 1; i < s.length(); i++) {
+            if (!isIdentChar(s.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Переводит ключевые фразы диагностики в латиницу заменой подстрок:
+     * номера строк и имена символов остаются без изменений.
+     */
+    static String translateDiag(final String msg) {
+        String res = msg;
+        for (final var entry : DIAG_MAP.entrySet()) {
+            res = res.replace(entry.getKey(), entry.getValue());
+        }
+        return res;
+    }
+
+    @NotNull
+    static String removeComment(final @NotNull String line, final boolean allowAfPrime) {
+        final StringBuilder out = new StringBuilder(line.length());
+        char quote = 0;
+        int i = 0;
+        while (i < line.length()) {
+            final char ch = line.charAt(i);
+            if (quote != 0) {
+                out.append(ch);
+                if (ch == quote) {
+                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
+                        out.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                i++;
+            } else if (ch == ';') {
+                break;
+            } else {
+                if ((ch == '\'') && allowAfPrime && endsWithAf(out)) {
+                    out.append(ch);
+                    i++;
+                    continue;
+                }
+                if ((ch == '\'') || (ch == '\"')) {
+                    quote = ch;
+                }
+                out.append(ch);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    @NotNull
+    static List<String> tokenizeLine(final @NotNull String line, final boolean allowAfPrime) {
+        final List<String>  tokens = new ArrayList<>  ();
+        final StringBuilder buf    = new StringBuilder();
+        char quote = 0;
+
+        int i = 0;
+        while (i < line.length()) {
+            final char ch = line.charAt(i);
+            if (quote != 0) {
+                buf.append(ch);
+                if (ch == quote) {
+                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
+                        buf.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+            } else if ((ch == '\'') && allowAfPrime && endsWithAf(buf)) {
+                buf.append(ch);
+            } else if ((ch == '\'') || (ch == '\"')) {
+                quote = ch;
+                buf.append(ch);
+            } else if (Character.isWhitespace(ch)) {
+                if (!buf.isEmpty()) {
+                    tokens.add(buf.toString());
+                    buf.setLength(0);
+                }
+            } else if (ch == ',') {
+                if (!buf.isEmpty()) {
+                    tokens.add(buf.toString());
+                    buf.setLength(0);
+                }
+                tokens.add(",");
+            } else {
+                buf.append(ch);
+            }
+            i++;
+        }
+        if (!buf.isEmpty()) {
+            tokens.add(buf.toString());
+        }
+        return tokens;
+    }
+
+    /** true = символ может начинать идентификатор метки. */
+    static boolean isIdentStart(final char ch) {
+        return Character.isLetter(ch) || (ch == '_') || (ch == '$') || (ch == '?') || (ch == '@');
+    }
+
+    /** true = символ может продолжать идентификатор метки. */
+    static boolean isIdentChar(final char ch) {
+        return isIdentStart(ch) || Character.isDigit(ch);
+    }
+
+    static void validateSymbolName(final @NotNull String name,
+                                   final int lineNo,
+                                   final @NotNull Predicate<String> reservedCheck) {
+
+        if (name.isEmpty()) {
+            throw new AsmError(lineNo, "пустая метка");
+        }
+        if (!isValidIdent(name)) {
+            throw new AsmError(lineNo, "плохое имя '" + name + "'");
+        }
+        final String upper = name.toUpperCase(Locale.ROOT);
+        if (isDirectiveOrKeyword(upper, reservedCheck) || OPERATOR_WORDS.contains(upper)) {
+            throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
+        }
+    }
+
+    /**
+     * Проверяет метку, записанную с двоеточием: имя должно быть корректным
+     * идентификатором и не совпадать с операторами выражений (они перехватываются
+     * раньше символа) и со служебными словами макро-диалекта. Мнемоники, регистры
+     * и условия разрешены — двоеточие снимает двусмысленность.
+     */
+    static void validateColonLabel(final @NotNull String name, final int lineNo) {
+        if (name.isEmpty()) {
+            throw new AsmError(lineNo, "пустая метка");
+        }
+        if (!isValidIdent(name)) {
+            throw new AsmError(lineNo, "плохое имя '" + name + "'");
+        }
+        final String upper = name.toUpperCase(Locale.ROOT);
+        if (OPERATOR_WORDS.contains(upper) || DIALECT_WORDS.contains(upper)) {
+            throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
+        }
+    }
+
+    private static Map<String, String> buildDiagMap() {
+        final Map<String, String> m = new LinkedHashMap<>();
+        m.put("висячая запятая без продолжения списка", "dangling comma without continuation");
+        m.put("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved symbol");
+        m.put("зависимости EQU/DS не сходятся", "EQU/DS dependencies did not converge");
+        m.put("недопустимая последовательность байтов", "invalid byte sequence");
+        m.put("символ не представим этой кодировкой", "unmappable character for charset");
+        m.put("не закрыт символьный литерал", "unclosed character literal");
+        m.put("неподдержанная форма команды", "unsupported instruction form");
+        m.put("повторное объявление EQU", "duplicate EQU definition");
+        m.put("зарезервированное имя", "reserved identifier");
+        m.put("неизвестная команда", "unknown instruction");
+        m.put("неизвестный символ", "unknown identifier");
+        m.put("некорректный размер", "invalid size");
+        m.put("пустой элемент списка", "empty list item");
+        m.put("лишние операнды", "too many operands");
+        m.put("операндов", "operands");
+        m.put("операнда", "operand");
+        m.put("операнд", "operand");
+        m.put("повтор имени", "duplicate label");
+        m.put("плохое имя", "invalid identifier");
+        m.put("пустая метка", "empty label");
+        m.put("строка", "line");
+        return Collections.unmodifiableMap(m);
     }
 
     private static String formatDecodeError(final CharacterCodingException ex,
@@ -219,75 +510,6 @@ final class AsmLexer {
         }
     }
 
-    @Nullable
-    private static String parseSingleLine(final @NotNull String trimmed,
-                                          final int     lineNo      ,
-                                          final boolean startsAtCol1,
-                                          final boolean allowAfPrime,
-                                          final @NotNull Predicate<String> reservedCheck,
-                                          final @NotNull SourceLine target) {
-
-        final List<String> tokens = tokenizeLine(trimmed, allowAfPrime);
-        if (tokens.isEmpty()) {
-            return null;
-        }
-
-        final String head  = tokens.getFirst();
-        final int colonIdx = head.indexOf(':');
-        if (colonIdx > 0) {
-            target.labelName = head.substring(0, colonIdx);
-            validateSymbolName(target.labelName, lineNo, reservedCheck);
-            final String afterColon = head.substring(colonIdx + 1);
-            if (afterColon.isEmpty()) {
-                tokens.removeFirst();
-            } else {
-                tokens.set(0, afterColon);
-            }
-        } else if (colonIdx == 0) {
-            throw new AsmError(lineNo, "пустая метка");
-        } else if (startsAtCol1 && !isDirectiveOrKeyword(head, reservedCheck) && isValidIdent(head)) {
-            target.labelName = head;
-            validateSymbolName(target.labelName, lineNo, reservedCheck);
-            tokens.removeFirst();
-        }
-
-        if (tokens.isEmpty()) {
-            return null;
-        }
-
-        target.instruction   = tokens.removeFirst();
-        final String upperOp = target.upperInstruction();
-
-        StringBuilder argBuf  = null ;
-        boolean trailingComma = false;
-        for (final String tok : tokens) {
-            if (",".equals(tok)) {
-                target.operands.add(argBuf == null ? "" : argBuf.toString());
-                argBuf = null;
-                trailingComma = true;
-            } else {
-                if (argBuf == null) {
-                    argBuf = new StringBuilder(tok);
-                } else {
-                    argBuf.append(' ').append(tok);
-                }
-                trailingComma = false;
-            }
-        }
-
-        if (argBuf != null) {
-            target.operands.add(argBuf.toString());
-            return null;
-        }
-        if (trailingComma && ("DB".equals(upperOp) || "DEFB".equals(upperOp))) {
-            return "DB";
-        }
-        if (trailingComma && ("DW".equals(upperOp) || "DEFW".equals(upperOp))) {
-            return "DW";
-        }
-        return null;
-    }
-
     private static boolean endsWithAf(final CharSequence buf) {
         final int n = buf.length();
         return (n >= 2)
@@ -296,139 +518,14 @@ final class AsmLexer {
                 && ((n == 2) || !isIdentChar(buf.charAt(n - 3)));
     }
 
-    static boolean isValidIdent(final String s) {
-        if (s.isEmpty() || "$".equals(s) || !isIdentStart(s.charAt(0))) {
-            return false;
-        }
-        for (int i = 1; i < s.length(); i++) {
-            if (!isIdentChar(s.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    static String translateDiag(final String msg) {
-        String res = msg;
-        for (final var entry : DIAG_MAP.entrySet()) {
-            res = res.replace(entry.getKey(), entry.getValue());
-        }
-        return res;
-    }
-
-    @NotNull
-    static String removeComment(final @NotNull String line, final boolean allowAfPrime) {
-        final StringBuilder out = new StringBuilder(line.length());
-        char quote = 0;
-        for (int i = 0; i < line.length(); i++) {
-            final char ch = line.charAt(i);
-            if (quote != 0) {
-                out.append(ch);
-                if (ch == quote) {
-                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
-                        out.append(quote);
-                        i++;
-                    } else {
-                        quote = 0;
-                    }
-                }
-            } else if (ch == ';') {
-                break;
-            } else {
-                if ((ch == '\'') && allowAfPrime && endsWithAf(out)) {
-                    out.append(ch);
-                    continue;
-                }
-                if ((ch == '\'') || (ch == '\"')) {
-                    quote = ch;
-                }
-                out.append(ch);
-            }
-        }
-        return out.toString();
-    }
-
-    @NotNull
-    static List<String> tokenizeLine(final @NotNull String line, final boolean allowAfPrime) {
-        final List<String>  tokens = new ArrayList<>  ();
-        final StringBuilder buf    = new StringBuilder();
-        char quote = 0;
-
-        for (int i = 0; i < line.length(); i++) {
-            final char ch = line.charAt(i);
-            if (quote != 0) {
-                buf.append(ch);
-                if (ch == quote) {
-                    if ((i + 1 < line.length()) && (line.charAt(i + 1) == quote)) {
-                        buf.append(quote);
-                        i++;
-                    } else {
-                        quote = 0;
-                    }
-                }
-            } else if ((ch == '\'') && allowAfPrime && endsWithAf(buf)) {
-                buf.append(ch);
-            } else if ((ch == '\'') || (ch == '\"')) {
-                quote = ch;
-                buf.append(ch);
-            } else if (Character.isWhitespace(ch)) {
-                if (!buf.isEmpty()) {
-                    tokens.add(buf.toString());
-                    buf.setLength(0);
-                }
-            } else if (ch == ',') {
-                if (!buf.isEmpty()) {
-                    tokens.add(buf.toString());
-                    buf.setLength(0);
-                }
-                tokens.add(",");
-            } else {
-                buf.append(ch);
-            }
-        }
-        if (!buf.isEmpty()) {
-            tokens.add(buf.toString());
-        }
-        return tokens;
-    }
-
-    static boolean isIdentStart(final char ch) {
-        return Character.isLetter(ch) || (ch == '_') || (ch == '$') || (ch == '?') || (ch == '@');
-    }
-
-    static boolean isIdentChar(final char ch) {
-        return isIdentStart(ch) || Character.isDigit(ch);
-    }
-
     private static boolean isDirectiveOrKeyword(final @NotNull String token,
                                                 final @NotNull Predicate<String> reservedCheck) {
 
-        return switch (token.toUpperCase(Locale.ROOT)) {
-            case "ORG", "END", "EQU", "DB", "DEFB", "DW", "DEFW", "DS", "DEFS" -> true;
-            default -> reservedCheck.test(token);
+        final String upper = token.toUpperCase(Locale.ROOT);
+        return switch (upper) {
+            case DIR_ORG, DIR_END, DIR_EQU, DIR_DB, DIR_DEFB, DIR_DW, DIR_DEFW, DIR_DS, DIR_DEFS -> true;
+            default -> reservedCheck.test(token) || DIALECT_WORDS.contains(upper);
         };
-    }
-
-    static void validateSymbolName(final @NotNull String name,
-                                   final int lineNo,
-                                   final @NotNull Predicate<String> reservedCheck) {
-
-        if (name.isEmpty()) {
-            throw new AsmError(lineNo, "пустая метка");
-        }
-        if (!isValidIdent(name)) {
-            throw new AsmError(lineNo, "плохое имя '" + name + "'");
-        }
-        final String upper = name.toUpperCase(Locale.ROOT);
-        if (isDirectiveOrKeyword(upper, reservedCheck)
-                || "AND" .equals(upper)
-                || "OR"  .equals(upper)
-                || "XOR" .equals(upper)
-                || "MOD" .equals(upper)
-                || "LOW" .equals(upper)
-                || "HIGH".equals(upper)) {
-            throw new AsmError(lineNo, "зарезервированное имя '" + name + "'");
-        }
     }
 
     static final class CliError extends RuntimeException {
@@ -447,6 +544,8 @@ final class AsmLexer {
         @Nullable  String   labelName  ;
         @Nullable  String   instruction;
         @Nullable  AsmError syntaxError;
+        /** Строка вызова, породившая эту строку развёрткой макроса; {@code null} у обычных строк. */
+        @Nullable  SourceLine origin;
 
         SourceLine(final int  lineNumber, @Nullable final String rawLine) {
             this.lineNumber = lineNumber;

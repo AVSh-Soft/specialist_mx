@@ -169,6 +169,7 @@
                 <minVersion>${jdkVersion}.0.0</minVersion>
                 <opts>
                   <opt>--enable-native-access=ALL-UNNAMED</opt>
+                  <opt>-XX:+UseParallelGC</opt>
                 </opts>
               </jre>
               <messages>

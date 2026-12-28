@@ -8,16 +8,19 @@ import java.util.List;
 import java.util.Locale;
 
 import static ru.avsh.specialist.mx.tools.AsmLexer.*;
-import static ru.avsh.specialist.mx.tools.AsmOpTable.Op;
-import static ru.avsh.specialist.mx.tools.AsmOpTable.get;
+import static ru.avsh.specialist.mx.tools.AsmOpTable.*;
 
 /**
  * Кросс-ассемблер процессора Intel 8080A (КР580ВМ80А) на базе {@link AbstractAsm}.
  * Поддерживает синтаксис CP/M с символами {@code $}, {@code ?}, {@code @} в метках,
- * директивы {@code ORG}, {@code EQU}, {@code DS}, {@code DB}, {@code DW} и строгую
- * проверку однобайтовых кодировок через {@link AsmLexer} (по умолчанию {@link #KOI8_R}).
+ * директивы {@code ORG}, {@code EQU}, {@code DS}, {@code DB}, {@code DW}, строгую
+ * проверку однобайтовых кодировок через {@link AsmLexer} (по умолчанию {@link #KOI8_R})
+ * и общий с {@link AsmZ80} макро-диалект: {@code macro/endm} с подстановкой аргументов,
+ * {@code local}, условную сборку {@code if/else/endif}, блок повтора {@code rept},
+ * директиву {@code error} и операторы сравнения {@code eq/ne/lt/le/gt/ge}.
  *
  * @see AbstractAsm
+ * @see AsmMacro
  * @see AsmResult
  *
  * @author AVSh
@@ -34,7 +37,8 @@ public final class Asm8080 extends AbstractAsm {
     @NotNull
     public static AsmResult assemble(final @NotNull String text, final @NotNull Charset cs) {
         final String src = text.startsWith("\uFEFF") ? text.substring(1) : text;
-        final var parsed = parseLines(src, false, AsmOpTable::isReservedWord);
+        final var parsed = AsmMacro.expand(
+                parseLines(src, false, AsmOpTable::isReservedWord), false, AsmOpTable::isReservedWord);
         return new Asm8080(cs, parsed).compile();
     }
 
@@ -43,8 +47,92 @@ public final class Asm8080 extends AbstractAsm {
         executeCli("Asm8080", args, Asm8080::assemble);
     }
 
+    /** Запрещает строковый литерал в операндах адресных и портовых команд. */
+    @NotNull
+    private static String forbidString(final @NotNull String opd, final @NotNull SourceLine line) {
+        if (!opd.isEmpty() && ((opd.charAt(0) == '\'') || (opd.charAt(0) == '\"'))) {
+            throw new AsmError(line.lineNumber, "строка в операнде " + line.instruction);
+        }
+        return opd;
+    }
+
+    /**
+     * Операнд-регистр формы АЛУ: одиночный ({@code CMP B}) либо второй
+     * в полной форме документации ({@code CMP A,B}); прочее — ошибка.
+     */
+    @NotNull
+    private static String aluArg(final @NotNull SourceLine line, final @NotNull List<String> args) {
+        if (args.size() == 1) {
+            return args.getFirst();
+        }
+        if ((args.size() == 2) && REG_A.equalsIgnoreCase(args.get(0)) && isReg8Name(args.get(1))) {
+            return args.get(1);
+        }
+        throw new AsmError(line.lineNumber, line.instruction + ": ждал 1 операнда или форму '"
+                + line.instruction + " A,r', есть " + args.size() + " операндов");
+    }
+
+    /** true = имя 8-битного регистра i8080 (с ячейкой M). */
+    private static boolean isReg8Name(final @NotNull String tok) {
+        return switch (tok.toUpperCase(Locale.ROOT)) {
+            case REG_B, REG_C, REG_D, REG_E, REG_H, REG_L, REG_M, REG_A -> true;
+            default -> false;
+        };
+    }
+
+    /** Слот 8-битного регистра 0..7: B,C,D,E,H,L,M,A. */
+    private static int parseReg8(final @NotNull String tok, final int lineNo) {
+        return switch (tok.toUpperCase(Locale.ROOT)) {
+            case REG_B -> 0;
+            case REG_C -> 1;
+            case REG_D -> 2;
+            case REG_E -> 3;
+            case REG_H -> 4;
+            case REG_L -> 5;
+            case REG_M -> 6;
+            case REG_A -> 7;
+            default -> throw new AsmError(lineNo, "не регистр '" + tok + "'");
+        };
+    }
+
+    /** Слот пары 0..3: B,D,H,SP (LXI, INX/DCX/DAD). */
+    private static int parseRp16(final @NotNull String tok, final int lineNo) {
+        return switch (tok.toUpperCase(Locale.ROOT)) {
+            case REG_B  -> 0;
+            case REG_D  -> 1;
+            case REG_H  -> 2;
+            case REG_SP -> 3;
+            default     -> throw new AsmError(lineNo, "не регистровая пара '" + tok + "'");
+        };
+    }
+
+    /** Слот пары STAX/LDAX: только B и D. */
+    private static int parseRpBd(final @NotNull String tok, final int lineNo) {
+        return switch (tok.toUpperCase(Locale.ROOT)) {
+            case REG_B -> 0;
+            case REG_D -> 1;
+            default    -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + tok + "'");
+        };
+    }
+
+    /** Слот пары PUSH/POP: B,D,H,PSW (PSW печатается четвёртой парой). */
+    private static int parseRpPsw(final @NotNull String tok, final int lineNo) {
+        return switch (tok.toUpperCase(Locale.ROOT)) {
+            case REG_B   -> 0;
+            case REG_D   -> 1;
+            case REG_H   -> 2;
+            case REG_PSW -> 3;
+            default      -> throw new AsmError(lineNo, "не пара PUSH/POP '" + tok + "'");
+        };
+    }
+
     @Override
-    protected void emitInstruction(final @NotNull SourceLine line) {
+    protected boolean targetsZ80() {
+        return false;
+    }
+
+    @Override
+    void emitInstruction(final @NotNull SourceLine line) {
         final Op op = get(line.instruction);
         if (op == null) {
             throw new AsmError(line.lineNumber, "неизвестная команда '" + line.instruction + "'");
@@ -58,7 +146,7 @@ public final class Asm8080 extends AbstractAsm {
                 bytes.add(op.fBase());
             }
             case ALU_R -> {
-                if ((args.size() == 2) && "A".equalsIgnoreCase(args.get(0)) && !isReg8Name(args.get(1))) {
+                if ((args.size() == 2) && REG_A.equalsIgnoreCase(args.get(0)) && !isReg8Name(args.get(1))) {
                     bytes.add(op.fBase() + 0x46);
                     bytes.add(evalByte(args.get(1), line.lineNumber));
                 } else if ((args.size() == 1) && !isReg8Name(args.get(0))) {
@@ -128,75 +216,6 @@ public final class Asm8080 extends AbstractAsm {
             default -> throw new AsmError(line.lineNumber, "неподдержанная форма команды " + line.instruction);
         }
         emitBytes(line, bytes);
-    }
-
-    @NotNull
-    private static String forbidString(final @NotNull String opd, final @NotNull SourceLine line) {
-        if (!opd.isEmpty() && ((opd.charAt(0) == '\'') || (opd.charAt(0) == '\"'))) {
-            throw new AsmError(line.lineNumber, "строка в операнде " + line.instruction);
-        }
-        return opd;
-    }
-
-    @NotNull
-    private static String aluArg(final @NotNull SourceLine line, final @NotNull List<String> args) {
-        if (args.size() == 1) {
-            return args.getFirst();
-        }
-        if ((args.size() == 2) && "A".equalsIgnoreCase(args.get(0)) && isReg8Name(args.get(1))) {
-            return args.get(1);
-        }
-        throw new AsmError(line.lineNumber, line.instruction + ": ждал 1 операнда или форму '"
-                + line.instruction + " A,r', есть " + args.size() + " операндов");
-    }
-
-    private static boolean isReg8Name(final @NotNull String tok) {
-        return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B", "C", "D", "E", "H", "L", "M", "A" -> true;
-            default -> false;
-        };
-    }
-
-    private static int parseReg8(final @NotNull String tok, final int lineNo) {
-        return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B" -> 0;
-            case "C" -> 1;
-            case "D" -> 2;
-            case "E" -> 3;
-            case "H" -> 4;
-            case "L" -> 5;
-            case "M" -> 6;
-            case "A" -> 7;
-            default -> throw new AsmError(lineNo, "не регистр '" + tok + "'");
-        };
-    }
-
-    private static int parseRp16(final @NotNull String tok, final int lineNo) {
-        return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B"  -> 0;
-            case "D"  -> 1;
-            case "H"  -> 2;
-            case "SP" -> 3;
-            default   -> throw new AsmError(lineNo, "не регистровая пара '" + tok + "'");
-        };
-    }
-
-    private static int parseRpBd(final @NotNull String tok, final int lineNo) {
-        return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B" -> 0;
-            case "D" -> 1;
-            default  -> throw new AsmError(lineNo, "ожидалась пара B или D: '" + tok + "'");
-        };
-    }
-
-    private static int parseRpPsw(final @NotNull String tok, final int lineNo) {
-        return switch (tok.toUpperCase(Locale.ROOT)) {
-            case "B"   -> 0;
-            case "D"   -> 1;
-            case "H"   -> 2;
-            case "PSW" -> 3;
-            default    -> throw new AsmError(lineNo, "не пара PUSH/POP '" + tok + "'");
-        };
     }
 }
 

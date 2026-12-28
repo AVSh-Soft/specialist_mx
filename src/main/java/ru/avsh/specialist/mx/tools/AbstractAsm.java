@@ -18,9 +18,13 @@ import static ru.avsh.specialist.mx.tools.AsmLexer.*;
  * Базовый многораундовый ассемблер с разрешением зависимостей {@code EQU}/{@code DS},
  * вычислением арифметических выражений (включая унарные {@code +}/{@code -} и сокращения RAMFOS
  * {@code Cxx}/{@code Txx}), генерацией листинга и сборкой непрерывного образа памяти.
- * Наследники ({@link Asm8080}, {@link AsmZ80}) реализуют только кодирование инструкций CPU.
+ * Наследники ({@link Asm8080}, {@link AsmZ80}) реализуют только кодирование инструкций CPU;
+ * условная сборка ({@code if/else/endif}), блок повтора {@code rept}, директива {@code error}
+ * и заголовочные директивы чужих диалектов ({@code title}/.title, {@code aseg},
+ * {@code .z80}/{@code .8080}) обрабатываются в проходах здесь.
  *
  * @see AsmLexer
+ * @see AsmMacro
  * @see AsmResult
  *
  * @author AVSh
@@ -32,7 +36,7 @@ abstract class AbstractAsm {
     protected static final int BYTES_PER_LST_LINE =  8;
 
     protected final Charset cs;
-    protected final List<SourceLine> program;
+    final List<SourceLine> program;
     protected final Map<String, Integer> symTable           = new TreeMap<>();
     protected final NavigableMap<Integer, Integer> memBytes = new TreeMap<>();
     protected final List<int[] > dsZones  = new ArrayList    <>();
@@ -46,48 +50,12 @@ abstract class AbstractAsm {
     protected int     curAddr   ;
     protected boolean strictMode;
     protected boolean emitMode  ;
+    /** Признак конца трансляции: строка END внутри взятой ветки/репта останавливает весь проход. */
+    private   boolean fStopPass;
 
-    protected AbstractAsm(final @NotNull Charset cs, final @NotNull List<SourceLine> program) {
+    AbstractAsm(final @NotNull Charset cs, final @NotNull List<SourceLine> program) {
         this.cs      = cs;
         this.program = program;
-    }
-
-    private static boolean isSingleQuotedString(final @NotNull String s) {
-        final char q = s.charAt(0);
-        int pos = 1;
-        while (pos < s.length()) {
-            if (s.charAt(pos) != q) {
-                pos++;
-            } else if ((pos + 1 < s.length()) && (s.charAt(pos + 1) == q)) {
-                pos += 2;
-            } else {
-                return s.substring(pos + 1).trim().isEmpty();
-            }
-        }
-        return false;
-    }
-
-    @NotNull
-    private static String stripQuotes(final @NotNull String s, final int lineNo) {
-        final char q = s.charAt(0);
-        if ((s.length() < 2) || (s.charAt(s.length() - 1) != q)) {
-            throw new AsmError(lineNo, "испорченная строка " + s);
-        }
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 1; i < s.length() - 1; i++) {
-            final char c = s.charAt(i);
-            sb.append(c);
-            if ((c == q) && (i + 1 < s.length() - 1) && (s.charAt(i + 1) == q)) {
-                i++;
-            }
-        }
-        return sb.toString();
-    }
-
-    @NotNull
-    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull SourceLine line) {
-        final String a = (addr < 0) ? "    " : String.format("%04X", addr & 0xFFFF);
-        return String.format("%s  %-23s %5d  %s", a, hex, line.lineNumber, line.rawLine);
     }
 
     protected static void addWord(final @NotNull List<Integer> bytes, final int val) {
@@ -127,34 +95,36 @@ abstract class AbstractAsm {
         String lst = null;
         String enc = DEFAULT_CHARSET.name();
 
-        for (int i = 0; i < args.length; i++) {
-            switch (args[i]) {
+        int i = 0;
+        while (i < args.length) {
+            final String arg = args[i++];
+            switch (arg) {
                 case "--enc" -> {
-                    if (++i >= args.length) {
+                    if (i >= args.length) {
                         throw new CliError("--enc требует кодировку");
                     }
-                    enc = args[i];
+                    enc = args[i++];
                 }
                 case "-o" -> {
-                    if (++i >= args.length) {
+                    if (i >= args.length) {
                         throw new CliError("-o требует файл");
                     }
-                    out = args[i];
+                    out = args[i++];
                 }
                 case "--lst" -> {
-                    if (++i >= args.length) {
+                    if (i >= args.length) {
                         throw new CliError("--lst требует файл");
                     }
-                    lst = args[i];
+                    lst = args[i++];
                 }
                 default -> {
-                    if (args[i].startsWith("-")) {
-                        throw new CliError("неизвестный ключ " + args[i]);
+                    if (arg.startsWith("-")) {
+                        throw new CliError("неизвестный ключ " + arg);
                     }
                     if (src != null) {
                         throw new CliError("задано несколько файлов");
                     }
-                    src = args[i];
+                    src = arg;
                 }
             }
         }
@@ -210,12 +180,98 @@ abstract class AbstractAsm {
         return ((target.indexOf('/') >= 0) || (target.indexOf('\\') >= 0) || p.isAbsolute()) ? p : src.resolveSibling(target);
     }
 
+    /** true = строка целиком является кавыченным строковым литералом ('' внутри — экранирование). */
+    private static boolean isSingleQuotedString(final @NotNull String s) {
+        final char q = s.charAt(0);
+        int pos = 1;
+        while (pos < s.length()) {
+            if (s.charAt(pos) != q) {
+                pos++;
+            } else if ((pos + 1 < s.length()) && (s.charAt(pos + 1) == q)) {
+                pos += 2;
+            } else {
+                return s.substring(pos + 1).trim().isEmpty();
+            }
+        }
+        return false;
+    }
+
+    /** Снимает внешние кавычки и сворачивает удвоенные; испорченная строка — ошибка. */
+    @NotNull
+    private static String stripQuotes(final @NotNull String s, final int lineNo) {
+        final char q = s.charAt(0);
+        if ((s.length() < 2) || (s.charAt(s.length() - 1) != q)) {
+            throw new AsmError(lineNo, "испорченная строка " + s);
+        }
+        final StringBuilder sb = new StringBuilder();
+        int i = 1;
+        while (i < s.length() - 1) {
+            final char c = s.charAt(i);
+            sb.append(c);
+            if ((c == q) && (i + 1 < s.length() - 1) && (s.charAt(i + 1) == q)) {
+                i += 2;
+            } else {
+                i++;
+            }
+        }
+        return sb.toString();
+    }
+
+    @NotNull
+    private static String formatLstRow(final int addr, final @NotNull String hex, final @NotNull SourceLine line) {
+        final String a = (addr < 0) ? "    " : String.format("%04X", addr & 0xFFFF);
+        return String.format("%s  %-23s %5s  %s", a, hex, lstLineNumber(line), line.rawLine);
+    }
+
+    /** Номер строки листинга: развёрнутые из макросов строки помечаются плюсом. */
+    @NotNull
+    private static String lstLineNumber(final @NotNull SourceLine line) {
+        return (line.origin == null) ? Integer.toString(line.lineNumber) : ("+" + line.lineNumber);
+    }
+
+    /** true = директива макро-диалекта или чужой диалект; метка перед ней не разрешена. */
+    private static boolean isDialectDirective(final @NotNull String op) {
+        return switch (op) {
+            case DIR_IF, DIR_ELSE, DIR_ENDIF, DIR_REPT, DIR_ERROR, "TITLE", ".TITLE", "ASEG", ".Z80", ".8080" -> true;
+            default -> false;
+        };
+    }
+
+    /** Цепочка вызовов для диагностики развёрнутой строки: «строка корня → … → строка вызова». */
+    @NotNull
+    private static String originChainSuffix(final @NotNull SourceLine line) {
+        if (line.origin == null) {
+            return "";
+        }
+        final Deque<Integer> calls = new ArrayDeque<>();
+        for (SourceLine o = line; o.origin != null; o = o.origin) {
+            calls.addFirst(o.origin.lineNumber);
+        }
+        final StringBuilder sb = new StringBuilder(" (развёрнуто из строки ");
+        while (!calls.isEmpty()) {
+            sb.append(calls.removeFirst());
+            if (!calls.isEmpty()) {
+                sb.append(" → ");
+            }
+        }
+        return sb.append(')').toString();
+    }
+
+    /** Текст условия/счётчика: операнды строки, склеенные пробелами. */
+    @NotNull
+    private static String conditionText(final @NotNull SourceLine line) {
+        return String.join(" ", line.operands);
+    }
+
     /**
      * Кодирует машинную инструкцию целевого процессора и записывает её байты через {@link #emitBytes}.
      *
      * @param line разобранная строка исходника
      */
-    protected abstract void emitInstruction(@NotNull SourceLine line);
+    abstract void emitInstruction(@NotNull SourceLine line);
+
+    /** true = инструмент собирает для Z80; сверка директив режима {@code .z80}/{@code .8080}. */
+    protected abstract boolean targetsZ80();
 
     /**
      * Выполняет цикл схождения символов и два строгих прохода трансляции,
@@ -235,13 +291,18 @@ abstract class AbstractAsm {
             }
             prevSnap = snap;
         }
-        if (!prevSnap.equals(symTable.toString())) {
+        final boolean converged = prevSnap.equals(symTable.toString());
+
+        // Диагностика раундов в итог не попадает: строгие проходы повторяют
+        // её на сошедшейся таблице, иначе каждая ошибка задваивается.
+        diagList.clear();
+        executePass(true, false);
+        executePass(true, true );
+
+        if (!converged) {
             final String names = equNames.isEmpty() ? "(EQU нет)" : String.join(", ", equNames);
             diagList.add("зависимости EQU/DS не сходятся за " + MAX_CONV_PASSES + " проходов; проверьте цикл EQU: " + names);
         }
-
-        executePass(true, false);
-        executePass(true, true );
 
         final byte[] blob = packBinary();
         return new AsmResult(
@@ -253,6 +314,131 @@ abstract class AbstractAsm {
                 overwriteCount);
     }
 
+    /**
+     * Сдвигает текущий адрес на {@code len} байтов с контролем верхней границы 64 КБ.
+     *
+     * @param from   адрес начала блока
+     * @param len    длина блока в байтах
+     * @param lineNo строка исходника для диагностики
+     */
+    protected final void stepAddr(final int from, final int len, final int lineNo) {
+        if ((from + len) > 0x10000) {
+            throw new AsmError(lineNo, "адрес "
+                    + hex16(from + len) + " выходит за 64 КБ (начало "
+                    + hex16(from) + ", байтов " + len + ")");
+        }
+        curAddr = from + len;
+    }
+
+    /**
+     * Записывает байты блока в образ по текущему адресу и сдвигает его.
+     * Фактическая запись, подсчёт перезаписей и листинг выполняются только
+     * в листинговом проходе: предыдущие идут ради сошедшейся таблицы символов.
+     *
+     * @param line  строка исходника (для листинга и диагностики)
+     * @param bytes байты блока
+     */
+    final void emitBytes(final @NotNull SourceLine line, final @NotNull List<Integer> bytes) {
+        final int start = curAddr;
+        stepAddr(start, bytes.size(), line.lineNumber);
+        if (bytes.isEmpty()) {
+            return;
+        }
+        if ((minOrigin > start) || (minOrigin < 0)) {
+             minOrigin = start;
+        }
+        if (emitMode) {
+            int firstOver = -1;
+            for (int i = 0; i < bytes.size(); i++) {
+                if (memBytes.containsKey(start + i)) {
+                    if (firstOver < 0) {
+                        firstOver = start + i;
+                    }
+                    overwriteCount++;
+                }
+            }
+            for (int i = 0; i < bytes.size(); i++) {
+                memBytes.put(start + i, bytes.get(i) & 0xFF);
+            }
+            appendBytesListing(start, bytes, line, firstOver);
+        }
+    }
+
+    /**
+     * Добавляет строку листинга без машинного кода (метка, директива, пустая строка).
+     *
+     * @param addr выводимый адрес или {@code -1}, если адреса у строки нет
+     * @param line строка исходника
+     */
+    final void appendListing(final int addr, final @NotNull SourceLine line) {
+        lstLines.add(formatLstRow(addr, "", line));
+    }
+
+    /**
+     * Проверяет точное число операндов команды или директивы.
+     *
+     * @param line     строка исходника
+     * @param expected ожидаемое число операндов
+     * @throws AsmError когда операндов не ровно {@code expected}
+     */
+    final void checkOperandCount(final @NotNull SourceLine line, final int expected) {
+        if (line.operands.size() != expected) {
+            throw new AsmError(
+                    line.lineNumber,
+                    line.instruction + ": требует " + expected + " операнд(ов), есть " + line.operands.size());
+        }
+    }
+
+    /**
+     * Вычисляет выражение с таблицей символов и текущим адресом ({@code $}).
+     * Неизвестные имена в раундах разрешения зависимостей дают ноль и взводят
+     * {@link #unresolvedRef}; строгий проход обязан получить разрешённое выражение.
+     *
+     * @param expr   текст выражения
+     * @param lineNo строка исходника для диагностики
+     * @return значение выражения (32-битное целое)
+     */
+    protected final int evalExpr(final @NotNull String expr, final int lineNo) {
+        unresolvedRef = false;
+        return new ExprParser(expr, lineNo, curAddr).eval();
+    }
+
+    /** Вычисляет выражение и контролирует окно байта −128..255. */
+    protected final int evalByte(final @NotNull String expr, final int lineNo) {
+        final int val = evalExpr(expr, lineNo);
+        if ((val < -128) || (val > 255)) {
+            throw new AsmError(lineNo, val + " не байт");
+        }
+        return val & 0xFF;
+    }
+
+    /** Вычисляет выражение и контролирует окно слова −32768..65535. */
+    protected final int evalWord(final @NotNull String expr, final int lineNo) {
+        final int val = evalExpr(expr, lineNo);
+        if ((val < -32768) || (val > 0xFFFF)) {
+            throw new AsmError(lineNo, val + " не слово");
+        }
+        return val & 0xFFFF;
+    }
+
+    /** Вычисляет выражение и контролирует диапазон адреса 0..FFFFh. */
+    protected final int evalAddress(final @NotNull String expr, final int lineNo) {
+        final int val = evalExpr(expr, lineNo);
+        if ((val < 0) || (val > 0xFFFF)) {
+            throw new AsmError(lineNo, "адрес " + hex16(val) + " некорректен");
+        }
+        return val;
+    }
+
+    /** Вычисляет размер резерва DS: неотрицательное значение не выше 10000h. */
+    protected final int evalNonNeg(final @NotNull String expr, final int lineNo, final @NotNull String tag) {
+        final int val = evalExpr(expr, lineNo);
+        if ((val < 0) || (val > 0x10000)) {
+            throw new AsmError(lineNo, tag + ": некорректный размер " + val);
+        }
+        return val;
+    }
+
     private void executePass(final boolean strict, final boolean emit) {
         curAddr    =  0;
         minOrigin  = -1;
@@ -262,19 +448,187 @@ abstract class AbstractAsm {
         dsZones .clear()   ;
         equNames.clear()   ;
         overwriteCount = 0 ;
+        fStopPass   = false;
 
         if (emit) {
             lstLines.clear();
+            // Листинговый проход — финальный: его список диагностик и есть итоговый,
+            // копии предыдущих проходов (раунды, первый строгий) не нужны.
+            diagList.clear();
         }
-        for (final SourceLine line : program) {
+        processRange(0, program.size());
+    }
+
+    /**
+     * Обрабатывает диапазон программы [from, to). Блоки {@code if}/{@code rept}
+     * размечают границы ветвей и повторов структурно: невзятый диапазон
+     * пропускается без вычисления выражений, взятый проходит тем же механизмом
+     * строк рекурсивно.
+     */
+    private void processRange(final int from, final int to) {
+        int i = from;
+        while ((i < to) && !fStopPass) {
+            final SourceLine line = program.get(i);
             try {
+                if (line.syntaxError != null) {
+                    throw line.syntaxError;
+                }
+                final String op = line.upperInstruction();
+                if ((line.labelName != null) && isDialectDirective(op)) {
+                    throw new AsmError(line.lineNumber, "метка не разрешается перед '" + op.toLowerCase(Locale.ROOT) + "'");
+                }
+                switch (op) {
+                    case DIR_IF -> {
+                        i = processIfBlock(i, to);
+                        continue;
+                    }
+                    case DIR_REPT -> {
+                        i = processReptBlock(i, to);
+                        continue;
+                    }
+                    case DIR_ELSE -> throw new AsmError(line.lineNumber, "else вне блока if");
+                    case DIR_ENDIF -> throw new AsmError(line.lineNumber, "endif вне блока if");
+                    case DIR_MACRO, DIR_ENDM -> {
+                        // Определения снимает стадия развёртки; сюда строки попадают,
+                        // только когда развёртка сорвалась и её ошибки уже выданы.
+                        appendListing(-1, line);
+                        i++;
+                        continue;
+                    }
+                    case DIR_LOCAL -> throw new AsmError(line.lineNumber, "local вне тела макроса");
+                    case DIR_ERROR -> {
+                        final String text = String.join(" ", line.operands).trim();
+                        throw new AsmError(line.lineNumber,
+                                "error: " + (text.isEmpty() ? "(текст не задан)" : text));
+                    }
+                    case "TITLE", ".TITLE" -> {
+                        if (line.operands.size() > 1) {
+                            throw new AsmError(line.lineNumber, line.instruction
+                                    + ": ждал 0..1 операнд(ов), есть " + line.operands.size());
+                        }
+                        appendListing(-1, line);
+                        i++;
+                        continue;
+                    }
+                    case "ASEG" -> {
+                        checkOperandCount(line, 0);
+                        appendListing(-1, line);
+                        i++;
+                        continue;
+                    }
+                    case ".Z80", ".8080" -> {
+                        checkOperandCount(line, 0);
+                        final boolean dirZ80 = ".Z80".equals(op);
+                        if (dirZ80 != targetsZ80()) {
+                            throw new AsmError(line.lineNumber, line.instruction
+                                    + ": исходник другого процессора — собирайте его ассемблером "
+                                    + (dirZ80 ? "AsmZ80" : "Asm8080"));
+                        }
+                        appendListing(-1, line);
+                        i++;
+                        continue;
+                    }
+                    default -> {
+                        //
+                    }
+                }
                 if (processLine(line)) {
-                    break;
+                    fStopPass = true;
                 }
             } catch (final AsmError err) {
-                diagList.add(err.getMessage());
+                diagList.add(err.getMessage() + originChainSuffix(line));
+            }
+            i++;
+        }
+    }
+
+    /**
+     * Обрабатывает блок {@code if [else] endif}; возвращает индекс строки за закрывающим
+     * {@code endif}. Условие вычисляется на каждом проходе; невзятая ветка не вычисляется
+     * вовсе — в том числе её вложенные {@code if} не проверяются на синтаксис.
+     */
+    private int processIfBlock(final int start, final int to) {
+        final SourceLine line = program.get(start);
+        if (line.labelName != null) {
+            throw new AsmError(line.lineNumber, "метка не разрешается перед 'if'");
+        }
+        if (line.operands.isEmpty()) {
+            throw new AsmError(line.lineNumber, "if: нет выражения условия");
+        }
+        int elseIdx = -1;
+        int endIdx  = -1;
+        int depth   =  1;
+        for (int j = start + 1; (j < to) && (endIdx < 0); j++) {
+            final SourceLine probe = program.get(j);
+            switch (probe.upperInstruction()) {
+                case DIR_IF -> depth++;
+                case DIR_ELSE -> {
+                    if (depth == 1) {
+                        if (elseIdx >= 0) {
+                            throw new AsmError(probe.lineNumber, "повторный else в блоке if");
+                        }
+                        elseIdx = j;
+                    }
+                }
+                case DIR_ENDIF -> {
+                    depth--;
+                    if (depth == 0) {
+                        endIdx = j;
+                    }
+                }
+                default -> {
+                    //
+                }
             }
         }
+        if (endIdx < 0) {
+            throw new AsmError(line.lineNumber, "if без парного endif");
+        }
+        final boolean taken = (evalExpr(conditionText(line), line.lineNumber) != 0);
+        if (taken) {
+            processRange(start + 1, (elseIdx < 0) ? endIdx : elseIdx);
+        } else if (elseIdx >= 0) {
+            processRange(elseIdx + 1, endIdx);
+        }
+        return fStopPass ? to : endIdx + 1;
+    }
+
+    /**
+     * Обрабатывает блок {@code rept … endm}; возвращает индекс строки за закрывающим
+     * {@code endm}. Счётчик — выражение прохода: может ссылаться на метки и {@code $}.
+     */
+    private int processReptBlock(final int start, final int to) {
+        final SourceLine line = program.get(start);
+        if (line.labelName != null) {
+            throw new AsmError(line.lineNumber, "метка не разрешается перед 'rept'");
+        }
+        if (line.operands.isEmpty()) {
+            throw new AsmError(line.lineNumber, "rept: нет выражения счётчика");
+        }
+        int endIdx = -1;
+        int depth  =  1;
+        for (int j = start + 1; (j < to) && (endIdx < 0); j++) {
+            switch (program.get(j).upperInstruction()) {
+                case DIR_REPT -> depth++;
+                case DIR_ENDM -> {
+                    depth--;
+                    if (depth == 0) {
+                        endIdx = j;
+                    }
+                }
+                default -> {
+                    //
+                }
+            }
+        }
+        if (endIdx < 0) {
+            throw new AsmError(line.lineNumber, "rept без парного endm");
+        }
+        final int count = evalNonNeg(conditionText(line), line.lineNumber, DIR_REPT);
+        for (int k = 0; (k < count) && !fStopPass; k++) {
+            processRange(start + 1, endIdx);
+        }
+        return fStopPass ? to : endIdx + 1;
     }
 
     private boolean processLine(final @NotNull SourceLine line) {
@@ -283,7 +637,7 @@ abstract class AbstractAsm {
         }
         final String op = line.upperInstruction();
         if (line.labelName != null) {
-            if ("EQU".equals(op)) {
+            if (DIR_EQU.equals(op)) {
                 processEqu   (line.labelName, line);
                 appendListing(-1, line);
                 return false;
@@ -295,26 +649,26 @@ abstract class AbstractAsm {
             return false;
         }
         return switch (op) {
-            case "END" -> {
+            case DIR_END -> {
                 appendListing(-1, line);
                 yield true;
             }
-            case "ORG" -> {
+            case DIR_ORG -> {
                 checkOperandCount(line, 1);
                 curAddr = evalAddress(line.operands.getFirst(), line.lineNumber);
                 appendListing(curAddr, line);
                 yield false;
             }
-            case "EQU" -> throw new AsmError(line.lineNumber, "EQU требует ИМЯ: и значение");
-            case "DS", "DEFS" -> {
+            case DIR_EQU -> throw new AsmError(line.lineNumber, "EQU требует ИМЯ: и значение");
+            case DIR_DS, DIR_DEFS -> {
                 processDs(line);
                 yield false;
             }
-            case "DB", "DEFB" -> {
+            case DIR_DB, DIR_DEFB -> {
                 processDb(line);
                 yield false;
             }
-            case "DW", "DEFW" -> {
+            case DIR_DW, DIR_DEFW -> {
                 processDw(line);
                 yield false;
             }
@@ -349,7 +703,7 @@ abstract class AbstractAsm {
         if (line.operands.isEmpty() || (line.operands.size() > 2)) {
             throw new AsmError(line.lineNumber, line.instruction + ": требует 1..2 операнд(ов), есть " + line.operands.size());
         }
-        final int size = evalNonNeg(line.operands.getFirst(), line.lineNumber, "DS");
+        final int size = evalNonNeg(line.operands.getFirst(), line.lineNumber, DIR_DS);
         if (line.operands.size() == 2) {
             final int fill = evalByte(line.operands.get(1), line.lineNumber);
             final List<Integer> bytes = Collections.nCopies(size, fill);
@@ -367,15 +721,6 @@ abstract class AbstractAsm {
         if (emitMode) {
             appendReserveListing(base, size, line);
         }
-    }
-
-    protected final void stepAddr(final int from, final int len, final int lineNo) {
-        if ((from + len) > 0x10000) {
-            throw new AsmError(lineNo, "адрес "
-                    + hex16(from + len) + " выходит за 64 КБ (начало "
-                    + hex16(from) + ", байтов " + len + ")");
-        }
-        curAddr = from + len;
     }
 
     private void processDb(final @NotNull SourceLine line) {
@@ -416,36 +761,6 @@ abstract class AbstractAsm {
         emitBytes(line, out);
     }
 
-    protected final void emitBytes(final @NotNull SourceLine line, final @NotNull List<Integer> bytes) {
-        final int start = curAddr;
-        stepAddr(start, bytes.size(), line.lineNumber);
-        if (bytes.isEmpty()) {
-            return;
-        }
-        if ((minOrigin > start) || (minOrigin < 0)) {
-             minOrigin = start;
-        }
-        if (emitMode) {
-            int firstOver = -1;
-            for (int i = 0; i < bytes.size(); i++) {
-                if (memBytes.containsKey(start + i)) {
-                    if (firstOver < 0) {
-                        firstOver = start + i;
-                    }
-                    overwriteCount++;
-                }
-            }
-            for (int i = 0; i < bytes.size(); i++) {
-                memBytes.put(start + i, bytes.get(i) & 0xFF);
-            }
-            appendBytesListing(start, bytes, line, firstOver);
-        }
-    }
-
-    protected final void appendListing(final int addr, final @NotNull SourceLine line) {
-        lstLines.add(formatLstRow(addr, "", line));
-    }
-
     private void appendReserveListing(final int addr, final int len, final @NotNull SourceLine line) {
         lstLines.add(formatLstRow(addr, "(рез " + hex16(len) + ')', line));
     }
@@ -476,13 +791,18 @@ abstract class AbstractAsm {
                     }
                     tail.append(String.format("%02X", bytes.get(i) & 0xFF));
                 }
-                lstLines.add(String.format("      %-23s %5d", tail, line.lineNumber));
+                lstLines.add(String.format("      %-23s %5s", tail, lstLineNumber(line)));
             }
         } else {
             lstLines.add(formatLstRow(addr, full, line) + note);
         }
     }
 
+    /**
+     * Регистрирует метку или имя EQU. В раундах разрешения зависимостей
+     * значение может уточняться — символ перезаписывается молча; строгий
+     * проход считает расхождение значений повтором имени.
+     */
     private void registerSymbol(final @NotNull String name, final int val, final int lineNo) {
         final Integer old = symTable.get(name);
         if ((old != null) && !strictMode && (old != val)) {
@@ -495,6 +815,11 @@ abstract class AbstractAsm {
         symTable.put(name, val);
     }
 
+    /**
+     * Собирает непрерывный бинарный образ от младшего занятого адреса до старшего.
+     * Резервы DS оставляют нулевые байты на месте; дыры между блоками дают
+     * диагностику, но сборке не мешают.
+     */
     private byte[] packBinary() {
         if (memBytes.isEmpty() && dsZones.isEmpty()) {
             diagList.add("образ не заполнялся");
@@ -552,51 +877,6 @@ abstract class AbstractAsm {
         return blob;
     }
 
-    protected final void checkOperandCount(final @NotNull SourceLine line, final int expected) {
-        if (line.operands.size() != expected) {
-            throw new AsmError(
-                    line.lineNumber,
-                    line.instruction + ": требует " + expected + " операнд(ов), есть " + line.operands.size());
-        }
-    }
-
-    protected final int evalExpr(final @NotNull String expr, final int lineNo) {
-        unresolvedRef = false;
-        return new ExprParser(expr, lineNo, curAddr).eval();
-    }
-
-    protected final int evalByte(final @NotNull String expr, final int lineNo) {
-        final int val = evalExpr(expr, lineNo);
-        if ((val < -128) || (val > 255)) {
-            throw new AsmError(lineNo, val + " не байт");
-        }
-        return val & 0xFF;
-    }
-
-    protected final int evalWord(final @NotNull String expr, final int lineNo) {
-        final int val = evalExpr(expr, lineNo);
-        if ((val < -32768) || (val > 0xFFFF)) {
-            throw new AsmError(lineNo, val + " не слово");
-        }
-        return val & 0xFFFF;
-    }
-
-    protected final int evalAddress(final @NotNull String expr, final int lineNo) {
-        final int val = evalExpr(expr, lineNo);
-        if ((val < 0) || (val > 0xFFFF)) {
-            throw new AsmError(lineNo, "адрес " + hex16(val) + " некорректен");
-        }
-        return val;
-    }
-
-    protected final int evalNonNeg(final @NotNull String expr, final int lineNo, final @NotNull String tag) {
-        final int val = evalExpr(expr, lineNo);
-        if ((val < 0) || (val > 0x10000)) {
-            throw new AsmError(lineNo, tag + ": некорректный размер " + val);
-        }
-        return val;
-    }
-
     private final class ExprParser {
         private final String rawExpr ;
         private final int    lineNo  ;
@@ -624,11 +904,38 @@ abstract class AbstractAsm {
         }
 
         int eval() {
-            final int res = parseOr();
+            final int res = parseCompare();
             if (pos < tokens.size()) {
                 throw new AsmError(lineNo, "мусор в конце выражения '" + rawExpr + "'");
             }
             return res;
+        }
+
+        /** Сравнения eq/ne/lt/le/gt/ge — операторы-слова с самым низким приоритетом; результат −1/0. */
+        private int parseCompare() {
+            int v = parseOr();
+            while (pos < tokens.size()) {
+                if (matchOp(OP_EQ)) {
+                    v = (v == parseOr()) ? -1 : 0;
+                } else if (matchOp(OP_NE)) {
+                    v = (v != parseOr()) ? -1 : 0;
+                } else if (matchOp(OP_LT)) {
+                    final int r = parseOr();
+                    v = (v <  r) ? -1 : 0;
+                } else if (matchOp(OP_LE)) {
+                    final int r = parseOr();
+                    v = (v <= r) ? -1 : 0;
+                } else if (matchOp(OP_GT)) {
+                    final int r = parseOr();
+                    v = (v >  r) ? -1 : 0;
+                } else if (matchOp(OP_GE)) {
+                    final int r = parseOr();
+                    v = (v >= r) ? -1 : 0;
+                } else {
+                    return v;
+                }
+            }
+            return v;
         }
 
         private void tokenize() {
@@ -702,12 +1009,7 @@ abstract class AbstractAsm {
                 return parseIntRadix(w, 10, w);
             }
             final String up = w.toUpperCase(Locale.ROOT);
-            if (   "AND" .equals(up)
-                || "OR"  .equals(up)
-                || "XOR" .equals(up)
-                || "MOD" .equals(up)
-                || "LOW" .equals(up)
-                || "HIGH".equals(up)) {
+            if (OPERATOR_WORDS.contains(up)) {
                 return up;
             }
             final Integer val = symTable.get(w);
@@ -751,7 +1053,7 @@ abstract class AbstractAsm {
 
         private int parseOr() {
             int v = parseXor();
-            while (matchOp("OR")) {
+            while (matchOp(OP_OR)) {
                 v |= parseXor();
             }
             return v;
@@ -759,7 +1061,7 @@ abstract class AbstractAsm {
 
         private int parseXor() {
             int v = parseAnd();
-            while (matchOp("XOR")) {
+            while (matchOp(OP_XOR)) {
                 v ^= parseAnd();
             }
             return v;
@@ -767,7 +1069,7 @@ abstract class AbstractAsm {
 
         private int parseAnd() {
             int v = parseAdd();
-            while (matchOp("AND")) {
+            while (matchOp(OP_AND)) {
                 v &= parseAdd();
             }
             return v;
@@ -801,7 +1103,7 @@ abstract class AbstractAsm {
                         throw new AsmError(lineNo, "переполнение при делении в '" + rawExpr + "'");
                     }
                     v /= d;
-                } else if (matchOp("MOD")) {
+                } else if (matchOp(OP_MOD)) {
                     final int d = parseUnary();
                     if (d == 0) {
                         throw new AsmError(lineNo, "деление на ноль в '" + rawExpr + "'");
@@ -821,10 +1123,10 @@ abstract class AbstractAsm {
             if (matchOp("+")) {
                 return parseUnary();
             }
-            if (matchOp("LOW")) {
+            if (matchOp(OP_LOW)) {
                 return parseUnary() & 0xFF;
             }
-            if (matchOp("HIGH")) {
+            if (matchOp(OP_HIGH)) {
                 return (parseUnary() >> 8) & 0xFF;
             }
             return parsePrimary();

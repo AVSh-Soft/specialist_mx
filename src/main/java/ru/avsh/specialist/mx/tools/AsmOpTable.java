@@ -3,6 +3,7 @@ package ru.avsh.specialist.mx.tools;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -16,6 +17,21 @@ import java.util.Map;
  * @author AVSh
  */
 public final class AsmOpTable {
+    /**
+     * Имена регистров и пар i8080: ключи разбора операндов в {@link Asm8080}.
+     * Общий дом с таблицей команд исключает расхождение написания.
+     */
+    static final String REG_B   = "B";
+    static final String REG_C   = "C";
+    static final String REG_D   = "D";
+    static final String REG_E   = "E";
+    static final String REG_H   = "H";
+    static final String REG_L   = "L";
+    static final String REG_M   = "M";
+    static final String REG_A   = "A";
+    static final String REG_SP  = "SP";
+    static final String REG_PSW = "PSW";
+
     private static final     String[]    CONDS = {"NZ", "Z", "NC", "C", "PO", "PE", "P", "M"};
     private static final Map<String, Op> TABLE = new HashMap<>();
 
@@ -95,7 +111,7 @@ public final class AsmOpTable {
      */
     @Nullable
     static Op get(final @Nullable String mnemonic) {
-        return (mnemonic == null) || mnemonic.isEmpty() ? null : TABLE.get(mnemonic.toUpperCase());
+        return (mnemonic == null) || mnemonic.isEmpty() ? null : TABLE.get(mnemonic.toUpperCase(Locale.ROOT));
     }
 
     /**
@@ -106,7 +122,7 @@ public final class AsmOpTable {
      * @return true = слово занято командой/директивой, меткой быть не может
      */
     static boolean isReservedWord(final @Nullable String word) {
-        return (word != null) && !word.isEmpty() && TABLE.containsKey(word.toUpperCase());
+        return (word != null) && !word.isEmpty() && TABLE.containsKey(word.toUpperCase(Locale.ROOT));
     }
 
     /** Формы операндов команд процессора i8080. */

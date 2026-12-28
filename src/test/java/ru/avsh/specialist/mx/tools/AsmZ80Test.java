@@ -332,9 +332,16 @@ class AsmZ80Test {
 
     @Test
     void test_reserved_register_names() {
-        assertTrue(errorsOf("A: NOP").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+        // метка с двоеточием может совпадать с мнемоникой или регистром
+        // (корпус zexall.mac метит секции daa:, neg:, rld:)
+        expectBytes("00", "A: NOP");
+        expectBytes("00", "LD:NOP");
+        // колоночная метка без двоеточия — прежний полный запрет
         assertTrue(errorsOf("B EQU 5").stream().anyMatch(s -> s.contains("неизвестная команда 'B'")));
-        assertTrue(errorsOf("LD:NOP").stream().anyMatch(s -> s.contains("зарезервированное имя")));
+        // операторы выражений и слова макро-диалекта запрещены и с двоеточием
+        assertTrue(errorsOf("NE:NOP").stream().anyMatch(s -> s.contains("зарезервированное имя 'NE'")));
+        assertTrue(errorsOf("AND: NOP").stream().anyMatch(s -> s.contains("зарезервированное имя 'AND'")));
+        assertTrue(errorsOf("REPT:NOP").stream().anyMatch(s -> s.contains("зарезервированное имя 'REPT'")));
         // регистры в операндах работают, включая двойную роль C
         expectBytes("49", "LD C,C");
         expectBytes("DC 34 12", "CALL C,1234h");

@@ -216,6 +216,9 @@
                                      без этого ключа помечена как restricted method -->
                                 <opts>
                                     <opt>--enable-native-access=ALL-UNNAMED</opt>
+                                    <!-- Для латентно-чувствительного цикла эмулятора
+                                         ParallelGC дешевле дефолтного с 9-й Java G1 -->
+                                    <opt>-XX:+UseParallelGC</opt>
                                 </opts>
                             </jre>
                             <messages>

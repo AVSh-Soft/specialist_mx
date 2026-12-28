@@ -36,7 +36,7 @@ public final class ClockSpeedGenerator implements Runnable {
      * Конструктор.
      */
     public ClockSpeedGenerator(int clockSpeed) {
-        fMutex           = new Object    ();
+        fMutex           = new Object();
         fClockedUnits    = new CopyOnWriteArrayList<>();
         fObserverUnits   = new CopyOnWriteArrayList<>();
         fIntervalTracker = new RobustIntervalTracker(1000);
@@ -83,9 +83,14 @@ public final class ClockSpeedGenerator implements Runnable {
                 // Выполняем заданное количество тактов генератора без задержек
                 synchronized (this) {
                     final long end = fCyclesCounter + CYCLES;
+                    // Снимок списка делается раз на пульс: enhanced-for по
+                    // CopyOnWriteArrayList создавал бы новый итератор на каждый такт.
+                    // Мутации списка (addClockedUnit/setActiveCpu) синхронизированы
+                    // на этом же мониторе, поэтому снимок здесь согласован
+                    final ClockedUnit[] units = fClockedUnits.toArray(new ClockedUnit[0]);
                     for (; !fPauseFlag && (fCyclesCounter < end); fCyclesCounter++) {
                         // Выполняем один такт у тактируемых устройств
-                        for (final ClockedUnit fClockedUnit : fClockedUnits) {
+                        for (final ClockedUnit fClockedUnit : units) {
                             fClockedUnit.cycle();
                         }
                     }
