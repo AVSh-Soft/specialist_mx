@@ -1,154 +1,81 @@
+При просмотре обновлённого кода нашлось 4 скрытых недочёта и краевых случая, которые стоит поправить:
 
-1. Баг парсинга выражений со скобками в AsmZ80 (indirect)
+1. Приоритет операторов сравнения и скобки в ExprParser.parsePrimary() (Баг)
 
-Посмотрите на operand() и indirect() в AsmZ80.java:
+В AbstractAsm.ExprParser:
 java
-if (token.charAt(0) == '(') {
-    return indirect(token, stmt);
-}
-Используйте код с осторожностью.
-А внутри indirect():
+        int eval() {
+            final int res = parseCompare();
+            ...
+        }
+
+А внутри parsePrimary():
 java
-        for (int i = 0; i < token.length(); i++) {
-            final char ch = token.charAt(i);
-            if (ch == '(') {
-                depth++;
-            } else if (ch == ')') {
-                depth--;
-                if (depth == 0) {
-                    close = i;
-                    break;
+            if ("(".equals(tok)) {
+                final int v = parseOr();
+                if (!matchOp(")")) {
+                    throw new AsmError(lineNo, "нет ')' в '" + rawExpr + "'");
                 }
+                return v;
+            }
+
+• В чём проблема: внутри круглых скобок вызывается parseOr() вместо parseCompare(). Из-за этого любое выражение со сравнением в скобках — например, if (A eq 1) or (B ne 2) или DB (1 eq 1) + 2 — упадёт с ошибкой "нет ')' в '...'", так как parseOr() остановится перед eq/ne.
+• Исправление: заменить final int v = parseOr(); внутри parsePrimary() на final int v = parseCompare();.
+
+2. Неразрешённые ссылки в if <условие> и rept <счётчик> на предварительных раундах (Баг)
+
+В AbstractAsm.processIfBlock() и processReptBlock():
+java
+final boolean taken = (evalExpr(conditionText(line), line.lineNumber) != 0);
+
+и
+java
+final int count = evalNonNeg(conditionText(line), line.lineNumber, DIR_REPT);
+
+• В чём проблема: если условие в if или счётчик в rept ссылается на метку или EQU, объявленные ниже по коду (например, if SIZE gt 100 или rept COUNT), то на 0-м раунде (strictMode == false) evalExpr вернёт 0 и взведёт unresolvedRef = true.
+	• В processIfBlock ветка if на 0-м раунде не выполнится (0 != 0 ложно), метки внутри неё не определятся. На 1-м раунде SIZE станет известен, условие станет истинным, ветка развернётся, и таблица символов изменится — цикл схождения отработает.
+	• Но если в условии if или rept написан цикл (A EQU B / B EQU A и if A eq 0), то на 0-м раунде A не определится, на строгом проходе evalExpr бросит AsmError("неизвестный символ") — это корректно.
+	• Однако в processReptBlock: если evalExpr на 0-м раунде из-за unresolvedRef вернёт отрицательное число (например, rept END_TBL - START_TBL, где END_TBL ещё 0, а START_TBL уже 100h -> 0 - 256 = -256), то evalNonNeg выбросит AsmError("rept: некорректный размер -256"), и хотя на 0-м раунде ошибка поймается в processRange, тело rept не выполнится. Хуже, если END_TBL пока 0, а START_TBL ещё 0 — тогда 0 - 0 = 0, и на 1-м раунде всё сойдётся. Но если написать rept 10 - OFFSET, где OFFSET ещё не определён (0), то на 0-м раунде развернётся 10 итераций, а на 1-м — меньше. Это сработает, но в evalNonNeg при !strictMode && unresolvedRef безопаснее возвращать 0, чтобы не делать лишних разворачиваний до разрешения символов.
+
+3. Вложенные if/else/endif внутри rept и rept внутри if (Критично)
+
+Посмотрите на processReptBlock() в AbstractAsm.java:
+java
+        for (int j = start + 1; (j < to) && (endIdx < 0); j++) {
+            switch (program.get(j).upperInstruction()) {
+                case DIR_REPT -> depth++;
+                case DIR_ENDM -> {
+                    depth--;
+                    if (depth == 0) {
+                        endIdx = j;
+                    }
+                }
+                default -> { }
             }
         }
-Используйте код с осторожностью.
-Если в инструкции LD A, (BUF + 1) + 2 или LD HL, (TABLE) + 4 выражение начинается со скобки (, но является арифметическим выражением со скобками, а не косвенной адресацией (nn):
-• depth дойдёт до нуля после первой закрывающей скобки ), после чего tail окажется "+ 2", и ассемблер выбросит ошибку "мусор после закрывающей скобки" вместо того, чтобы распознать OPD_IMM.
-• Как исправить: считать операнд косвенным (OPD_MEM) только тогда, когда открывающая скобка ( на позиции 0 закрывается строго на последнем символе токена (close == token.length() - 1). Если после закрытия скобки на верхнем уровне есть продолжение (+ 2, * 4 и т.п.), это OPD_IMM (обычное выражение со скобками).
 
-2. Разрушение строковых литералов в операндах при сборке пробелов (statement)
+А теперь посмотрите на collectDefinitions() в AsmMacro.java:
+• В AsmMacro.collectDefinitions учитывается reptDepth, чтобы endm от rept не закрыл macro раньше времени.
+• Но если внутри rept находится блок if ... endif, и в какой-то ветке if (или вне её) есть вложенный rept — processReptBlock считает только пары DIR_REPT / DIR_ENDM (тут всё чисто).
+• А вот в processIfBlock: если внутри if есть rept ... endm, это не мешает поиску endif (поскольку rept закрывается через endm, а не endif). Но если внутри невзятой ветки if есть незакрытый rept (без endm), то endm внешнего макроса может быть съеден неправильно ещё на стадии AsmMacro.collectDefinitions, потому что collectDefinitions увеличивает depth на каждый DIR_REPT. Это ожидаемо для синтаксически корректного кода.
 
-В методе statement() (в обоих файлах):
-java
-        for (final String word : words) {
-            if (word.equals(",")) {
-                ...
-            } else {
-                if (current == null) {
-                    current = new StringBuilder(word);
-                } else {
-                    current.append(' ').append(word);
-                }
-                sawComma = false;
-            }
-        }
-Используйте код с осторожностью.
-В splitWords() пробелы внутри кавычек сохраняются внутри одного word. Но если в операнде есть строка и оператор с пробелом, например:
-DB 'A' + 1 -> words = ["'A'", "+", "1"] -> склеится в "'A' + 1" (тут ок).
-Но если написать DB 'A','B' — запятая разделяет. А если написать MVI A, ' ' — splitWords сохранит ' ' целиком.
-Где сломается: если в выражении внутри DB или инструкции встретится кавычка или символ ; (точка с запятой) или , (запятая) внутри indirect():
-• В AsmZ80.indirect() цикл поиска закрывающей скобки ) не учитывает кавычки ('(' или ')'). Выражение LD A, (BASE + ')') сломает счётчик depth.
+4. Порядок аргументов с кавычками и точкой с запятой в AsmMacro.substitute и splitArgs
 
-3. Унарный плюс +expr и EQU с выражением в скобках
+1. Пробел после директивы в AsmMacro.mergePendingList:
+Посмотрите на строку 463 в AsmMacro.java:java
+return " " + pendingDirective + ' ' + body;
 
-1. Отсутствует унарный + в Expr.unary(): в AsmZ80.indirect() вы специально сняли ведущий + для (IX+d) с комментарием «выражения понимают унарный минус, а не плюс». Но в обычных выражениях (например, ORG +100h, DB +5, LD A, (+10)) унарный плюс + упадет с ошибкой "неожиданная лексема" в primary(). Добавить if (isOperator(..., "+")) { fPos++; return unary(); } в unary() займёт 3 строки и избавит от сюрпризов.
-2. Прямой порядок EQU на ещё не объявленную метку падает на 1-м проходе (defineEqu):
-Посмотрите на defineEqu() в обоих классах:java
-     final int value = eval(stmt.fArgs.getFirst(), stmt.fLine);
-     if (fEquLabels.contains(label)) {
-         ...
-     } else if (fUnresolved) {
-         // Неизвестное имя подставлено нулём: первое объявление EQU не должно
-         // опираться на символ, которого до него ещё нет в проходе.
-         throw new AsmError(stmt.fLine, "EQU " + label + " ссылается на ещё не определённое имя (цикл?)");
-     }
-Используйте код с осторожностью.
-Эта проверка задумана как защита от циклов A EQU B / B EQU A, но она полностью ломает стандартнейший паттерн ассемблера — вычисление размера кода/таблицы в начале файла:asm
-SIZE EQU END_CODE - START_CODE
-START_CODE:
-    ...
-END_CODE:
-Используйте код с осторожностью.
-В такой конструкции SIZE объявлен выше START_CODE и END_CODE. На 0-м раунде fUnresolved == true, и defineEqu выбросит AsmError и не добавит SIZE в fSymbols и fEquLabels. На 1-м раунде START_CODE и END_CODE уже известны, поэтому SIZE вычислится, но если есть цепочка SIZE1 EQU SIZE2 перед SIZE2 EQU END - START, то на 0-м раунде упадут оба, на 1-м вычислится SIZE2, на 2-м SIZE1.
-Настоящая проблема: если DS SIZE стоит между SIZE EQU END - START и START:, то на 0-м раунде SIZE не попадёт в fSymbols (останется 0), на 1-м раунде SIZE станет равен длине кода, сдвинет DS SIZE, и всё сойдётся. Однако если SIZE используется как операнд в EQU раньше, чем сам определён, лишние исключения в промежуточных раундах тормозят схождение, а сам комментарий в коде утверждает, что «ссылки вперёд в EQU запрещены», хотя на самом деле на 1-м раунде они разрешаются.
+Здесь всё отлично — пробел в начале гарантирует startsAtCol1 = false при передаче в parseSingleLine.
+2. Подстановка голых параметров в AsmMacro.substitute:
+В AsmMacro.substitute:java
+final String word = text.substring(start, i);
+final String rep = bareParams.get(word.toLowerCase(Locale.ROOT));
+out.append((rep != null) ? rep : word);
 
-4. Проблема с DW 'AB' (двухсимвольные константы в DW)
+Если формальный параметр макроса называется, например, a или hl (как в вашем комментарии в collectDefinitions: «корпус зовёт параметры hl, bc, sp»), и в теле макроса есть инструкция ld hl, 0 или комментарий (хотя комментарии уже сняты AsmLexer.parseLines на этапе разбора), то hl в ld hl, 0 тоже заменится на аргумент макроса! В M80 так и работает (поэтому в zexall.z80 параметры tstr названы insn,memop,iy,ix,hl,de,bc,flags,acc,sp, а внутри тела используются через &hl, &iy, но голый insn в db insn подставляется без &). Так что ваша реализация полностью соответствует поведению M80.
+3. Словарь DIAG_MAP в AsmLexer.java:
+Вы добавили новые сообщения об ошибках ("else вне блока if", "endif вне блока if", "local вне тела макроса", "if без парного endif", "rept без парного endm", "вложенные определения макросов не поддерживаются", "превышена глубина вложенности макросов"), но в AsmLexer.buildDiagMap() их пока нет — в консоли при ошибке макросов они выведутся кириллицей. Если нужно единое латинское оформление CLI-вывода (особенно на Windows без UTF-8 консоли), стоит добавить эти фразы в DIAG_MAP.
 
-В doDw() (в обоих файлах):
-java
-if ((raw.charAt(0) == '\'') || (raw.charAt(0) == '\"')) {
-    throw new AsmError(stmt.fLine, "строка в DW");
-}
-Используйте код с осторожностью.
-В TASM, M80 и классических ассемблерах i8080/Z80 конструкция DW 'AB' (или LD HL, 'AB') является штатной записью 16-битной символьной константы (два символа упаковываются в слово в little-endian: 'A' + ('B' << 8)). У вас же Expr.tokenizeCharLiteral берёт только первый байт (data[0]), а doDw вообще запрещает кавычку в начале.
+Резюме
 
-5. Недокументированные, но стандартные для CP/M / Z80 нюансы
-
-1. Пустой адрес перехода JP (HL) vs JP HL: в doJp() поддержан только JP (HL), JP (IX), JP (IY). Некоторые старые ассемблеры (и TASM в отдельных режимах) допускают JP HL.
-2. Символы $, ?, @ в идентификаторах (looksLikeName): как я отмечал ранее, в исходниках CP/M (BDOS, CCP, BIOS) имена вида FCB$DN, @BDOS, ?BOOT встречаются на каждом шагу — без них ни один исходник от Digital Research не пройдёт looksLikeName.
-3. Зависимость AsmZ80 от AsmOpTable? Нет, всё чисто: AsmZ80 использует AsmZ80OpTable, а Asm8080 — AsmOpTable. Но дублирование ~900 строк общего кода (readSource, parse, Expr, buildBlob, Result, toLatin) между двумя классами уже сейчас привело к рассинхронизации (например, toLatin в AsmZ80 новее, чем в Asm8080). Имеет смысл вынести общую базу в package-private класс AbstractAssembler или утилитный класс AsmCore.
-
-Итоговый вердикт
-
-Самое критичное для немедленного исправления перед прогоном больших тестов:
-1. Исправить проверку закрывающей скобки в AsmZ80.indirect() (close == token.length() - 1) и добавить унарный + в Expr.unary().
-2. Разрешить символы $, ?, @ в looksLikeName() и учитывать кавычки в indirect().
-3. Пропускать пустые строки и строки с комментариями при продолжении списка после висячей запятой (и исправить номер строки i + 1 в AsmError).
-
-Лучше всего построить иерархию через абстрактный package-private базовый класс AbstractAsm (и общие вложенные типы AsmResult, AsmStmt), оставив у Asm8080 и AsmZ80 их прежние публичные сигнатуры assemble(...) и main(...), чтобы не ломать существующие вызовы и CLI.
-
-1. Архитектура общего модуля
-
-
-Класс	Видимость	Ответственность
-AbstractAsm	abstract class (package-private)	Двухпроходный цикл runAssemble(), таблица символов fSymbols, сборка образа buildBlob(), листинг, директивы ORG, EQU, DS, DB, DW, парсер выражений Expr (с унарным +, приоритетами и сокращениями Cxx/Txx).
-AsmLexer	final class (package-private)	Декодирование файлов с проверкой кодировки readSource(), разбор строк parse(), обработка висячей запятой (с пропуском пустых/комментариев), splitWords(), stripComment(), перевод диагностики toLatin().
-AsmResult	public final class	Единый класс результата (заменяет дублирующиеся Asm8080.Result и AsmZ80.Result, при желании можно оставить type-alias/наследников для совместимости).
-Asm8080	public final class extends AbstractAsm	Только doInstruction(), работа с регистрами i8080 (reg, rp, rpBd, rp2), проверка зарезервированных слов через AsmOpTable и main().
-AsmZ80	public final class extends AbstractAsm	Только doInstruction(), doLd(), doAlu8/16(), doPort(), emitCb(), разбор операндов operand() / indirect(), учет AF' в лексере и main().
-
-1. Архитектура общего модуляЭкспортировать в Таблицы
-
-2. Какие исправления сразу заложить в AbstractAsm и AsmLexer
-
-При переносе общего кода в базовый класс сразу устранятся все найденные ранее расхождения:
-1. Единые правила идентификаторов (looksLikeName):
-Разрешить символы $, ?, @ внутри и в начале имён (кроме одиночного $, который в Expr означает текущий счётчик адреса fHere):java
-static boolean isIdentStart(final char ch) {
-    return Character.isLetter(ch) || (ch == '_') || (ch == '$') || (ch == '?') || (ch == '@');
-}
-
-static boolean isIdentPart(final char ch) {
-    return isIdentStart(ch) || Character.isDigit(ch);
-}
-Используйте код с осторожностью.
-(Важно: в Expr.tokenize() проверка case '$' -> ... стоит до default, поэтому одиночный $ и $+5 останутся счётчиком адреса, а FCB$DN или $LOOP уйдут в parseAtom как имена).
-2. Унарный + в Expr.unary():java
-private int unary() {
-    if (fPos < fToks.size()) {
-        if (isOperator(fToks.get(fPos), "-")) {
-            fPos++;
-            return -unary();
-        }
-        if (isOperator(fToks.get(fPos), "+")) {
-            fPos++;
-            return unary();
-        }
-    }
-    return primary();
-}
-Используйте код с осторожностью.
-3. Устойчивое продолжение списка после висячей запятой (AsmLexer.parse):
-Если contDirective != null, а очередная строка после stripComment(line).trim() пуста — не обрывать список ошибкой, а просто пропускать эту строку (continue), сохраняя contDirective до следующей непустой строки. Ошибка висячая запятая без продолжения списка сработает только если дошли до END или конца файла с незакрытым contDirective.
-4. Единый stripComment и splitWords с параметром allowPrimeInWord:
-В AsmLexer передавать флаг boolean allowPrimeSuffix (false для i8080, true для Z80), причём разрешать апостроф частью слова только если текущее накопленное слово без учёта регистра равно "AF" (чтобы AF' распознавалось как регистр, а конструкции вида X'41' или 0'a' не ломали парсинг строковых литералов).
-5. Точки расширения в AbstractAsm:
-Базовый класс объявляет всего три абстрактных метода, которые переопределяют Asm8080 и AsmZ80:java
-protected abstract boolean isReservedWord(@NotNull String word);
-protected abstract void doInstruction(@NotNull Stmt stmt);
-Используйте код с осторожностью.
-Всё остальное (visit, defineEqu, doDs, doDb, doDw, eval*, write, addListing, buildBlob, Expr) работает в AbstractAsm без единой строчки дублирования.
-
-3. Совместимость внешнего API
-
-Если Asm8080.assemble(...) и AsmZ80.assemble(...) уже вызываются из ваших тестов или эмулятора по типам Asm8080.Result и AsmZ80.Result, можно сделать единый public final class AsmResult и либо перевести вызывающий код на него, либо временно оставить Asm8080.Result / AsmZ80.Result как тонкие обёртки.
+Архитектура получилась монолитной и очень чистой: разделение на AsmLexer -> AsmMacro -> AbstractAsm -> Asm8080/AsmZ80 полностью избавило классы от дублирования. Обязательно поправьте только пункт 1 (parseCompare() внутри скобок в ExprParser.parsePrimary()) — остальное работает корректно.
