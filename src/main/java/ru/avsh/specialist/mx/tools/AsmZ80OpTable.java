@@ -2,10 +2,7 @@ package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 /**
  * Таблица кодирования команд процессора Zilog NMOS Z80.
@@ -21,6 +18,43 @@ import java.util.Set;
  * @author AVSh
  */
 public final class AsmZ80OpTable {
+    /**
+     * Имена регистров, пар, условий и ячеек Z80: ключи разбора операндов в {@link AsmZ80}.
+     * Общий дом с таблицей команд исключает расхождение написания.
+     */
+    static final String REG_B = "B";
+    static final String REG_C = "C";
+    static final String REG_D = "D";
+    static final String REG_E = "E";
+    static final String REG_H = "H";
+    static final String REG_L = "L";
+    static final String REG_A = "A";
+    static final String REG_I = "I";
+    static final String REG_R = "R";
+
+    static final String REG_BC       = "BC";
+    static final String REG_DE       = "DE";
+    static final String REG_HL       = "HL";
+    static final String REG_SP       = "SP";
+    static final String REG_IX       = "IX";
+    static final String REG_IY       = "IY";
+    static final String REG_AF       = "AF";
+    static final String REG_AF_PRIME = "AF'";
+
+    static final String COND_NZ = "NZ";
+    static final String COND_Z  = "Z" ;
+    static final String COND_NC = "NC";
+    static final String COND_PO = "PO";
+    static final String COND_PE = "PE";
+    static final String COND_P  = "P" ;
+    static final String COND_M  = "M" ;
+
+    /** Мнемоники, упоминаемые вне таблицы (диагностика разбора операндов). */
+    static final String MN_LD   = "LD";
+    static final String MN_JP   = "JP";
+    static final String MN_JR   = "JR";
+    static final String MN_IN   = "IN";
+
     private static final int PREFIX_NONE = 0x00;
     private static final int PREFIX_CB   = 0xCB;
     private static final int PREFIX_ED   = 0xED;
@@ -64,18 +98,18 @@ public final class AsmZ80OpTable {
         put("INC", Form.INC_DEC, PREFIX_NONE, 0x04);
         put("DEC", Form.INC_DEC, PREFIX_NONE, 0x05);
 
-        put("LD"  , Form.LD      , PREFIX_NONE, 0x00);
+        put(MN_LD  , Form.LD      , PREFIX_NONE, 0x00);
         put("PUSH", Form.PUSH_POP, PREFIX_NONE, 0xC5);
         put("POP" , Form.PUSH_POP, PREFIX_NONE, 0xC1);
         put("EX"  , Form.EX      , PREFIX_NONE, 0x00);
 
         put("RET" , Form.RET_CC, PREFIX_NONE, 0xC9);
-        put("JP"  , Form.JP    , PREFIX_NONE, 0xC3);
-        put("JR"  , Form.REL   , PREFIX_NONE, 0x18);
+        put(MN_JP  , Form.JP    , PREFIX_NONE, 0xC3);
+        put(MN_JR  , Form.REL   , PREFIX_NONE, 0x18);
         put("DJNZ", Form.REL   , PREFIX_NONE, 0x10);
         put("CALL", Form.CALL  , PREFIX_NONE, 0xCD);
         put("RST" , Form.RST   , PREFIX_NONE, 0xC7);
-        put("IN"  , Form.PORT  , PREFIX_NONE, 0xDB);
+        put(MN_IN  , Form.PORT  , PREFIX_NONE, 0xDB);
         put("OUT" , Form.PORT  , PREFIX_NONE, 0xD3);
 
         // CB-набор: сдвиги и битовые операции
@@ -114,10 +148,9 @@ public final class AsmZ80OpTable {
         put("INDR", Form.NONE, PREFIX_ED, 0xBA);
         put("OTDR", Form.NONE, PREFIX_ED, 0xBB);
 
-        for (final String word : ("A B C D E H L F I R BC DE HL SP AF IX IY "
-                + "IXH IXL IYH IYL NZ Z NC PO PE P M").split(" ")) {
-            RESERVED_WORDS.add(word);
-        }
+        RESERVED_WORDS.addAll(
+                Arrays.asList(("A B C D E H L F I R BC DE HL SP AF IX IY IXH IXL IYH IYL NZ Z NC PO PE P M")
+                        .split(" ")));
     }
 
     private AsmZ80OpTable() {
@@ -137,7 +170,7 @@ public final class AsmZ80OpTable {
      */
     @Nullable
     static Op get(final @Nullable String mnemonic) {
-        return (mnemonic == null) || mnemonic.isEmpty() ? null : TABLE.get(mnemonic.toUpperCase());
+        return (mnemonic == null) || mnemonic.isEmpty() ? null : TABLE.get(mnemonic.toUpperCase(Locale.ROOT));
     }
 
     /**
@@ -149,8 +182,8 @@ public final class AsmZ80OpTable {
      * @return true = слово занято командой/директивой/регистром, меткой быть не может
      */
     static boolean isReservedWord(final @Nullable String word) {
-        return (word != null) && !word.isEmpty()
-               && (TABLE.containsKey(word.toUpperCase()) || RESERVED_WORDS.contains(word.toUpperCase()));
+        final String upper = (word == null) ? "" : word.toUpperCase(Locale.ROOT);
+        return !upper.isEmpty() && (TABLE.containsKey(upper) || RESERVED_WORDS.contains(upper));
     }
 
     /** Формы операндов команд Z80. */
@@ -187,16 +220,9 @@ public final class AsmZ80OpTable {
         IM
     }
 
-    /** Запись таблицы: форма операндов, префикс и базовый байт кода. */
-    static final class Op {
-        final Form fForm;
-        final  int fPrefix;
-        final  int fBase;
-
-        Op(final Form form, final int prefix, final int base) {
-            fForm   = form  ;
-            fPrefix = prefix;
-            fBase   = base  ;
-        }
+    /**
+     * Запись таблицы: форма операндов, префикс и базовый байт кода.
+     */
+    record Op(Form fForm, int fPrefix, int fBase) {
     }
 }

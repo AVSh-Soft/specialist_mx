@@ -1,0 +1,81 @@
+При просмотре обновлённого кода нашлось 4 скрытых недочёта и краевых случая, которые стоит поправить:
+
+1. Приоритет операторов сравнения и скобки в ExprParser.parsePrimary() (Баг)
+
+В AbstractAsm.ExprParser:
+java
+        int eval() {
+            final int res = parseCompare();
+            ...
+        }
+
+А внутри parsePrimary():
+java
+            if ("(".equals(tok)) {
+                final int v = parseOr();
+                if (!matchOp(")")) {
+                    throw new AsmError(lineNo, "нет ')' в '" + rawExpr + "'");
+                }
+                return v;
+            }
+
+• В чём проблема: внутри круглых скобок вызывается parseOr() вместо parseCompare(). Из-за этого любое выражение со сравнением в скобках — например, if (A eq 1) or (B ne 2) или DB (1 eq 1) + 2 — упадёт с ошибкой "нет ')' в '...'", так как parseOr() остановится перед eq/ne.
+• Исправление: заменить final int v = parseOr(); внутри parsePrimary() на final int v = parseCompare();.
+
+2. Неразрешённые ссылки в if <условие> и rept <счётчик> на предварительных раундах (Баг)
+
+В AbstractAsm.processIfBlock() и processReptBlock():
+java
+final boolean taken = (evalExpr(conditionText(line), line.lineNumber) != 0);
+
+и
+java
+final int count = evalNonNeg(conditionText(line), line.lineNumber, DIR_REPT);
+
+• В чём проблема: если условие в if или счётчик в rept ссылается на метку или EQU, объявленные ниже по коду (например, if SIZE gt 100 или rept COUNT), то на 0-м раунде (strictMode == false) evalExpr вернёт 0 и взведёт unresolvedRef = true.
+	• В processIfBlock ветка if на 0-м раунде не выполнится (0 != 0 ложно), метки внутри неё не определятся. На 1-м раунде SIZE станет известен, условие станет истинным, ветка развернётся, и таблица символов изменится — цикл схождения отработает.
+	• Но если в условии if или rept написан цикл (A EQU B / B EQU A и if A eq 0), то на 0-м раунде A не определится, на строгом проходе evalExpr бросит AsmError("неизвестный символ") — это корректно.
+	• Однако в processReptBlock: если evalExpr на 0-м раунде из-за unresolvedRef вернёт отрицательное число (например, rept END_TBL - START_TBL, где END_TBL ещё 0, а START_TBL уже 100h -> 0 - 256 = -256), то evalNonNeg выбросит AsmError("rept: некорректный размер -256"), и хотя на 0-м раунде ошибка поймается в processRange, тело rept не выполнится. Хуже, если END_TBL пока 0, а START_TBL ещё 0 — тогда 0 - 0 = 0, и на 1-м раунде всё сойдётся. Но если написать rept 10 - OFFSET, где OFFSET ещё не определён (0), то на 0-м раунде развернётся 10 итераций, а на 1-м — меньше. Это сработает, но в evalNonNeg при !strictMode && unresolvedRef безопаснее возвращать 0, чтобы не делать лишних разворачиваний до разрешения символов.
+
+3. Вложенные if/else/endif внутри rept и rept внутри if (Критично)
+
+Посмотрите на processReptBlock() в AbstractAsm.java:
+java
+        for (int j = start + 1; (j < to) && (endIdx < 0); j++) {
+            switch (program.get(j).upperInstruction()) {
+                case DIR_REPT -> depth++;
+                case DIR_ENDM -> {
+                    depth--;
+                    if (depth == 0) {
+                        endIdx = j;
+                    }
+                }
+                default -> { }
+            }
+        }
+
+А теперь посмотрите на collectDefinitions() в AsmMacro.java:
+• В AsmMacro.collectDefinitions учитывается reptDepth, чтобы endm от rept не закрыл macro раньше времени.
+• Но если внутри rept находится блок if ... endif, и в какой-то ветке if (или вне её) есть вложенный rept — processReptBlock считает только пары DIR_REPT / DIR_ENDM (тут всё чисто).
+• А вот в processIfBlock: если внутри if есть rept ... endm, это не мешает поиску endif (поскольку rept закрывается через endm, а не endif). Но если внутри невзятой ветки if есть незакрытый rept (без endm), то endm внешнего макроса может быть съеден неправильно ещё на стадии AsmMacro.collectDefinitions, потому что collectDefinitions увеличивает depth на каждый DIR_REPT. Это ожидаемо для синтаксически корректного кода.
+
+4. Порядок аргументов с кавычками и точкой с запятой в AsmMacro.substitute и splitArgs
+
+1. Пробел после директивы в AsmMacro.mergePendingList:
+Посмотрите на строку 463 в AsmMacro.java:java
+return " " + pendingDirective + ' ' + body;
+
+Здесь всё отлично — пробел в начале гарантирует startsAtCol1 = false при передаче в parseSingleLine.
+2. Подстановка голых параметров в AsmMacro.substitute:
+В AsmMacro.substitute:java
+final String word = text.substring(start, i);
+final String rep = bareParams.get(word.toLowerCase(Locale.ROOT));
+out.append((rep != null) ? rep : word);
+
+Если формальный параметр макроса называется, например, a или hl (как в вашем комментарии в collectDefinitions: «корпус зовёт параметры hl, bc, sp»), и в теле макроса есть инструкция ld hl, 0 или комментарий (хотя комментарии уже сняты AsmLexer.parseLines на этапе разбора), то hl в ld hl, 0 тоже заменится на аргумент макроса! В M80 так и работает (поэтому в zexall.z80 параметры tstr названы insn,memop,iy,ix,hl,de,bc,flags,acc,sp, а внутри тела используются через &hl, &iy, но голый insn в db insn подставляется без &). Так что ваша реализация полностью соответствует поведению M80.
+3. Словарь DIAG_MAP в AsmLexer.java:
+Вы добавили новые сообщения об ошибках ("else вне блока if", "endif вне блока if", "local вне тела макроса", "if без парного endif", "rept без парного endm", "вложенные определения макросов не поддерживаются", "превышена глубина вложенности макросов"), но в AsmLexer.buildDiagMap() их пока нет — в консоли при ошибке макросов они выведутся кириллицей. Если нужно единое латинское оформление CLI-вывода (особенно на Windows без UTF-8 консоли), стоит добавить эти фразы в DIAG_MAP.
+
+Резюме
+
+Архитектура получилась монолитной и очень чистой: разделение на AsmLexer -> AsmMacro -> AbstractAsm -> Asm8080/AsmZ80 полностью избавило классы от дублирования. Обязательно поправьте только пункт 1 (parseCompare() внутри скобок в ExprParser.parsePrimary()) — остальное работает корректно.

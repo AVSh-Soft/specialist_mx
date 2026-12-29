@@ -38,13 +38,18 @@ public final class KeyboardLayoutSelfTest {
 
     /**
      * Проверяет, что нажатие клавиши закрывает все перечисленные клетки по их строкам.
-     *
+     * <p>
      * Клетки, где маска включает бит виртуального Shift (SHIFT_FORCE_ON/OFF), порт отдаёт
      * нулём по строке при любом столбце: сброс бита PB1 неотличим от клетки строки B2,
      * поэтому такие клетки проверяются только по строке, и в списке их несколько.
      */
-    private static void expect(final String title, final boolean st, final KeyCode key, final String text,
-                               final boolean shift, final String... positions) {
+    private static void expect(final String title,
+                               final boolean st,
+                               final KeyCode key,
+                               final String text,
+                               final boolean shift,
+                               final String... positions) {
+
         final KeyboardPort port = freshPort(st);
         port.keyCodeReceiver(shift, KeyCode.SHIFT, "");
         port.keyCodeReceiver(true, key, text);
@@ -77,8 +82,13 @@ public final class KeyboardLayoutSelfTest {
      * Проверяет, что виртуальный Shift не сдвигает клетку: нажатие клавиши не закрывает
      * клетку из списка (это клетки строк, которые в текущей раскладке клавиша не занимает).
      */
-    private static void expectFree(final String title, final boolean st, final KeyCode key, final String text,
-                                   final boolean shift, final String... positions) {
+    private static void expectFree(final String title,
+                                   final boolean st,
+                                   final KeyCode key,
+                                   final String text,
+                                   final boolean shift,
+                                   final String... positions) {
+
         final KeyboardPort port = freshPort(st);
         port.keyCodeReceiver(shift, KeyCode.SHIFT, "");
         port.keyCodeReceiver(true, key, text);
@@ -171,7 +181,7 @@ public final class KeyboardLayoutSelfTest {
     /**
      * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
      */
-    public static void main(final String[] args) {
+    static void main(final String[] args) {
         runChecks();
         System.out.printf("%npassed=%d failed=%d%n", fPassed, fFailed);
         if (fFailed != 0) {

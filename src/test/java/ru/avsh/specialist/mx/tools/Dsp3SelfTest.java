@@ -206,8 +206,8 @@ public final class Dsp3SelfTest {
      * @throws IOException если исходники не читаются
      */
     private static void runChecks(final String @NotNull [] args) throws IOException {
-        final Asm8080.Result boot = assemble(BOOT_SOURCE);
-        final Asm8080.Result body = assemble(BODY_SOURCE);
+        final AsmResult boot = assemble(BOOT_SOURCE);
+        final AsmResult body = assemble(BODY_SOURCE);
         check(boot.isOk(), "загрузчик транслируется без ошибок " + boot.getErrors());
         check(body.isOk(), "тело транслируется без ошибок " + body.getErrors());
         if (!boot.isOk() || !body.isOk()) {
@@ -258,7 +258,7 @@ public final class Dsp3SelfTest {
      * @param args аргументы командной строки (для ключа {@code --snapshot})
      * @throws IOException если исходники не читаются
      */
-    public static void main(final @NotNull String[] args) throws IOException {
+    static void main(final @NotNull String[] args) throws IOException {
         runChecks(args);
         finish();
     }
@@ -279,7 +279,7 @@ public final class Dsp3SelfTest {
      * Проверяет связи загрузчика с телом: размер переносимого тела и его положение
      * в файле. Обе связи нарушаются молча — загрузка обрывается или стартует мусор.
      */
-    private static void checkLayout(final @NotNull Asm8080.Result boot, final @NotNull Asm8080.Result body) {
+    private static void checkLayout(final @NotNull AsmResult boot, final @NotNull AsmResult body) {
         final byte[] bootImage = boot.getImage();
         final byte[] bodyImage = body.getImage();
         final Integer declaredSize = symbol(boot.getSymbols(), SYM_BODY_SIZE);
@@ -299,7 +299,7 @@ public final class Dsp3SelfTest {
      * менять не должно. Проверка байтов, а не текстовая, потому что ложный трамплин
      * наружу не проявляется - тело просто не дописывается до конца.
      */
-    private static void checkTrampolines(final @NotNull Asm8080.Result boot) {
+    private static void checkTrampolines(final @NotNull AsmResult boot) {
         final byte[] image = boot.getImage();
         final Map<String, Integer> symbols = boot.getSymbols();
         for (int i = 0; i < TRAMPOLINE_LABELS.length; i++) {
@@ -377,7 +377,7 @@ public final class Dsp3SelfTest {
     }
 
     /**
-     * Склеенные исходники должны оставаться диалекно чистыми: ассемблер RAMFOS допускал
+     * Склеенные исходники должны оставаться диалектно чистыми: ассемблер RAMFOS допускал
      * локальные метки {@code @@n}, признак конца файла {@code Ъ} и включения вида
      * {@code #имя#}. Иначе склейка перестаёт быть простым конкатенированием.
      */
@@ -496,7 +496,7 @@ public final class Dsp3SelfTest {
      * <p>Адрес подписи загрузчик считает от длины тела, поэтому длина, подпись и адрес
      * проверяются вместе: правка одного без остального делает проверку красной.</p>
      */
-    private static void checkDriverSignature(final @NotNull Asm8080.Result boot, final byte @NotNull [] bodyImage) throws IOException {
+    private static void checkDriverSignature(final @NotNull AsmResult boot, final byte @NotNull [] bodyImage) throws IOException {
         final int entry = XPAGE - BODY_ORG;
         check((bodyImage.length > (entry + INTERFACE_PREFIX.length)) && prefixMatches(bodyImage, entry, INTERFACE_PREFIX),
                 String.format("интерфейс тела (%04Xh) начинается с LDA 0FFDEh", XPAGE));
@@ -524,7 +524,7 @@ public final class Dsp3SelfTest {
 
         checkOperationTableCall(boot, bodyImage);
 
-        final Asm8080.Result cursor = assemble(CURSOR_STAGE);
+        final AsmResult cursor = assemble(CURSOR_STAGE);
         check(cursor.isOk(), "ступень Cursor транслируется без ошибок " + cursor.getErrors());
         if (!cursor.isOk()) {
             return;
@@ -544,7 +544,7 @@ public final class Dsp3SelfTest {
      * эталона — по этому байту загрузчик узнаёт и авторскую 3.14, поэтому признак не должен
      * зависеть от того, чья сборка стоит в машине.
      */
-    private static void checkOperationTableCall(final @NotNull Asm8080.Result boot, final byte @NotNull [] bodyImage) throws IOException {
+    private static void checkOperationTableCall(final @NotNull AsmResult boot, final byte @NotNull [] bodyImage) throws IOException {
         final Integer callAddress = symbol(boot.getSymbols(), SYM_OLD_DRIVER_CALL);
         check((callAddress != null) && (callAddress == OLD_DRIVER_CALL),
                 String.format("адрес косвенного признака в загрузчике (%s) равен %04Xh — байту таблицы операций драйвера",
@@ -607,8 +607,8 @@ public final class Dsp3SelfTest {
     /**
      * Транслирует исходник из каталога ресурсов.
      */
-    private static Asm8080.Result assemble(final @NotNull Path source) throws IOException {
-        final String text = Asm8080.readSource(Files.readAllBytes(source), ASM_CHARSET, source.toString());
+    private static AsmResult assemble(final @NotNull Path source) throws IOException {
+        final String text = AsmLexer.loadText(Files.readAllBytes(source), ASM_CHARSET, source.toString());
         return Asm8080.assemble(text, ASM_CHARSET);
     }
 

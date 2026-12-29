@@ -38,10 +38,10 @@ import java.util.*;
  * @author -=AVSh=-
  */
 public final class CpmImageReader {
-    /** Предел одной записи каталога CP/M: 16 КБ, то есть 128 записей по 128 байт. */
-    private static final int MAX_RECORDS_IN_ENTRY = 128;
     /** Символы, недопустимые в имени файла на ПК: в имени CP/M они законны. */
     static final String INVALID_HOST_CHARS = "[\\\\/:*?\"<>|]";
+    /** Предел одной записи каталога CP/M: 16 КБ, то есть 128 записей по 128 байт. */
+    private static final int MAX_RECORDS_IN_ENTRY = 128;
     /** Бит «только чтение» в записи каталога — младший бит поля типа {@code T1}. */
     private static final int ATTR_READ_ONLY = 0x80;
     /** Бит «системный» в записи каталога — младший бит поля типа {@code T2}. */
@@ -55,148 +55,6 @@ public final class CpmImageReader {
             "COPYRIGHT (C) 1979, DIGITAL RESEARCH",
             "DIGITAL RESEARCH",
     };
-
-    /**
-     * Файл, извлечённый из образа CP/M.
-     *
-     * @author -=AVSh=-
-     */
-    public static final class CpmFile {
-        private final String  fName      ;
-        private final int     fUserNumber;
-        private final boolean fReadOnly  ;
-        private final boolean fSystem    ;
-        private final byte[]  fData      ;
-        /** true — имя взято из каталога образа и должно писаться обратно как есть. */
-        private final boolean fFromDir   ;
-
-        /**
-         * Конструктор для файла, подготовленного вызывающей стороной (с ПК): имя ещё
-         * не в форме CP/M, писатель его приведёт к 8.3.
-         *
-         * @param name       имя файла в форме 8.3
-         * @param userNumber код пользователя CP/M
-         * @param readOnly   true — файл помечен «только чтение»
-         * @param system     true — файл помечен «системный»
-         * @param data       содержимое файла
-         */
-        public CpmFile(final String  name      ,
-                       final int     userNumber,
-                       final boolean readOnly  ,
-                       final boolean system    ,
-                       final byte[]  data) {
-
-            this(name, userNumber, readOnly, system, data, false);
-        }
-
-        /**
-         * Конструктор с признаком происхождения имени.
-         *
-         * @param name       имя файла в форме 8.3
-         * @param userNumber код пользователя CP/M
-         * @param readOnly   true — файл помечен «только чтение»
-         * @param system     true — файл помечен «системный»
-         * @param data       содержимое файла
-         * @param fromDir    true — имя взято из каталога образа
-         */
-        CpmFile(final String  name      ,
-                final int     userNumber,
-                final boolean readOnly  ,
-                final boolean system    ,
-                final byte[]  data      ,
-                final boolean fromDir   ) {
-
-            this.fName       = name      ;
-            this.fUserNumber = userNumber;
-            this.fReadOnly   = readOnly  ;
-            this.fSystem     = system    ;
-            this.fData       = data      ;
-            this.fFromDir    = fromDir   ;
-        }
-
-        /**
-         * @return имя файла в форме 8.3
-         */
-        public String getName() {
-            return fName;
-        }
-
-        /**
-         * @return код пользователя CP/M
-         */
-        public int getUserNumber() {
-            return fUserNumber;
-        }
-
-        /**
-         * @return true — файл помечен «только чтение»
-         */
-        public boolean isReadOnly() {
-            return fReadOnly;
-        }
-
-        /**
-         * @return true — файл помечен «системный»
-         */
-        public boolean isSystem() {
-            return fSystem;
-        }
-
-        /**
-         * @return содержимое файла
-         */
-        public byte[] getData() {
-            return fData;
-        }
-
-        /**
-         * @return true — имя взято из каталога образа и должно писаться обратно как есть
-         */
-        boolean isFromDirectory() {
-            return fFromDir;
-        }
-    }
-
-    /**
-     * Запись каталога — один экстент файла.
-     */
-    private static final class Extent {
-        private final int           fUser;
-        private final String        fFullName;
-        private final boolean       fReadOnly;
-        private final boolean       fSystem  ;
-        private final int           fExtentNum  ;
-        private final int           fRecordCount;
-        private final List<Integer> fBlocks     ;
-
-        /**
-         * Конструктор.
-         *
-         * @param user        код пользователя CP/M
-         * @param fullName    имя файла в форме 8.3
-         * @param readOnly    true — файл помечен «только чтение»
-         * @param system      true — файл помечен «системный»
-         * @param extentNum   номер экстента
-         * @param recordCount число записей по 128 байт, описанных этой записью каталога
-         * @param blocks      номера блоков в порядке указателей
-         */
-        Extent(final int           user,
-               final String        fullName ,
-               final boolean       readOnly ,
-               final boolean       system   ,
-               final int           extentNum,
-               final int           recordCount,
-               final List<Integer> blocks) {
-
-            this.fUser        = user       ;
-            this.fFullName    = fullName   ;
-            this.fReadOnly    = readOnly   ;
-            this.fSystem      = system     ;
-            this.fExtentNum   = extentNum  ;
-            this.fRecordCount = recordCount;
-            this.fBlocks      = blocks     ;
-        }
-    }
 
     private final byte[]      fImage  ;
     private final DiskProfile fProfile;
@@ -325,7 +183,7 @@ public final class CpmImageReader {
             }
 
             final String key = status + ":" + ext.fFullName;
-            final List<Extent> list = groupedExtents.computeIfAbsent(key, k -> new ArrayList<>());
+            final List<Extent> list = groupedExtents.computeIfAbsent(key, _ -> new ArrayList<>());
             list.add(ext);
         }
 
@@ -355,9 +213,8 @@ public final class CpmImageReader {
                 }
             }
 
-            final Extent first = extents.get(0);
-            result.add(new CpmFile(first.fFullName, first.fUser, first.fReadOnly, first.fSystem,
-                    out.toByteArray(), true));
+            final Extent first = extents.getFirst();
+            result.add(new CpmFile(first.fFullName, first.fUser, first.fReadOnly, first.fSystem, out.toByteArray(), true));
         }
         return result;
     }
@@ -439,5 +296,126 @@ public final class CpmImageReader {
             }
         }
         return result;
+    }
+
+    /**
+     * Файл, извлечённый из образа CP/M.
+     *
+     * @author -=AVSh=-
+     */
+    public static final class CpmFile {
+        private final String  fName      ;
+        private final int     fUserNumber;
+        private final boolean fReadOnly  ;
+        private final boolean fSystem    ;
+        private final byte[]  fData      ;
+        /** true — имя взято из каталога образа и должно писаться обратно как есть. */
+        private final boolean fFromDir   ;
+
+        /**
+         * Конструктор для файла, подготовленного вызывающей стороной (с ПК): имя ещё
+         * не в форме CP/M, писатель его приведёт к 8.3.
+         *
+         * @param name       имя файла в форме 8.3
+         * @param userNumber код пользователя CP/M
+         * @param readOnly   true — файл помечен «только чтение»
+         * @param system     true — файл помечен «системный»
+         * @param data       содержимое файла
+         */
+        public CpmFile(final String  name      ,
+                       final int     userNumber,
+                       final boolean readOnly  ,
+                       final boolean system    ,
+                       final byte[]  data      ) {
+
+            this(name, userNumber, readOnly, system, data, false);
+        }
+
+        /**
+         * Конструктор с признаком происхождения имени.
+         *
+         * @param name       имя файла в форме 8.3
+         * @param userNumber код пользователя CP/M
+         * @param readOnly   true — файл помечен «только чтение»
+         * @param system     true — файл помечен «системный»
+         * @param data       содержимое файла
+         * @param fromDir    true — имя взято из каталога образа
+         */
+        CpmFile(final String  name      ,
+                final int     userNumber,
+                final boolean readOnly  ,
+                final boolean system    ,
+                final byte[]  data      ,
+                final boolean fromDir   ) {
+
+            this.fName       = name      ;
+            this.fUserNumber = userNumber;
+            this.fReadOnly   = readOnly  ;
+            this.fSystem     = system    ;
+            this.fData       = data      ;
+            this.fFromDir    = fromDir   ;
+        }
+
+        /**
+         * @return имя файла в форме 8.3
+         */
+        public String getName() {
+            return fName;
+        }
+
+        /**
+         * @return код пользователя CP/M
+         */
+        public int getUserNumber() {
+            return fUserNumber;
+        }
+
+        /**
+         * @return true — файл помечен «только чтение»
+         */
+        public boolean isReadOnly() {
+            return fReadOnly;
+        }
+
+        /**
+         * @return true — файл помечен «системный»
+         */
+        public boolean isSystem() {
+            return fSystem;
+        }
+
+        /**
+         * @return содержимое файла
+         */
+        public byte[] getData() {
+            return fData;
+        }
+
+        /**
+         * @return true — имя взято из каталога образа и должно писаться обратно как есть
+         */
+        boolean isFromDirectory() {
+            return fFromDir;
+        }
+    }
+
+    /**
+     * Запись каталога — один экстент файла.
+     *
+     * @param fUser        код пользователя CP/M
+     * @param fFullName    имя файла в форме 8.3
+     * @param fReadOnly    true — файл помечен «только чтение»
+     * @param fSystem      true — файл помечен «системный»
+     * @param fExtentNum   номер экстента
+     * @param fRecordCount число записей по 128 байт, описанных этой записью каталога
+     * @param fBlocks      номера блоков в порядке указателей
+     */
+    private record Extent(int           fUser       ,
+                          String        fFullName   ,
+                          boolean       fReadOnly   ,
+                          boolean       fSystem     ,
+                          int           fExtentNum  ,
+                          int           fRecordCount,
+                          List<Integer> fBlocks     ) {
     }
 }

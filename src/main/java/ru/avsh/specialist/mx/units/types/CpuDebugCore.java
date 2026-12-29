@@ -78,10 +78,11 @@ public abstract class CpuDebugCore implements CpuCore {
      * Вызов возможен только для потока тактового генератора (блокирует вызов из потока FX/Swing).
      */
     public void startDebugger() {
-        if ((fSpMX != null) && !fIsDebugRun.get() && ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
+        if ((fSpMX != null)
+                && ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())
+                // Блокируем возможность одновременного запуска нескольких копий отладчика
+                && fIsDebugRun.compareAndSet(false, true)) {
 
-            // Блокируем возможность одновременного запуска нескольких копий отладчика
-            fIsDebugRun.getAndSet(true);
             // Останавливаем CPU и запоминающие устройства
             hold(true);
             pauseMemoryUnits(true);
@@ -114,18 +115,19 @@ public abstract class CpuDebugCore implements CpuCore {
                                 // Запускаем тактовый генератор и запоминающие устройства
                                 fSpMX.pause(false, true);
                                 // Разрешаем запускать отладчик
-                                fIsDebugRun.getAndSet(false);
+                                fIsDebugRun.set(false);
                             }
                         })) {
 
                     // Без главного окна отладчик не вывести: отменяем подготовленные остановки
                     hold(false);
                     fSpMX.pause(false, true);
-                    fIsDebugRun.getAndSet(false);
+                    fIsDebugRun.set(false);
                 }
             });
         }
     }
+
 
     /**
      * Добавляет ловушку.

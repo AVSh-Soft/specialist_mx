@@ -32,7 +32,7 @@ public final class SimpleMemory implements MemoryUnit {
     @Override
     public int readByte(int address) {
         if (address >= 0 && address < fStorageSize) {
-            return (int) fRAM[address] & 0xFF;
+            return fRAM[address] & 0xFF;
         }
         return -1;
     }

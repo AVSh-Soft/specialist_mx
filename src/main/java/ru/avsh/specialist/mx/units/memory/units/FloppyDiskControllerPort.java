@@ -35,23 +35,22 @@ public final class FloppyDiskControllerPort implements MemoryUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0: // Порт синхронизации CPU с контроллером НГМД
-                    fFDC.waitDataRequest();
-                    break;
-                case 1: // Порт переключения плотности дискет
-                    fFDC.setSingleDensity((value & 1) != 0);
-                    break;
-                case 2: // Порт переключения стороны диска
-                    fFDC.setSide((value & 1) != 0);
-                    break;
-                case 3: // Порт переключения дисководов (биты 1-2 - триггеры D2.1/D2.2 доработки)
+                // Порт синхронизации CPU с контроллером НГМД
+                case 0 -> fFDC.waitDataRequest();
+                // Порт переключения плотности дискет
+                case 1 -> fFDC.setSingleDensity((value & 1) != 0);
+                // Порт переключения стороны диска
+                case 2 -> fFDC.setSide((value & 1) != 0);
+                // Порт переключения дисководов (биты 1-2 - триггеры D2.1/D2.2 доработки)
+                case 3 -> {
                     fFDC.driveLatch(value);
                     if (fScr != null) {
                         fScr.setColorChangeEnable((value & 0b100) == 0);
                     }
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
     }

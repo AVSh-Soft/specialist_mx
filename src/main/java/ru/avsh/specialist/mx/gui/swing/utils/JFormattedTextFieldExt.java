@@ -4,6 +4,7 @@ import javax.swing.*;
 import javax.swing.text.DefaultFormatterFactory;
 import javax.swing.text.MaskFormatter;
 import java.awt.*;
+import java.io.Serial;
 import java.text.ParseException;
 
 /**
@@ -12,6 +13,7 @@ import java.text.ParseException;
  * @author -=AVSh=-
  */
 public class JFormattedTextFieldExt extends JFormattedTextField {
+    @Serial
     private static final long serialVersionUID = 8878373188408325948L;
 
     /**
@@ -27,7 +29,7 @@ public class JFormattedTextFieldExt extends JFormattedTextField {
         maskFormatter.setPlaceholderCharacter(placeholder);
         try {
             maskFormatter.setMask(mask);
-        } catch (ParseException e) {
+        } catch (ParseException _) {
             // Если маска задана некорректно, то маска не будет применяться
         }
         setFormatterFactory(new DefaultFormatterFactory(maskFormatter));

@@ -50,7 +50,7 @@ public final class Trap implements Comparable<Trap> {
 
     @Override
     public boolean equals(Object obj) {
-        return (obj instanceof Trap) && (fValue == ((Trap) obj).fValue);
+        return (obj instanceof Trap trap) && (fValue == trap.fValue);
     }
 
     @Override

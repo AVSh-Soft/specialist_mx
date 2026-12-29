@@ -1,6 +1,6 @@
 package ru.avsh.specialist.mx.tools;
 
-import org.jetbrains.annotations.Nullable;
+import java.io.Serial;
 
 /**
  * Ошибка трансляции ассемблера с привязкой к строке исходника.
@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
  * @author AVSh
  */
 public final class AsmError extends RuntimeException {
+    @Serial
     private static final long serialVersionUID = 1L;
 
     /** Вид ошибки: неразрешённая ссылка на ещё не определённый символ. */
@@ -68,7 +69,6 @@ public final class AsmError extends RuntimeException {
         return fKind == KIND_UNKNOWN_SYMBOL;
     }
 
-    @Nullable
     @Override
     public synchronized Throwable fillInStackTrace() {
         // Трассировка не нужна: ассемблер всегда печатает строку и текст ошибки.

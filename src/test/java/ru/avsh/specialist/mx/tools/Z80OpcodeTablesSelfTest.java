@@ -1,6 +1,7 @@
 package ru.avsh.specialist.mx.tools;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import ru.avsh.specialist.mx.gui.swing.debugger.disasm.DisAsmResult;
 import ru.avsh.specialist.mx.gui.swing.debugger.disasm.DisAsmZ80;
@@ -21,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Кросс-проверка ассемблера и дизассемблера Z80 по таблицам команд проекта
- * z80-disasm Лоуренса Кестелута (https://github.com/lkesteloot/z80-disasm,
+ * z80-disasm Лоуренса Кестелута (<a href="https://github.com/lkesteloot/z80-disasm">z80-disasm</a>,
  * MIT; файлы лицензии и таблиц лежат в {@code src/test/resources/tools/z80tables/}).
  *
  * <p>Семь таблиц задают для каждого кода каноническую форму команды с
@@ -30,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * переход. На каждую именованную строку выполняются две проверки:</p>
  * <ul>
  * <li><b>ассемблер</b>: наш текст (адаптация конвенций ниже) собирается
- * через {@link AsmZ80#assemble(String,java.nio.charset.Charset)} и обязан дать
+ * через {@link AsmZ80#assemble(String, java.nio.charset.Charset)} и обязан дать
  * каноническую кодировку - код самой строки плюс операнды нужной разрядности;</li>
  * <li><b>дизассемблер</b>: та же каноническая кодировка разбирается
  * {@link DisAsmZ80}, напечатанный текст обязан совпасть с ожидаемым.</li>
@@ -158,11 +159,10 @@ public final class Z80OpcodeTablesSelfTest {
      *
      * @throws IOException если каталог ресурсов не читается
      */
-    public static void main(final @NotNull String[] args) throws IOException {
+    static void main(final @NotNull String[] args) throws IOException {
         runChecks();
-        System.out.println(String.format(
-                "проверено: passed=%d failed=%d (направление «ассемблер» пропущено: %d)",
-                passed, failed, asmSkipped));
+        System.out.printf("проверено: passed=%d failed=%d (направление «ассемблер» пропущено: %d)%n",
+                passed, failed, asmSkipped);
         if (failed > 0) {
             System.exit(1);
         }
@@ -262,9 +262,8 @@ public final class Z80OpcodeTablesSelfTest {
             passed++;
         } else {
             failed++;
-            System.out.println(String.format(
-                    "  FAIL %s %02Xh [%s]: ждали «%s», получили «%s»",
-                    name, code, toHex(encoding), expected, got));
+            System.out.printf("  FAIL %s %02Xh [%s]: ждали «%s», получили «%s»%n",
+                    name, code, toHex(encoding), expected, got);
         }
 
         // --- ассемблер: наш текст -> канонические байты ---
@@ -272,8 +271,7 @@ public final class Z80OpcodeTablesSelfTest {
             asmSkipped++;
             return;
         }
-        final AsmZ80.Result result =
-                AsmZ80.assemble(instantiateForAsm(adapted), AsmZ80.KOI8_R);
+        final AsmResult result = AsmZ80.assemble(instantiateForAsm(adapted), AsmZ80.KOI8_R);
         boolean ok = result.isOk();
         if (ok) {
             final byte[] image = result.getImage();
@@ -286,11 +284,10 @@ public final class Z80OpcodeTablesSelfTest {
             passed++;
         } else {
             failed++;
-            System.out.println(String.format(
-                    "  FAIL (asm) %s %02Xh «%s» -> [%s], ожидалось [%s]; ошибки: %s",
+            System.out.printf("  FAIL (asm) %s %02Xh «%s» -> [%s], ожидалось [%s]; ошибки: %s%n",
                     name, code, instantiateForAsm(adapted),
                     result.isOk() ? toHex(result.getImage()) : "-",
-                    toHex(asmExpected), result.getErrors()));
+                    toHex(asmExpected), result.getErrors());
         }
     }
 
@@ -301,8 +298,8 @@ public final class Z80OpcodeTablesSelfTest {
      * 4Dh, {@code IM 0/1/2}->46h/56h/5Eh); {@code IM 0/1} - не команда, а
      * описание поведения NMOS, её пропускаем.
      */
-    private static byte @NotNull [] asmCanonical(final @NotNull String name, final int code,
-                                                 final @NotNull String adapted) {
+    private static byte @Nullable [] asmCanonical(final @NotNull String name, final int code,
+                                                  final @NotNull String adapted) {
         if (!assemblerEncodes(name, code, adapted)) {
             return null;
         }
@@ -428,11 +425,8 @@ public final class Z80OpcodeTablesSelfTest {
                 && P_HALF_REG.matcher(adapted).find()) {
             return false;
         }
-        if ((name.equals("opcodes_ddcb") || name.equals("opcodes_fdcb"))
-                && !P_DDCB_DOC.matcher(adapted).matches()) {
-            return false;
-        }
-        return true;
+        return (!name.equals("opcodes_ddcb") && !name.equals("opcodes_fdcb"))
+                || P_DDCB_DOC.matcher(adapted).matches();
     }
 
     /** Нормализация сравнения: множество пробелов в один, верхний регистр, без хвостовых. */

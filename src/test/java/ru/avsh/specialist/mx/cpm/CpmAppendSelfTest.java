@@ -1,14 +1,14 @@
-
-
 package ru.avsh.specialist.mx.cpm;
 
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Stream;
 
 /**
  * Проверка дозаписи файлов с ПК в существующий образ «Специалиста MX» —
@@ -25,7 +25,6 @@ import java.util.*;
  * @author -=AVSh=-
  */
 public final class CpmAppendSelfTest {
-
     /** Каталог эталонных образов. */
     private static final String RESOURCE_DIR = "src/test/resources/cpm";
     /** Образ «Специалиста MX» с загрузчиком на четырёх системных дорожках. */
@@ -73,7 +72,7 @@ public final class CpmAppendSelfTest {
         } finally {
             deleteRecursively(tempDir);
         }
-        System.out.println(String.format("CpmAppendSelfTest: OK (passed=%d failed=0)", passed));
+        System.out.printf("CpmAppendSelfTest: OK (passed=%d failed=0)%n", passed);
     }
 
     /**
@@ -82,7 +81,7 @@ public final class CpmAppendSelfTest {
      * @param args аргументы командной строки (не используются)
      * @throws Exception если проверка не прошла
      */
-    public static void main(final String[] args) throws Exception {
+    static void main(final String[] args) throws Exception {
         runAll();
     }
 
@@ -112,7 +111,7 @@ public final class CpmAppendSelfTest {
         if (conflict) {
             throw new AssertionError("[new] HELLO.TXT не должен конфликтовать");
         }
-        writer.writeHostFiles(Arrays.asList(host), 0, false);
+        writer.writeHostFiles(List.of(host), 0, false);
         writer.saveTo(image);
 
         final List<CpmImageReader.CpmFile> after = readFiles(image);
@@ -148,7 +147,7 @@ public final class CpmAppendSelfTest {
         if (!writer.listFileNames(0).contains("TURBO.COM")) {
             throw new AssertionError("[replace] TURBO.COM не найден во входном образе");
         }
-        writer.writeHostFiles(Arrays.asList(host), 0, true);
+        writer.writeHostFiles(List.of(host), 0, true);
         writer.saveTo(image);
 
         final List<CpmImageReader.CpmFile> after = readFiles(image);
@@ -174,7 +173,7 @@ public final class CpmAppendSelfTest {
         final int  before = readFiles(image).size();
 
         final CpmImageWriter writer = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
-        writer.writeHostFiles(Arrays.asList(host), 0, false);
+        writer.writeHostFiles(List.of(host), 0, false);
         writer.saveTo(image);
 
         final List<CpmImageReader.CpmFile> after = readFiles(image);
@@ -218,7 +217,7 @@ public final class CpmAppendSelfTest {
         try {
             writer.writeHostFiles(hosts, 0, false);
             writer.saveTo(image);
-        } catch (IOException e) {
+        } catch (IOException _) {
             thrown = true;
         }
         if (!thrown) {
@@ -402,7 +401,7 @@ public final class CpmAppendSelfTest {
 
         final File host = writeHostFile(tempDir, "first.txt", "first file");
         final CpmImageWriter writer = new CpmImageWriter(empty, DiskProfile.SPECIALIST_MX);
-        writer.writeHostFiles(Arrays.asList(host), 0, false);
+        writer.writeHostFiles(List.of(host), 0, false);
         writer.saveTo(empty);
 
         final List<CpmImageReader.CpmFile> after = readFiles(empty);
@@ -482,7 +481,7 @@ public final class CpmAppendSelfTest {
         }
 
         final CpmImageWriter writer = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
-        writer.writeHostFiles(Arrays.asList(writeHostFile(tempDir, "NEW.TXT", "new file")), 0, false);
+        writer.writeHostFiles(List.of(writeHostFile(tempDir, "NEW.TXT", "new file")), 0, false);
         writer.saveTo(image);
 
         final int placed = findSlot(writer.getDirAreaRaw(), "NEW.TXT");
@@ -622,15 +621,15 @@ public final class CpmAppendSelfTest {
 
         final CpmImageWriter writer = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
         final List<String> conflicts = writer.findNameConflicts(Arrays.asList(turbo, fresh), 0);
-        if ((conflicts.size() != 1) || !"TURBO.COM".equals(conflicts.get(0))) {
+        if ((conflicts.size() != 1) || !"TURBO.COM".equals(conflicts.getFirst())) {
             throw new AssertionError("[conflicts] ожидался один конфликт TURBO.COM, получено " + conflicts);
         }
 
         // Длинное имя усекается до существующего в образе — совпадение обязано найтись,
         // иначе файл молча лёг бы копией TURBO~1.COM без вопроса.
         final List<String> truncated = writer.findNameConflicts(
-                Arrays.asList(writeHostFile(tempDir, "TURBO.COMMAND", "body")), 0);
-        if ((truncated.size() != 1) || !"TURBO.COM".equals(truncated.get(0))) {
+                List.of(writeHostFile(tempDir, "TURBO.COMMAND", "body")), 0);
+        if ((truncated.size() != 1) || !"TURBO.COM".equals(truncated.getFirst())) {
             throw new AssertionError("[conflicts] усечение TURBO.COMMAND -> TURBO.COM не найдено: " + truncated);
         }
 
@@ -638,7 +637,7 @@ public final class CpmAppendSelfTest {
         final List<String> inBatch = writer.findNameConflicts(Arrays.asList(
                 writeHostFile(tempDir, "LONGFILE1.TXT", "a"),
                 writeHostFile(tempDir, "LONGFILE2.TXT", "b")), 0);
-        if ((inBatch.size() != 1) || !"LONGFILE.TXT".equals(inBatch.get(0))) {
+        if ((inBatch.size() != 1) || !"LONGFILE.TXT".equals(inBatch.getFirst())) {
             throw new AssertionError("[conflicts] коллизия внутри пакета не найдена: " + inBatch);
         }
 
@@ -653,10 +652,10 @@ public final class CpmAppendSelfTest {
         // Режим копии: TURBO.COM остаётся, новый файл получает TURBO~1.COM — сверка обязана это принять.
         final File copy = writeHostFile(tempDir, "TURBO.COM", "copy body");
         final CpmImageWriter copyWriter = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
-        copyWriter.writeHostFiles(Arrays.asList(copy), 0, false);
+        copyWriter.writeHostFiles(List.of(copy), 0, false);
         final List<CpmImageReader.CpmFile> afterCopy =
                 CpmImageReader.readAllFiles(copyWriter.getImageData(), DiskProfile.SPECIALIST_MX);
-        if (!CpmImageWriter.containsHostFiles(Arrays.asList(copy), afterCopy, false)) {
+        if (!CpmImageWriter.containsHostFiles(List.of(copy), afterCopy, false)) {
             throw new AssertionError("[conflicts] копия с суффиксом ~1 не засчитана сверкой");
         }
     }
@@ -703,7 +702,7 @@ public final class CpmAppendSelfTest {
 
         // Сессия 2: новый файл должен лечь на освободившееся место.
         final CpmImageWriter second = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
-        second.writeHostFiles(Arrays.asList(writeHostFile(tempDir, "CCC.TXT", "cccc")), 0, false);
+        second.writeHostFiles(List.of(writeHostFile(tempDir, "CCC.TXT", "cccc")), 0, false);
         second.saveTo(image);
 
         final List<String> names = readFileNames(image);
@@ -737,7 +736,7 @@ public final class CpmAppendSelfTest {
         markDeleted(image, LAST_LIVE_SLOT);
 
         final CpmImageWriter first = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
-        first.writeHostFiles(Arrays.asList(writeHostFile(tempDir, "OLD.TXT", "old body")), 0, false);
+        first.writeHostFiles(List.of(writeHostFile(tempDir, "OLD.TXT", "old body")), 0, false);
         final byte[] dirArea = first.getDirAreaRaw();
         first.saveTo(image);
 
@@ -750,10 +749,10 @@ public final class CpmAppendSelfTest {
         final CpmImageWriter second = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
         // Имени в каталоге нет — конфликта быть не должно, файл ложится на место старого.
         if (!second.findNameConflicts(
-                Arrays.asList(writeHostFile(tempDir, "OLD.TXT", "new body")), 0).isEmpty()) {
+                List.of(writeHostFile(tempDir, "OLD.TXT", "new body")), 0).isEmpty()) {
             throw new AssertionError("[reload] удалённое имя сочтено конфликтом");
         }
-        second.writeHostFiles(Arrays.asList(writeHostFile(tempDir, "OLD.TXT", "new body")), 0, false);
+        second.writeHostFiles(List.of(writeHostFile(tempDir, "OLD.TXT", "new body")), 0, false);
         second.saveTo(image);
 
         final int slotAfter = findSlot(second.getDirAreaRaw(), "OLD.TXT");
@@ -774,9 +773,9 @@ public final class CpmAppendSelfTest {
      * @return номер записи или {@code -1}
      * @throws Exception если строку имени не удалось собрать
      */
-    private static int findSlot(final byte[] dirArea, final String name) throws Exception {
+    private static int findSlot(final byte[] dirArea, final String name) {
         final List<Integer> slots = findFileSlots(dirArea, name);
-        return slots.isEmpty() ? -1 : slots.get(0);
+        return slots.isEmpty() ? -1 : slots.getFirst();
     }
 
     /**
@@ -785,9 +784,8 @@ public final class CpmAppendSelfTest {
      * @param dirArea байты области каталога
      * @param name    имя файла
      * @return номера записей (пустой список, если файл не найден)
-     * @throws Exception если строку имени не удалось собрать
      */
-    private static List<Integer> findFileSlots(final byte[] dirArea, final String name) throws Exception {
+    private static List<Integer> findFileSlots(final byte[] dirArea, final String name) {
         final int dot  = name.lastIndexOf('.');
         final String base = cpmField(name.substring(0, dot), 8);
         final String ext  = cpmField(name.substring(dot + 1), 3);
@@ -865,12 +863,11 @@ public final class CpmAppendSelfTest {
      * @return созданный файл
      * @throws IOException если файл не записался
      */
-    private static File writeHostFile(final Path tempDir, final String name, final String body)
-            throws IOException {
+    private static File writeHostFile(final Path tempDir, final String name, final String body) throws IOException {
         // Во временном каталоге файла ровно с тем именем, что увидит пользователь:
         // копия эталонного образа иначе займёт место в выборе файлов.
         final Path path = tempDir.resolve(name);
-        Files.write(path, body.getBytes("US-ASCII"));
+        Files.writeString(path, body, StandardCharsets.US_ASCII);
         return path.toFile();
     }
 
@@ -945,14 +942,15 @@ public final class CpmAppendSelfTest {
         if (!Files.exists(dir)) {
             return;
         }
-        Files.walk(dir)
-                .sorted((a, b) -> b.getNameCount() - a.getNameCount())
-                .forEach(p -> {
-                    try {
-                        Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
-                        // временный каталог — не повод валить проверку
-                    }
-                });
+        try (final Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException _) {
+                            // временный каталог — не повод валить проверку
+                        }
+                    });
+        }
     }
 }

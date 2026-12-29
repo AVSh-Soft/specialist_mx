@@ -318,70 +318,72 @@ public final class KeyboardPort implements MemoryUnit {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             int result = 0xFF;
             switch (address) {
-                case 0:
-                    if         ((fPR & 0b1101_0000) == 0b1000_0000) { // режим - 0 или 1, порт А - вывод
+                case 0 -> {
+                    if ((fPR & 0b1101_0000) == 0b1000_0000) { // режим - 0 или 1, порт А - вывод
                         result = fPA;
-                    } else  if ((fPR & 0b1101_0010) == 0b1001_0000) { // режим - 0 или 1, порт А - ввод, порт B - вывод
+                    } else if ((fPR & 0b1101_0010) == 0b1001_0000) { // режим - 0 или 1, порт А - ввод, порт B - вывод
                         for (final int rawMask : fKeyBuffer.values()) {
-                             final int curBitMask = rawMask & KEY_MASK;
-                             if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
-                                  result &= ~curBitMask;
-                             }
+                            final int curBitMask = rawMask & KEY_MASK;
+                            if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
+                                result &= ~curBitMask;
+                            }
                         }
                     }
-                    break;
-                case 1:
+                }
+                case 1 -> {
                     if ((fPR & 0b1000_0010) == 0b1000_0000) { // режим - 0 или 1, порт B - вывод
                         result = fPB;
                     } else {
                         switch (fPR & 0b1101_0111) {
-                            case 0b1000_0010: // режим группы А - 0 или 1, режим группы B - 0, порт А - вывод, порт B - ввод, порт С3-С0 - вывод
+                            case 0b1000_0010 -> {
                                 for (final int rawMask : fKeyBuffer.values()) {
-                                     final int curBitMask = rawMask & KEY_MASK;
-                                     if ((curBitMask != 0) && ((((fPC << 8) | fPA) & curBitMask & 0xFFF) == 0)) {
-                                         result &= ~(curBitMask >> 12);
-                                     }
+                                    final int curBitMask = rawMask & KEY_MASK;
+                                    if ((curBitMask != 0) && ((((fPC << 8) | fPA) & curBitMask & 0xFFF) == 0)) {
+                                        result &= ~(curBitMask >> 12);
+                                    }
                                 }
                                 if (isEffectiveShiftPressed()) {
                                     result &= 0b1111_1101;
                                 }
-                                break;
-                            case 0b1000_0011: // режим группы А - 0 или 1, режим группы B - 0 или 1, порт А - вывод, порт B - ввод, порт С3-С0 - ввод
-                            case 0b1000_0110: // -//-, но порт С3-С0 - в режиме 1 (хз что будет)
-                            case 0b1000_0111: // -//-, но порт С3-С0 - в режиме 1 (хз что будет)
+                            }
+                            // 0b1000_0011: режим группы А - 0 или 1, режим группы B - 0 или 1, порт А - вывод, порт B - ввод, порт С3-С0 - ввод
+                            // 0b1000_0110: -//-, но порт С3-С0 - в режиме 1 (хз что будет)
+                            // 0b1000_0111: -//-, но порт С3-С0 - в режиме 1 (хз что будет)
+                            case 0b1000_0011, 0b1000_0110, 0b1000_0111 -> {
                                 for (final int rawMask : fKeyBuffer.values()) {
-                                     final int curBitMask = rawMask & KEY_MASK;
-                                     if ((curBitMask != 0) && ((fPA & curBitMask & 0xFF) == 0)) {
-                                         result &= ~(curBitMask >> 12);
-                                     }
+                                    final int curBitMask = rawMask & KEY_MASK;
+                                    if ((curBitMask != 0) && ((fPA & curBitMask & 0xFF) == 0)) {
+                                        result &= ~(curBitMask >> 12);
+                                    }
                                 }
                                 if (isEffectiveShiftPressed()) {
                                     result &= 0b1111_1101;
                                 }
-                                break;
-                            case 0b1001_0010: // режим группы А - 0 или 1, режим группы B - 0, порт А - ввод, порт B - ввод, порт С3-С0 - вывод
+                            }
+                            case 0b1001_0010 -> {
                                 for (final int rawMask : fKeyBuffer.values()) {
-                                     final int curBitMask = rawMask & KEY_MASK;
-                                     if ((curBitMask != 0) && (((fPC << 8) & curBitMask & 0xF00) == 0)) {
-                                         result &= ~(curBitMask >> 12);
-                                     }
+                                    final int curBitMask = rawMask & KEY_MASK;
+                                    if ((curBitMask != 0) && (((fPC << 8) & curBitMask & 0xF00) == 0)) {
+                                        result &= ~(curBitMask >> 12);
+                                    }
                                 }
                                 if (isEffectiveShiftPressed()) {
                                     result &= 0b1111_1101;
                                 }
-                                break;
-                            default:
-                                break;
+                            }
+                            default -> {
+                                //
+                            }
                         }
                     }
-                    break;
-                case 2:
+                }
+                case 2 -> {
                     if ((fPR & 0b1100_0111) == 0b1000_0001) { // режим группы A - 0 или 1, режим группы B - 0, порт B - вывод, порт C3-C0 - ввод
                         for (final int rawMask : fKeyBuffer.values()) {
-                             final int curBitMask = rawMask & KEY_MASK;
-                             if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
-                                 result &= ~((curBitMask >> 8) & 0xF);
-                             }
+                            final int curBitMask = rawMask & KEY_MASK;
+                            if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
+                                result &= ~((curBitMask >> 8) & 0xF);
+                            }
                         }
                         if ((fPR & 0b10_1000) == 0) { // режим группы A - 0, порт C7-C4 - вывод
                             result &= fPC | 0xF;
@@ -398,11 +400,10 @@ public final class KeyboardPort implements MemoryUnit {
                             result &= 0xF; // хз
                         }
                     }
-                    break;
-                //case 3:
-                //    break;~
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
             return result;
         }
@@ -413,17 +414,17 @@ public final class KeyboardPort implements MemoryUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0: // режим - 0 или 1, порт А - вывод
+                case 0 -> {
                     if ((fPR & 0b1101_0000) == 0b1000_0000) {
                         fPA = value;
                     }
-                    break;
-                case 1: // режим - 0 или 1, порт B - вывод
+                }
+                case 1 -> {
                     if ((fPR & 0b1000_0010) == 0b1000_0000) {
                         fPB = value;
                     }
-                    break;
-                case 2: // режим - 0, порт C3-C0 - вывод
+                }
+                case 2 -> {
                     if ((fPR & 0b1000_0101) == 0b1000_0000) {
                         fPC = (fPC & 0xF0) | (value & 0xF);
                     }
@@ -434,11 +435,11 @@ public final class KeyboardPort implements MemoryUnit {
                             fSpeaker.play8255((value & 0b10_0000) != 0);
                         }
                     }
-                    break;
-                case 3:
+                }
+                case 3 -> {
                     if ((value & 0b1000_0000) == 0) {
                         if ((value & 1) != 0) {
-                            fPC |=  1 << ((value >> 1) & 0b111);
+                            fPC |= 1 << ((value >> 1) & 0b111);
                         } else {
                             fPC &= (1 << ((value >> 1) & 0b111)) ^ 0xFF;
                         }
@@ -449,9 +450,10 @@ public final class KeyboardPort implements MemoryUnit {
                         fPR = value;
                         fPA = fPB = fPC = 0;
                     }
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
     }

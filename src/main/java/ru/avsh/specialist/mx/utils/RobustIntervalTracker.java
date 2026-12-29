@@ -10,8 +10,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public class RobustIntervalTracker {
     private final long[] window;
-    private        int  index = 0;
-    private        int  count = 0;
+    private        int   index = 0;
+    private        int   count = 0;
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
     /**

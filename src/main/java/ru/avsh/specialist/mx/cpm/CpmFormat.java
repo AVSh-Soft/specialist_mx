@@ -16,13 +16,13 @@ import java.util.Arrays;
  */
 final class CpmFormat {
     /** Размер логической записи CP/M. */
-    static final int RECORD_SIZE = 128;
+    static final int RECORD_SIZE     =  128;
     /** Размер записи каталога в байтах. */
-    static final int DIR_ENTRY_SIZE = 32;
+    static final int DIR_ENTRY_SIZE  =   32;
     /** Байт «свободно»: с него начинается пустой диск, им же помечены освобождённые записи. */
-    static final int FREE_BYTE = 0xE5;
+    static final int FREE_BYTE       = 0xE5;
     /** Код пользователя CP/M — от 0 до 15; всё выше — уже не каталог, а данные. */
-    static final int MAX_USER_NUMBER = 15;
+    static final int MAX_USER_NUMBER =   15;
 
     /**
      * Конструктор.

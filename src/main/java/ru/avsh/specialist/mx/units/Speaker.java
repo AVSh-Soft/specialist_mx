@@ -7,6 +7,7 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
+import java.io.Serial;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -45,6 +46,7 @@ public final class Speaker implements ObserverUnit {
      * Внутренний класс "Звуковая очередь".
      */
     private static class SoundQueue extends ConcurrentLinkedQueue<Integer> {
+        @Serial
         private static final long serialVersionUID = 5717602369118717669L;
 
         // Счетчик времени всех полупериодов в очереди
@@ -110,7 +112,7 @@ public final class Speaker implements ObserverUnit {
                     while (fSDL.available() < len) {
                         try {
                             Thread.sleep(1L);
-                        } catch (InterruptedException e) {
+                        } catch (InterruptedException _) {
                             Thread.currentThread().interrupt();
                         }
                     }
@@ -223,9 +225,9 @@ public final class Speaker implements ObserverUnit {
                         halfCycle = fSoundQueue.pollInt();
                         // Разбиваем полупериод из очереди на семплы
                         if (bit) {
-                            positive += halfCycle;
+                            positive += (float) halfCycle;
                         } else {
-                            negative += halfCycle;
+                            negative += (float) halfCycle;
                         }
                         for (; positive + negative >= parameters.fCyclesPerSample; index++) {
                             // Выполняем воспроизведение, если буфер заполнен сэмплами до значения BUF_SAMPLES_TIME (или до fBufSize, если BUF_SAMPLES_TIME > fBufSize)
@@ -248,7 +250,7 @@ public final class Speaker implements ObserverUnit {
                         }
                     }
                 }
-            } catch (InterruptedException e) {
+            } catch (InterruptedException _) {
                 // Restore the interrupted status
                 Thread.currentThread().interrupt();
             }
@@ -314,7 +316,7 @@ public final class Speaker implements ObserverUnit {
                         for (int t = BUF_TIME; fSoundProcessor.isBusy() && (t > 0); t--) {
                             try {
                                 Thread.sleep(1L);
-                            } catch (InterruptedException e) {
+                            } catch (InterruptedException _) {
                                 Thread.currentThread().interrupt();
                             }
                         }

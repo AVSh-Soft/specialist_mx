@@ -5,8 +5,7 @@ import ru.avsh.specialist.mx.units.types.CpuCore;
 import ru.avsh.specialist.mx.units.types.ObserverUnit;
 import ru.avsh.specialist.mx.utils.RobustIntervalTracker;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Arrays;
 
 /**
  * Класс "Тактовый генератор".
@@ -18,9 +17,11 @@ public final class ClockSpeedGenerator implements Runnable {
     public  static final int    CYCLES           =                 66_000 ; // Количество тактов, которое необходимо выполнить
     public  static final long   CYCLES_FOR_NANOS = CYCLES * 1_000_000_000L;
 
-    private final Object                fMutex;
-    private final List<ClockedUnit >    fClockedUnits   ;
-    private final List<ObserverUnit>    fObserverUnits  ;
+    // Оба массива читаются и меняются только под монитором this: горячий цикл
+    // пульса держит его весь пульс, а все мутаторы объявлены synchronized
+    private final Object                fMutex          ;
+    private       ClockedUnit[]         fClockedUnits   ;
+    private       ObserverUnit[]        fObserverUnits  ;
     private final RobustIntervalTracker fIntervalTracker;
 
     private volatile CpuCore  fCPU       ;
@@ -36,9 +37,9 @@ public final class ClockSpeedGenerator implements Runnable {
      * Конструктор.
      */
     public ClockSpeedGenerator(int clockSpeed) {
-        fMutex           = new Object    ();
-        fClockedUnits    = new CopyOnWriteArrayList<>();
-        fObserverUnits   = new CopyOnWriteArrayList<>();
+        fMutex           = new Object();
+        fClockedUnits    = new ClockedUnit[0];
+        fObserverUnits   = new ObserverUnit[0];
         fIntervalTracker = new RobustIntervalTracker(1000);
         fIndexCPU        =   -1;
         fPauseFlag       = true;
@@ -83,9 +84,14 @@ public final class ClockSpeedGenerator implements Runnable {
                 // Выполняем заданное количество тактов генератора без задержек
                 synchronized (this) {
                     final long end = fCyclesCounter + CYCLES;
+                    // Ссылка на массив читается раз на пульс: enhanced-for по
+                    // массиву итератора не создаёт, а состав массива на время
+                    // пульса неизменен — мутаторы синхронизированы на том же
+                    // мониторе
+                    final ClockedUnit[] units = fClockedUnits;
                     for (; !fPauseFlag && (fCyclesCounter < end); fCyclesCounter++) {
                         // Выполняем один такт у тактируемых устройств
-                        for (final ClockedUnit fClockedUnit : fClockedUnits) {
+                        for (final ClockedUnit fClockedUnit : units) {
                             fClockedUnit.cycle();
                         }
                     }
@@ -109,7 +115,7 @@ public final class ClockSpeedGenerator implements Runnable {
                     }
                 }
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             // Restore the interrupted status
             Thread.currentThread().interrupt();
         }
@@ -121,13 +127,14 @@ public final class ClockSpeedGenerator implements Runnable {
      * @param clockedUnit тактируемое устройство
      */
     public synchronized void addClockedUnit(final ClockedUnit clockedUnit) {
-        if ((clockedUnit != null) && !fClockedUnits.contains(clockedUnit)) {
-            if ((clockedUnit instanceof CpuCore) && (fCPU == null)) {
+        if ((clockedUnit != null) && (indexOf(fClockedUnits, clockedUnit) < 0)) {
+            if ((clockedUnit instanceof CpuCore cpuCore) && (fCPU == null)) {
                 // Первый зарегистрированный процессор считается активным до вызова setActiveCpu()
-                fCPU      = (CpuCore) clockedUnit;
-                fIndexCPU = fClockedUnits.size() ;
+                fCPU      = cpuCore;
+                fIndexCPU = fClockedUnits.length;
             }
-            fClockedUnits.add(clockedUnit);
+            fClockedUnits = Arrays.copyOf(fClockedUnits, fClockedUnits.length + 1);
+            fClockedUnits[fClockedUnits.length - 1] = clockedUnit;
         }
     }
 
@@ -137,8 +144,9 @@ public final class ClockSpeedGenerator implements Runnable {
      * @param observerUnit устройство-наблюдатель
      */
     public synchronized void addObserverUnit(final ObserverUnit observerUnit) {
-        if ((observerUnit != null) && !fObserverUnits.contains(observerUnit)) {
-            fObserverUnits.add(observerUnit);
+        if ((observerUnit != null) && (indexOf(fObserverUnits, observerUnit) < 0)) {
+            fObserverUnits = Arrays.copyOf(fObserverUnits, fObserverUnits.length + 1);
+            fObserverUnits[fObserverUnits.length - 1] = observerUnit;
         }
     }
 
@@ -169,11 +177,9 @@ public final class ClockSpeedGenerator implements Runnable {
     public synchronized void setActiveCpu(final CpuCore cpu) {
         if (cpu != null) {
             fCPU = cpu;
-            for (int index = 0; index < fClockedUnits.size(); index++) {
-                if (fClockedUnits.get(index) == cpu) {
-                    fIndexCPU = index;
-                    break;
-                }
+            final int index = indexOf(fClockedUnits, cpu);
+            if (index >= 0) {
+                fIndexCPU = index;
             }
         }
     }
@@ -206,7 +212,9 @@ public final class ClockSpeedGenerator implements Runnable {
     public synchronized void setClockSpeed(final int clockSpeed) {
         fClockSpeed = clockSpeed;
         fCyclesTime = Math.round(CYCLES_FOR_NANOS / (double) clockSpeed);
-        fObserverUnits.forEach(ObserverUnit::update);
+        for (final ObserverUnit observerUnit : fObserverUnits) {
+            observerUnit.update();
+        }
     }
 
     /**
@@ -241,7 +249,7 @@ public final class ClockSpeedGenerator implements Runnable {
                 for (int i = 1000; !fWaitFlag && (i > 0); i--) {
                     try {
                         Thread.sleep(1L); // спим 1мс
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     }
                 }
@@ -280,16 +288,34 @@ public final class ClockSpeedGenerator implements Runnable {
             do {
                 // Адресуемся к массиву через локальную копию индекса: его может сменить setActiveCpu()
                 final int activeIndex = fIndexCPU;
-                for (int index = 0; index < fClockedUnits.size(); index++) {
-                    if ( index == activeIndex) {
-                         flag  = fClockedUnits.get(index).cycle();
+                for (int index = 0; index < fClockedUnits.length; index++) {
+                    if (index == activeIndex) {
+                        flag = fClockedUnits[index].cycle();
                     } else {
-                        fClockedUnits.get(index).cycle();
+                        fClockedUnits[index].cycle();
                     }
                 }
             } while (!flag);
             return true;
         }
         return false;
+    }
+
+    /**
+     * Ищет элемент сравнением ссылок: устройства регистрируются по одному
+     * экземпляру, переопределения equals у них нет.
+     *
+     * @param array массив
+     * @param item  искомый элемент
+     *
+     * @return индекс элемента или -1, если он не найден
+     */
+    private static int indexOf(final Object[] array, final Object item) {
+        for (int index = 0; index < array.length; index++) {
+            if (array[index] == item) {
+                return index;
+            }
+        }
+        return -1;
     }
 }

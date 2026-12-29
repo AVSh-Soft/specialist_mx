@@ -1,5 +1,6 @@
 package ru.avsh.specialist.mx.gui.swing.debugger.disasm;
 
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,14 +28,19 @@ public final class DisAsmSelfTest {
 
     private static void fail(final String message, final Object... args) {
         fFailed++;
-        System.out.printf("FAIL " + message + "%n", args);
+        System.out.printf("FAIL %%s%s%%n".formatted(message), args);
     }
 
     /**
      * Проверяет, что длина по первым двум байтам совпадает с длиной разобранной команды.
      */
-    private static void checkLength(final String name, final DisAsm disAsm,
-                                    final int b0, final int b1, final int b2, final int b3) {
+    private static void checkLength(final String name,
+                                    final DisAsm disAsm,
+                                    final int b0,
+                                    final int b1,
+                                    final int b2,
+                                    final int b3) {
+
         final int len = disAsm.disAsm(0x0000, new int[] { b0, b1, b2, b3 }).getLength();
         if ((len < 1) || (len > disAsm.getMaxCmdLength())) {
             fail("%s: длина %d вне 1..%d для %02X %02X", name, len, disAsm.getMaxCmdLength(), b0, b1);
@@ -124,8 +130,7 @@ public final class DisAsmSelfTest {
      * Заполняет буфер таблицы дизассемблера так же, как это делает отладчик,
      * и проверяет, что ни одна запись не выходит за границы массива.
      */
-    private static void checkFillBuffer(final String name, @org.jetbrains.annotations.NotNull final DisAsm disAsm,
-                                        final int[] mem) {
+    private static void checkFillBuffer(final String name, @NotNull final DisAsm disAsm, final int[] mem) {
         // Размеры записи и цикла взяты из DebuggerCPU.DisAsmTableModel:
         // IND_CMD = 1, fRecSize = IND_CMD + fMaxCmdLength, fNumDataBytes = fMaxCmdLength - 1
         final int indCmd  = 1;
@@ -138,8 +143,8 @@ public final class DisAsmSelfTest {
             }
             int address = 0;
             for (int i = 0; i < BUF_SIZE; i++) {
-                final int[] record = buf[i];
-                record[0] = address;
+                final int[] rec = buf[i];
+                rec[0] = address;
                 final int cmdLen = disAsm.disAsm(address, new int[] {
                         mem[address],
                         mem[(address + 1) & 0xFFFF],
@@ -152,9 +157,9 @@ public final class DisAsmSelfTest {
                     return;
                 }
                 final boolean collide = (pc > address) && (pc < address + cmdLen);
-                record[indCmd] = mem[address];
+                rec[indCmd] = mem[address];
                 for (int k = 1; k <= numData; k++) {
-                    record[indCmd + k] = collide ? ((pc == address + k) ? WRONG_VALUE : EMPTY_VALUE)
+                    rec[indCmd + k] = collide ? ((pc == address + k) ? WRONG_VALUE : EMPTY_VALUE)
                                                  : ((k < cmdLen) ? mem[(address + k) & 0xFFFF] : EMPTY_VALUE);
                 }
                 // Отладчик отдаёт дизассемблеру только прочитанные байты записи
@@ -162,11 +167,11 @@ public final class DisAsmSelfTest {
                 // числе с префиксом DD/FD/ED/CB, обязана декодироваться без
                 // выхода за границы массива
                 int recLen = 1;
-                while ((recLen <= numData) && (record[indCmd + recLen] >= 0)) {
+                while ((recLen <= numData) && (rec[indCmd + recLen] >= 0)) {
                     recLen++;
                 }
                 final int[] shown = new int[recLen];
-                System.arraycopy(record, indCmd, shown, 0, recLen);
+                System.arraycopy(rec, indCmd, shown, 0, recLen);
                 disAsm.disAsm(address, shown);
                 address = (address + (collide ? pc - address : cmdLen)) & 0xFFFF;
             }
@@ -503,7 +508,7 @@ public final class DisAsmSelfTest {
     /**
      * Точка входа: протокол приёмки в консоль и код возврата для запуска вручную.
      */
-    public static void main(final String[] args) {
+    static void main(final String[] args) {
         runChecks();
         System.out.printf("%nИТОГ: passed=%d failed=%d%n", fPassed, fFailed);
         if (fFailed > 0) {

@@ -50,7 +50,7 @@ public class CpuFrequencyDialog extends Dialog<Integer> {
         slider.setMinorTickCount(4);
         slider.setBlockIncrement(1);
 
-        slider.setLabelFormatter(new StringConverter<Double>() {
+        slider.setLabelFormatter(new StringConverter<>() {
             @Override
             public String toString(final Double stepVal) {
                 return String.format(Locale.US, "%.1f", (stepVal * STEP_HZ) / 1_000_000.0);
@@ -73,21 +73,21 @@ public class CpuFrequencyDialog extends Dialog<Integer> {
                 Locale.US,"%.1f МГц", ClockSpeedGenerator.CLOCK_SPEED / 1_000_000.0));
         defaultBtn.setTooltip(    new Tooltip(String.format(
                 "Установить частоту по умолчанию (%,d Гц)",    ClockSpeedGenerator.CLOCK_SPEED)));
-        defaultBtn.setOnAction(e -> applyFrequency(ClockSpeedGenerator.CLOCK_SPEED)) ;
+        defaultBtn.setOnAction(_ -> applyFrequency(ClockSpeedGenerator.CLOCK_SPEED)) ;
 
         // Метка с точным значением в Гц
         hzLabel = new Label();
         hzLabel.setStyle("-fx-text-fill: #555555; -fx-font-size: 12px;");
 
         // 3. Связываем слайдер и текстовое поле
-        slider.valueProperty().addListener((obs, oldVal, newVal) -> {
+        slider.valueProperty().addListener((_, _, newVal) -> {
             if (!isUpdating) {
                 applyFrequency((int) Math.round(newVal.doubleValue()) * STEP_HZ);
             }
         });
 
-        mhzInput.setOnAction(e -> parseTextField());
-        mhzInput.focusedProperty().addListener((obs, wasFocused, isNowFocused) -> {
+        mhzInput.setOnAction(_ -> parseTextField());
+        mhzInput.focusedProperty().addListener((_, _, isNowFocused) -> {
             if (Boolean.FALSE.equals(isNowFocused)) {
                 parseTextField();
             }
@@ -151,7 +151,7 @@ public class CpuFrequencyDialog extends Dialog<Integer> {
             final double mhz = Double.parseDouble(raw);
             final    int  hz =   (int) Math.round(mhz * 1_000_000L);
             applyFrequency(hz);
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             applyFrequency(currentHz);
         }
     }
@@ -169,7 +169,7 @@ public class CpuFrequencyDialog extends Dialog<Integer> {
     }
 
     private int snapToStep(final int hz) {
-        return (int) Math.round((double) Math.max(minHz, Math.min(maxHz, hz)) / STEP_HZ) * STEP_HZ;
+        return (int) Math.round((double) Math.clamp(hz, minHz, maxHz) / STEP_HZ) * STEP_HZ;
     }
 }
 

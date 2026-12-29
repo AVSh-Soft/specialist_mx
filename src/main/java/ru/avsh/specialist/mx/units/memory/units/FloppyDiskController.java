@@ -116,7 +116,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
             if (fDisk != null) {
                 try {
                     fDisk.close();
-                } catch (IOException e) {
+                } catch (IOException _) {
                     //
                 }
                 fDisk     = null ;
@@ -251,7 +251,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     do {
                         fMutex.wait(millis);
                     } while (!fInterrupt.get() && fPause);
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -281,7 +281,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             fMutex.wait(1L);
                         } while (!fInterrupt.get() && fPause);
                     }
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -316,24 +316,13 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 int curTrack = fRegTrack.get();
 
                 // Определяем скорость позиционирования головки
-                long millis;
-                switch (fRegCommand.get() & 0b11) {
-                    //case 0:
-                    //    millis =  6L;~
-                    //    break;~
-                    case 1:
-                        millis = 12L;
-                        break;
-                    case 2:
-                        millis = 20L;
-                        break;
-                    case 3:
-                        millis = 30L;
-                        break;
-                    default:
-                        millis =  6L;
-                        break;
-                }
+                long millis = switch (fRegCommand.get() & 0b11) {
+                    //case 0 -> 6L;
+                    case 1  -> 12L;
+                    case 2  -> 20L;
+                    case 3  -> 30L;
+                    default ->  6L;
+                };
                 // Определяем направление позиционирования
                 fDirection = steps >= 0;
                 // Эмулируем шаги позиционирования головки
@@ -455,9 +444,9 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 // Вычисляем длину данных: m=1 - цепочка от текущего сектора до последнего на дорожке
                 final boolean multi = (fRegCommand.get() & 0b1_0000) != 0;
                 length = ODI_SECTOR_LENGTH * (multi ? ((ODI_SECTORS - fRegSector.get()) + 1) : 1);
-                // Позиция считается один раз до передачи: в цепочке Рг.Сект меняется, а смещение нужно то,
-                // с которого команда началась
-                final long pos         = getPos();
+                // Позиция считается один раз до передачи: в цепочке Рг.Сект меняется,
+                // а смещение нужно то, с которого команда началась
+                final long pos = getPos();
                 // Читаем данные из регистра данных в буфер
                 for (int i = 0; i < length; i++) {
                     // Устанавливаем флаг "Запрос данных"
@@ -501,7 +490,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 try {
                     fCurDrive.getDisk().seek (pos);
                     fCurDrive.getDisk().write(fBuf, 0, length);
-                } catch (IOException e) {
+                } catch (IOException _) {
                     // В случае ошибки записи устанавливаем флаги "Ошибка в контрольной сумме" и "Ошибка записи"
                     setStatusFlag(F_CRC_ERROR | F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT, true);
                     return;
@@ -529,7 +518,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 try {
                     fCurDrive.getDisk().seek(getPos());
                     fCurDrive.getDisk().read(fBuf, 0, length);
-                } catch (IOException e) {
+                } catch (IOException _) {
                     // В случае ошибки чтения устанавливаем флаг "Ошибка в контрольной сумме"
                     setStatusFlag(F_CRC_ERROR, true);
                     return;
@@ -801,17 +790,15 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
          */
         private void emuCmdType3Fdi() {
             switch (fRegCommand.get() & 0b1111_0000) {
-                case 0b1100_0000: // "Чтение адреса"
-                    emuReadAddressFdi();
-                    break;
-                case 0b1110_0000: // "Чтение дорожки" - эмулируем сбой, как и для ODI (без "Запроса данных")
-                    setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
-                    break;
-                case 0b1111_0000: // "Запись дорожки"
-                    emuWriteTrackFdi();
-                    break;
-                default:
-                    break;
+                // "Чтение адреса"
+                case 0b1100_0000 -> emuReadAddressFdi();
+                // "Чтение дорожки" - эмулируем сбой, как и для ODI (без "Запроса данных")
+                case 0b1110_0000 -> setStatusFlag(F_TRACK_00_OR_LOST_DATA, true);
+                // "Запись дорожки"
+                case 0b1111_0000 -> emuWriteTrackFdi();
+                default -> {
+                    //
+                }
             }
         }
 
@@ -928,41 +915,30 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     }
                     // Обрабатываем полученную команду
                     switch (fRegCommand.get() >> 4) {
-                        case  0: // "Восстановление"
+                        case 0 -> {
                             fRegData.getAndSet(0);
                             emuCmdType1(-255);
-                            break;
-                        case  1: // "Поиск"
-                            emuCmdType1(fRegData.get() - fRegTrack.get());
-                            break;
-                        case  2: // "Шаг в предыдущем направлении"
-                        case  3:
-                            emuCmdType1(fDirection ? 1 : -1);
-                            break;
-                        case  4: // "Шаг вперед"
-                        case  5:
-                            emuCmdType1(1);
-                            break;
-                        case  6: // "Шаг назад"
-                        case  7:
-                            emuCmdType1(-1);
-                            break;
-                        case  8: // "Чтение сектора"
-                        case  9:
-                        case 10: // "Запись сектора"
-                        case 11:
-                            emuCmdType2();
-                            break;
-                        case 12: // "Чтение адреса"
-                        case 14: // "Чтение дорожки"
-                        case 15: // "Запись дорожки"
-                            emuCmdType3();
-                            break;
-                        case 13: // "Принудительное прерывание" - сюда не доходит, поток по этой команде не будится
-                            fInterrupt.getAndSet(true);
-                            break;
-                        default:
-                            break;
+                        }
+                        // "Поиск"
+                        case 1    -> emuCmdType1(fRegData.get() - fRegTrack.get());
+                        // "Шаг в предыдущем направлении"
+                        case 2, 3 -> emuCmdType1(fDirection ? 1 : -1);
+                        // "Шаг вперед"
+                        case 4, 5 -> emuCmdType1(1);
+                        // "Шаг назад"
+                        case 6, 7 -> emuCmdType1(-1);
+                        // "Чтение сектора"
+                        // "Запись сектора"
+                        case 8, 9, 10, 11 -> emuCmdType2();
+                        // "Чтение адреса"
+                        // "Чтение дорожки"
+                        // "Запись дорожки"
+                        case 12, 14, 15 -> emuCmdType3();
+                        // "Принудительное прерывание" - сюда не доходит, поток по этой команде не будится
+                        case 13 -> fInterrupt.getAndSet(true);
+                        default -> {
+                            //
+                        }
                     }
                     // Если было прерывание потока - выходим из цикла
                     if (Thread.currentThread().isInterrupted()) {
@@ -970,7 +946,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                     }
                     sleep(1L);
                 }
-            } catch (InterruptedException e) {
+            } catch (InterruptedException _) {
                 // Restore the interrupted status
                 Thread.currentThread().interrupt();
             }
@@ -1040,8 +1016,8 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     @Override
     public int readByte(int address) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
-            switch (address) {
-                case 0: // -> Статус
+            return switch (address) {
+                case 0 -> { // -> Статус
                     setStatusFlag(F_NOT_READY, !fCurDrive.isReady());
                     // Живые биты колонки "TYPE I" (индекс, TR00, защита от записи) пересчитываются при каждом
                     // чтении статуса. Для "Принудительного прерывания" (Type IV) - только когда контроллер
@@ -1058,14 +1034,13 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             setStatusFlag(F_INDEX_OR_DATA_REQUEST, (fGen.getCyclesCounter() % REVOLUTION_TIME) > TIME_WITHOUT_INDEX);
                         }
                         setStatusFlag(F_TRACK_00_OR_LOST_DATA, fCurDrive.getCurTrack() == 0);
-                        setStatusFlag(F_WRITE_PROTECT        , fCurDrive.isReadOnly());
+                        setStatusFlag(F_WRITE_PROTECT, fCurDrive.isReadOnly());
                     }
-                    return fRegStatus.get();
-                case 1: // -> Дорожка
-                    return  fRegTrack.get();
-                case 2: // -> Сектор
-                    return fRegSector.get();
-                case 3: // -> Данные
+                    yield fRegStatus.get();
+                }
+                case 1 ->  fRegTrack.get(); // -> Дорожка
+                case 2 -> fRegSector.get(); // -> Сектор
+                case 3 -> {                 // -> Данные
                     int data = fRegData.get();
                     // Если выполняется команда "Чтение сектора" или "Чтение адреса"
                     if ((((fRegCommand.get() & 0b1110_0000) == 0b1000_0000) || ((fRegCommand.get() & 0b1111_0000) == 0b1100_0000))
@@ -1079,10 +1054,10 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             }
                         }
                     }
-                    return data;
-                default:
-                    return -1;
-            }
+                    yield data;
+                }
+                default -> -1;
+            };
         }
         return -1;
     }
@@ -1090,18 +1065,13 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     @Override
     public int debugReadByte(int address) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
-            switch (address) {
-                case 0: // -> Статус
-                    return fRegStatus.get();
-                case 1: // -> Дорожка
-                    return  fRegTrack.get();
-                case 2: // -> Сектор
-                    return fRegSector.get();
-                case 3: // -> Данные
-                    return   fRegData.get();
-                default:
-                    return -1;
-            }
+            return switch (address) {
+                case 0  -> fRegStatus.get(); // -> Статус
+                case 1  ->  fRegTrack.get(); // -> Дорожка
+                case 2  -> fRegSector.get(); // -> Сектор
+                case 3  ->   fRegData.get(); // -> Данные
+                default -> -1;
+            };
         }
         return -1;
     }
@@ -1110,7 +1080,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     public void writeByte(int address, int value) {
         if ((address >= 0) && (address < STORAGE_SIZE)) {
             switch (address) {
-                case 0: // <- Команда
+                case 0 -> { // <- Команда
                     // Принудительное прерывание принимается при ЛЮБОМ коде D0h..DFh (даташит FD179X, стр.16):
                     // биты I0..I3 выбирают только момент выдачи INTRQ, а на "Специалисте MX" прерывание ВГ93
                     // в процессор не разведено - все 16 кодов дают одно и то же
@@ -1143,14 +1113,10 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             setStatusFlag(F_HEAD_LOAD_OR_RECORD_TYPE_OR_WRITE_FAULT, fHeadLoaded);
                         }
                     }
-                    break;
-                case 1: // <- Дорожка
-                    fRegTrack.getAndSet(value);
-                    break;
-                case 2: // <- Сектор
-                    fRegSector.getAndSet(value);
-                    break;
-                case 3: // <- Данные
+                }
+                case 1 ->  fRegTrack.getAndSet(value); // <- Дорожка
+                case 2 -> fRegSector.getAndSet(value); // <- Сектор
+                case 3 -> {                            // <- Данные
                     fRegData.getAndSet(value);
                     // Если выполняется команда "Запись сектора" или "Запись дорожки"
                     if ((((fRegCommand.get() & 0b1110_0000) == 0b1010_0000) || ((fRegCommand.get() & 0b1111_0000) == 0b1111_0000))
@@ -1164,9 +1130,10 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                             }
                         }
                     }
-                    break;
-                default:
-                    break;
+                }
+                default -> {
+                    //
+                }
             }
         }
     }
@@ -1281,7 +1248,7 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
                 for (int millis = 1000; getStatusFlag(F_BUSY) && (millis > 0); millis--) {
                     try {
                         Thread.sleep(1L);
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     }
                 }
