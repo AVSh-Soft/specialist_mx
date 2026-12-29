@@ -42,12 +42,12 @@ public final class AsmZ80OpTable {
     static final String REG_AF_PRIME = "AF'";
 
     static final String COND_NZ = "NZ";
-    static final String COND_Z  = "Z";
+    static final String COND_Z  = "Z" ;
     static final String COND_NC = "NC";
     static final String COND_PO = "PO";
     static final String COND_PE = "PE";
-    static final String COND_P  = "P";
-    static final String COND_M  = "M";
+    static final String COND_P  = "P" ;
+    static final String COND_M  = "M" ;
 
     /** Мнемоники, упоминаемые вне таблицы (диагностика разбора операндов). */
     static final String MN_LD   = "LD";

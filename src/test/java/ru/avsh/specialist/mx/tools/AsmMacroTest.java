@@ -392,6 +392,26 @@ class AsmMacroTest {
                 .stream().anyMatch(s -> s.contains("rept: нет выражения счётчика")));
     }
 
+    @Test
+    void test_rept_forward_counter() {
+        // Счётчик по EQU из хвоста: на раундах разрешения rept не разворачивается,
+        // строгий проход получает готовое значение.
+        expectZ("11 11 11", """
+                ORG 100h
+                rept cnt
+                db 11h
+                endm
+                cnt equ 3
+                """);
+        expectZ("21 21 21 21", """
+                ORG 100h
+                rept cnt - 1
+                db 21h
+                endm
+                cnt equ 5
+                """);
+    }
+
     // ------------------------------------------------------------------ сравнения eq/ne/lt/le/gt/ge
 
     @Test
@@ -410,6 +430,24 @@ class AsmMacroTest {
         expectZ("FF FF FF", """
                 ORG 100h
                 db 1+1 eq 2, 5 EQ 5, -1 lt 1
+                """);
+    }
+
+    @Test
+    void test_comparisons_in_parentheses() {
+        // Скобка поднимает разбор до уровня сравнений: внутри неё разрешены eq/ne/lt/...
+        expectZ("FF 00 FF", """
+                ORG 100h
+                db (3 eq 3), (3 ne 3), (1 lt 2) or (4 lt 3)
+                """);
+        expectZ("AA", """
+                ORG 100h
+                size equ 120
+                if (size gt 100) or (size eq 0)
+                db 0AAh
+                else
+                db 55h
+                endif
                 """);
     }
 
@@ -467,6 +505,21 @@ class AsmMacroTest {
                 """);
         assertEquals(1, errors.stream().filter(s -> s.contains("неизвестная команда")).count(),
                 errors::toString);
+    }
+
+    @Test
+    void test_diag_translation_structures() {
+        // Новые диагностики if/rept/макросов обязаны печататься латиницей, как остальные.
+        assertEquals("else outside if block",    AsmLexer.translateDiag("else вне блока if"));
+        assertEquals("endif outside if block",   AsmLexer.translateDiag("endif вне блока if"));
+        assertEquals("local outside macro body", AsmLexer.translateDiag("local вне тела макроса"));
+        assertEquals("if without matching endif",  AsmLexer.translateDiag("if без парного endif"));
+        assertEquals("rept without matching endm", AsmLexer.translateDiag("rept без парного endm"));
+        assertEquals("duplicate else in if block", AsmLexer.translateDiag("повторный else в блоке if"));
+        assertEquals("nested macro definitions are not supported",
+                AsmLexer.translateDiag("вложенные определения макросов не поддерживаются"));
+        assertTrue(AsmLexer.translateDiag("превышена глубина вложенности макросов (32)")
+                .startsWith("macro nesting depth exceeded (32)"));
     }
 
     @Test

@@ -430,9 +430,18 @@ abstract class AbstractAsm {
         return val;
     }
 
-    /** Вычисляет размер резерва DS: неотрицательное значение не выше 10000h. */
+    /**
+     * Вычисляет размер DS или счётчик rept: неотрицательное значение не выше 10000h.
+     * В раундах разрешения зависимостей при неразрешённых именах возвращает ноль,
+     * не проверяя диапазон: промежуточное значение собирается из нулей и бывает
+     * мусорным (в том числе отрицательным) — ни DS, ни rept до сошедшейся таблицы
+     * разворачивать нельзя; строгий проход обязан увидеть готовое значение.
+     */
     protected final int evalNonNeg(final @NotNull String expr, final int lineNo, final @NotNull String tag) {
         final int val = evalExpr(expr, lineNo);
+        if (!strictMode && unresolvedRef) {
+            return 0;
+        }
         if ((val < 0) || (val > 0x10000)) {
             throw new AsmError(lineNo, tag + ": некорректный размер " + val);
         }
@@ -918,7 +927,7 @@ abstract class AbstractAsm {
                 if (matchOp(OP_EQ)) {
                     v = (v == parseOr()) ? -1 : 0;
                 } else if (matchOp(OP_NE)) {
-                    v = (v != parseOr()) ? -1 : 0;
+                    v = (v == parseOr()) ? 0 : -1;
                 } else if (matchOp(OP_LT)) {
                     final int r = parseOr();
                     v = (v <  r) ? -1 : 0;
@@ -1141,7 +1150,7 @@ abstract class AbstractAsm {
                 return num;
             }
             if ("(".equals(tok)) {
-                final int v = parseOr();
+                final int v = parseCompare();
                 if (!matchOp(")")) {
                     throw new AsmError(lineNo, "нет ')' в '" + rawExpr + "'");
                 }

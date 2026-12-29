@@ -147,7 +147,7 @@ public final class AsmZ80 extends AbstractAsm {
                 addCode(  op, bytes);
             }
             case ALU8     ->   doAlu8(  op, line, bytes);
-            case INC_DEC  -> doIncDec(  op, line, bytes);
+            case INC_DEC  -> doIncDec(line, bytes);
             case LD       ->     doLd(line, bytes);
             case PUSH_POP ->     doPm(  op, line, bytes);
             case EX       ->     doEx(line, bytes);
@@ -268,8 +268,7 @@ public final class AsmZ80 extends AbstractAsm {
     }
 
     /** INC/DEC над регистром, (HL)/(IX+d)/(IY+d) или парой (включая IX/IY). */
-    private void doIncDec(final @NotNull Op op  ,
-                          final @NotNull SourceLine line,
+    private void doIncDec(final @NotNull SourceLine line,
                           final @NotNull List<Integer> bytes) {
 
         final Operand[] ops = operandsOf(line);

@@ -30,38 +30,38 @@ final class AsmLexer {
      * {@link AbstractAsm} и {@link AsmMacro} сверяют команды строк. Общий дом
      * исключает расхождение написания между классами.
      */
-    static final String DIR_ORG   = "ORG";
-    static final String DIR_END   = "END";
-    static final String DIR_EQU   = "EQU";
-    static final String DIR_DS    = "DS";
-    static final String DIR_DEFS  = "DEFS";
-    static final String DIR_DB    = "DB";
-    static final String DIR_DEFB  = "DEFB";
-    static final String DIR_DW    = "DW";
-    static final String DIR_DEFW  = "DEFW";
+    static final String DIR_ORG   = "ORG"  ;
+    static final String DIR_END   = "END"  ;
+    static final String DIR_EQU   = "EQU"  ;
+    static final String DIR_DS    = "DS"   ;
+    static final String DIR_DEFS  = "DEFS" ;
+    static final String DIR_DB    = "DB"   ;
+    static final String DIR_DEFB  = "DEFB" ;
+    static final String DIR_DW    = "DW"   ;
+    static final String DIR_DEFW  = "DEFW" ;
 
     static final String DIR_MACRO = "MACRO";
-    static final String DIR_ENDM  = "ENDM";
-    static final String DIR_REPT  = "REPT";
+    static final String DIR_ENDM  = "ENDM" ;
+    static final String DIR_REPT  = "REPT" ;
     static final String DIR_LOCAL = "LOCAL";
-    static final String DIR_IF    = "IF";
-    static final String DIR_ELSE  = "ELSE";
+    static final String DIR_IF    = "IF"   ;
+    static final String DIR_ELSE  = "ELSE" ;
     static final String DIR_ENDIF = "ENDIF";
     static final String DIR_ERROR = "ERROR";
 
     /** Имена операторов выражений: ключи вычислителя в {@link AbstractAsm}. */
-    static final String OP_AND  = "AND";
-    static final String OP_OR   = "OR";
-    static final String OP_XOR  = "XOR";
-    static final String OP_MOD  = "MOD";
-    static final String OP_LOW  = "LOW";
+    static final String OP_AND  = "AND" ;
+    static final String OP_OR   = "OR"  ;
+    static final String OP_XOR  = "XOR" ;
+    static final String OP_MOD  = "MOD" ;
+    static final String OP_LOW  = "LOW" ;
     static final String OP_HIGH = "HIGH";
-    static final String OP_EQ   = "EQ";
-    static final String OP_NE   = "NE";
-    static final String OP_LT   = "LT";
-    static final String OP_LE   = "LE";
-    static final String OP_GT   = "GT";
-    static final String OP_GE   = "GE";
+    static final String OP_EQ   = "EQ"  ;
+    static final String OP_NE   = "NE"  ;
+    static final String OP_LT   = "LT"  ;
+    static final String OP_LE   = "LE"  ;
+    static final String OP_GT   = "GT"  ;
+    static final String OP_GE   = "GE"  ;
 
     /**
      * Операторы выражений (регистр не важен): перехватываются вычислителем выражений
@@ -70,15 +70,13 @@ final class AsmLexer {
      * метка с двоеточием может называться {@code ORG}, но не {@code AND}.
      */
     static final Set<String> OPERATOR_WORDS = Set.of(
-            OP_AND, OP_OR, OP_XOR, OP_MOD, OP_LOW, OP_HIGH,
-            OP_EQ,  OP_NE, OP_LT,  OP_LE,  OP_GT,  OP_GE);
+            OP_AND, OP_OR, OP_XOR, OP_MOD, OP_LOW, OP_HIGH, OP_EQ,  OP_NE, OP_LT,  OP_LE,  OP_GT,  OP_GE);
 
     /**
      * Служебные слова макро-диалекта: в именах запрещены наравне с операторами.
      */
     static final Set<String> DIALECT_WORDS = Set.of(
-            DIR_MACRO, DIR_ENDM, DIR_REPT, DIR_LOCAL,
-            DIR_IF, DIR_ELSE, DIR_ENDIF, DIR_ERROR, "TITLE", "ASEG");
+            DIR_MACRO, DIR_ENDM, DIR_REPT, DIR_LOCAL, DIR_IF, DIR_ELSE, DIR_ENDIF, DIR_ERROR, "TITLE", "ASEG");
 
     private static final Map<String, Boolean> SINGLE_BYTE_MAP = new ConcurrentHashMap<>();
     private static final Map<String, String > DIAG_MAP        = buildDiagMap();
@@ -291,7 +289,7 @@ final class AsmLexer {
     static String removeComment(final @NotNull String line, final boolean allowAfPrime) {
         final StringBuilder out = new StringBuilder(line.length());
         char quote = 0;
-        int i = 0;
+        int  i     = 0;
         while (i < line.length()) {
             final char ch = line.charAt(i);
             if (quote != 0) {
@@ -379,10 +377,7 @@ final class AsmLexer {
         return isIdentStart(ch) || Character.isDigit(ch);
     }
 
-    static void validateSymbolName(final @NotNull String name,
-                                   final int lineNo,
-                                   final @NotNull Predicate<String> reservedCheck) {
-
+    static void validateSymbolName(final @NotNull String name, final int lineNo, final @NotNull Predicate<String> reservedCheck) {
         if (name.isEmpty()) {
             throw new AsmError(lineNo, "пустая метка");
         }
@@ -416,26 +411,33 @@ final class AsmLexer {
 
     private static Map<String, String> buildDiagMap() {
         final Map<String, String> m = new LinkedHashMap<>();
+        m.put("вложенные определения макросов не поддерживаются", "nested macro definitions are not supported");
         m.put("висячая запятая без продолжения списка", "dangling comma without continuation");
-        m.put("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved symbol");
-        m.put("зависимости EQU/DS не сходятся", "EQU/DS dependencies did not converge");
-        m.put("недопустимая последовательность байтов", "invalid byte sequence");
         m.put("символ не представим этой кодировкой", "unmappable character for charset");
-        m.put("не закрыт символьный литерал", "unclosed character literal");
+        m.put("превышена глубина вложенности макросов", "macro nesting depth exceeded");
+        m.put("зависимости EQU/DS не сходятся", "EQU/DS dependencies did not converge");
+        m.put("цикл или неразрешимая ссылка в EQU", "EQU cycle or unresolved symbol");
+        m.put("недопустимая последовательность байтов", "invalid byte sequence");
         m.put("неподдержанная форма команды", "unsupported instruction form");
+        m.put("не закрыт символьный литерал", "unclosed character literal");
+        m.put("повторный else в блоке if", "duplicate else in if block");
         m.put("повторное объявление EQU", "duplicate EQU definition");
+        m.put("rept без парного endm", "rept without matching endm");
+        m.put("if без парного endif", "if without matching endif");
         m.put("зарезервированное имя", "reserved identifier");
         m.put("неизвестная команда", "unknown instruction");
-        m.put("неизвестный символ", "unknown identifier");
-        m.put("некорректный размер", "invalid size");
         m.put("пустой элемент списка", "empty list item");
+        m.put("неизвестный символ", "unknown identifier");
+        m.put("вне тела макроса", "outside macro body");
         m.put("лишние операнды", "too many operands");
+        m.put("некорректный размер", "invalid size");
+        m.put("вне блока if", "outside if block");
+        m.put("плохое имя", "invalid identifier");
+        m.put("повтор имени", "duplicate label");
+        m.put("пустая метка", "empty label");
         m.put("операндов", "operands");
         m.put("операнда", "operand");
         m.put("операнд", "operand");
-        m.put("повтор имени", "duplicate label");
-        m.put("плохое имя", "invalid identifier");
-        m.put("пустая метка", "empty label");
         m.put("строка", "line");
         return Collections.unmodifiableMap(m);
     }

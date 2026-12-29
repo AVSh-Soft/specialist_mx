@@ -1,5 +1,6 @@
 package ru.avsh.specialist.mx.units.memory;
 
+import org.jetbrains.annotations.NotNull;
 import ru.avsh.specialist.mx.units.types.MemoryUnit;
 
 import java.util.Arrays;
@@ -20,8 +21,8 @@ public final class MemoryManager implements MemoryUnit {
     private static final int   MAX_STORAGE_UNITS = 50;
     private static final int[] EMPTY_CHAIN       = new int[0];
 
-    private final      int[][] fAddresses   = new     int[2][MAX_STORAGE_UNITS];
-    private final MemoryUnit[] fMemoryUnits = new MemoryUnit[MAX_STORAGE_UNITS];
+    private final      int[][] fAddresses   =  new     int[2][MAX_STORAGE_UNITS];
+    private final MemoryUnit[] fMemoryUnits =  new MemoryUnit[MAX_STORAGE_UNITS];
 
     private int fSize;
     private volatile Snapshot fSnapshot = Snapshot.EMPTY;
@@ -66,23 +67,17 @@ public final class MemoryManager implements MemoryUnit {
      */
     @Override
     public int readByte(final int address) {
-        final int        cleanAddress = address & ADDRESS_MASK;
-        final Snapshot   snapshot     = fSnapshot;
-        final MemoryUnit single       = snapshot.fastUnit[cleanAddress];
+        final int      cleanAddress = address & ADDRESS_MASK;
+        final Snapshot snapshot     = fSnapshot;
+        final MemDev   single       = snapshot.fast[cleanAddress];
         if (single != null) {
-            final int value = single.readByte(cleanAddress - snapshot.fastBase[cleanAddress]);
+            final int value = single.unit.readByte(cleanAddress - single.start);
             return   (value == -1) ? 0xFF : (value & 0xFF);
         }
 
-        final int[] chain = snapshot.chains[cleanAddress];
-        if (chain.length == 0) {
-            return 0xFF;
-        }
-
-        final MemoryUnit[] units  = snapshot.units ;
-        final        int[] starts = snapshot.starts;
-        for (final int idx : chain) {
-            final int value = units[idx].readByte(cleanAddress - starts[idx]);
+        for (final int idx : snapshot.chains[cleanAddress]) {
+            final MemDev memDev = snapshot.memDevs[idx];
+            final int value = memDev.unit.readByte(cleanAddress - memDev.start);
             if (value != -1) {
                 return value & 0xFF;
             }
@@ -98,18 +93,17 @@ public final class MemoryManager implements MemoryUnit {
      */
     @Override
     public int debugReadByte(final int address) {
-        final int        cleanAddress = address & ADDRESS_MASK;
-        final Snapshot   snapshot     = fSnapshot;
-        final MemoryUnit single       = snapshot.fastUnit[cleanAddress];
+        final int      cleanAddress = address & ADDRESS_MASK;
+        final Snapshot snapshot     = fSnapshot;
+        final MemDev   single       = snapshot.fast[cleanAddress];
         if (single != null) {
-            final int value = single.debugReadByte(cleanAddress - snapshot.fastBase[cleanAddress]);
+            final int value = single.unit.debugReadByte(cleanAddress - single.start);
             return   (value == -1) ? 0xFF : (value & 0xFF);
         }
 
-        final MemoryUnit[] units  = snapshot.units ;
-        final        int[] starts = snapshot.starts;
         for (final int idx : snapshot.chains[cleanAddress]) {
-            final int value = units[idx].debugReadByte(cleanAddress - starts[idx]);
+            final MemDev memDev = snapshot.memDevs[idx];
+            final int value = memDev.unit.debugReadByte(cleanAddress - memDev.start);
             if (value != -1) {
                 return value & 0xFF;
             }
@@ -135,24 +129,18 @@ public final class MemoryManager implements MemoryUnit {
      */
     @Override
     public void writeByte(final int address, final int value) {
-        final int        cleanAddress = address & ADDRESS_MASK;
-        final int        data         = value   & 0xFF;
-        final Snapshot   snapshot     = fSnapshot;
-        final MemoryUnit single       = snapshot.fastUnit[cleanAddress];
+        final int      cleanAddress = address & ADDRESS_MASK;
+        final int      data         = value   & 0xFF;
+        final Snapshot snapshot     = fSnapshot;
+        final MemDev   single       = snapshot.fast[cleanAddress];
         if (single != null) {
-            single.writeByte(cleanAddress - snapshot.fastBase[cleanAddress], data);
+            single.unit.writeByte(cleanAddress - single.start, data);
             return;
         }
 
-        final int[] chain = snapshot.chains[cleanAddress];
-        if (chain.length == 0) {
-            return;
-        }
-
-        final MemoryUnit[] units  = snapshot.units ;
-        final        int[] starts = snapshot.starts;
-        for (final int idx : chain) {
-            units[idx].writeByte(cleanAddress - starts[idx], data);
+        for (final int idx : snapshot.chains[cleanAddress]) {
+            final MemDev memDev = snapshot.memDevs[idx];
+            memDev.unit.writeByte(cleanAddress - memDev.start, data);
         }
     }
 
@@ -216,29 +204,32 @@ public final class MemoryManager implements MemoryUnit {
     }
 
     private Snapshot buildSnapshot() {
-        final MemoryUnit[] units  = Arrays.copyOf(fMemoryUnits , fSize);
-        final int[]        starts = Arrays.copyOf(fAddresses[0], fSize);
-        final MemoryUnit[] fastU  = new MemoryUnit[STORAGE_SIZE];
-        final int[]        fastB  = new int[STORAGE_SIZE]  ;
-        final int[][]      chains = new int[STORAGE_SIZE][];
+        final MemDev[] memDevs = new MemDev[fSize];
+        final    int[] buffer  = new    int[fSize];
+        final MemDev[] fast    = new MemDev[STORAGE_SIZE];
+        final  int[][] chains  = new    int[STORAGE_SIZE][];
 
-        final int[] buffer = new int[fSize];
+        for (int i = 0; i < fSize; i++) {
+            memDevs[i] = new MemDev(fMemoryUnits[i], fAddresses[0][i]);
+        }
+
         int[] previous = EMPTY_CHAIN;
 
         for (int address = 0; address < STORAGE_SIZE; address++) {
-             int count   = 0;
-            for (int i   = 0; (i < fSize) && (starts[i] <= address); i++) {
+
+            int count  = 0;
+            for (int i = 0; (i < fSize) && (memDevs[i].start <= address); i++) {
                 if (fAddresses[1][i] >= address) {
                     buffer[count++]  =  i;
                 }
             }
+
             if (count == 0) {
-                chains[address] = EMPTY_CHAIN;
+                chains[address] = EMPTY_CHAIN ;
             } else if (count == 1) {
-                final int idx   = buffer[ 0 ];
-                fastU [address] = units [idx];
-                fastB [address] = starts[idx];
-                chains[address] = EMPTY_CHAIN;
+                final int idx   = buffer [ 0 ];
+                fast  [address] = memDevs[idx];
+                chains[address] = EMPTY_CHAIN ;
             } else if ((previous.length == count) && equalsIndices(previous, buffer, count)) {
                 chains[address] = previous;
             } else {
@@ -247,22 +238,33 @@ public final class MemoryManager implements MemoryUnit {
                 previous        = chain;
             }
         }
-        return new Snapshot(units, starts, fastU, fastB, chains);
+        return new Snapshot(memDevs, fast, chains);
     }
 
-    private record Snapshot(MemoryUnit[] units, int[] starts, MemoryUnit[] fastUnit, int[] fastBase, int[][] chains) {
+    /**
+     * Подготовленный "снимок" устройств памяти, для максимально быстрого доступа.
+     *
+     * @param memDevs устройства памяти
+     * @param fast    не пересекающиеся (без цепочек) устройства памяти, "размазанные" по адресам
+     * @param chains  цепочки для пересекающихся устройств памяти
+     */
+    private record Snapshot(MemDev[] memDevs, MemDev[] fast, int[][] chains) {
 
-        static final Snapshot EMPTY = new Snapshot(
-                new MemoryUnit[0],
-                new        int[0],
-                new MemoryUnit[STORAGE_SIZE],
-                new        int[STORAGE_SIZE],
-                createEmptyChains());
+        static final Snapshot EMPTY = new Snapshot(new MemDev[0], new MemDev[STORAGE_SIZE], createEmptyChains());
 
         private static int[][] createEmptyChains() {
             final int[][] arr = new int[STORAGE_SIZE][];
             Arrays.fill(arr, EMPTY_CHAIN);
             return arr;
         }
+    }
+
+    /**
+     * Устройство памяти.
+     *
+     * @param unit  элемент памяти
+     * @param start начальный адрес размещения
+     */
+    private record MemDev(@NotNull MemoryUnit unit, int start) {
     }
 }

@@ -1,7 +1,5 @@
 package ru.avsh.specialist.mx.tools;
 
-import org.jetbrains.annotations.Nullable;
-
 import java.io.Serial;
 
 /**
@@ -71,7 +69,6 @@ public final class AsmError extends RuntimeException {
         return fKind == KIND_UNKNOWN_SYMBOL;
     }
 
-    @Nullable
     @Override
     public synchronized Throwable fillInStackTrace() {
         // Трассировка не нужна: ассемблер всегда печатает строку и текст ошибки.

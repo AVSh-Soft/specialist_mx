@@ -21,15 +21,15 @@ public final class AsmOpTable {
      * Имена регистров и пар i8080: ключи разбора операндов в {@link Asm8080}.
      * Общий дом с таблицей команд исключает расхождение написания.
      */
-    static final String REG_B   = "B";
-    static final String REG_C   = "C";
-    static final String REG_D   = "D";
-    static final String REG_E   = "E";
-    static final String REG_H   = "H";
-    static final String REG_L   = "L";
-    static final String REG_M   = "M";
-    static final String REG_A   = "A";
-    static final String REG_SP  = "SP";
+    static final String REG_B   = "B"  ;
+    static final String REG_C   = "C"  ;
+    static final String REG_D   = "D"  ;
+    static final String REG_E   = "E"  ;
+    static final String REG_H   = "H"  ;
+    static final String REG_L   = "L"  ;
+    static final String REG_M   = "M"  ;
+    static final String REG_A   = "A"  ;
+    static final String REG_SP  = "SP" ;
     static final String REG_PSW = "PSW";
 
     private static final     String[]    CONDS = {"NZ", "Z", "NC", "C", "PO", "PE", "P", "M"};
