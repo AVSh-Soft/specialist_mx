@@ -17,6 +17,9 @@ public final class ClockSpeedGenerator implements Runnable {
     public  static final int    CYCLES           =                 66_000 ; // Количество тактов, которое необходимо выполнить
     public  static final long   CYCLES_FOR_NANOS = CYCLES * 1_000_000_000L;
 
+    // Миллисекунда в наносекундах: порог осмысленного сна до дедлайна и делитель в мс
+    private static final long MILLIS_OF_NANOS = 1_000_000L;
+
     // Оба массива читаются и меняются только под монитором this: горячий цикл
     // пульса держит его весь пульс, а все мутаторы объявлены synchronized
     private final Object                fMutex          ;
@@ -53,9 +56,9 @@ public final class ClockSpeedGenerator implements Runnable {
 
     @Override
     public void run() {
-        long     startTime = System.nanoTime();
+        long startTime = System.nanoTime();
+        long deadline  = startTime; // Абсолютный дедлайн очередного пульса (ведется накопительно)
         long remainingTime;
-        long       endTime;
 
         // Присваиваем имя потоку
         Thread.currentThread().setName(THREAD_NAME);
@@ -74,13 +77,11 @@ public final class ClockSpeedGenerator implements Runnable {
                             fMutex.wait();
                         }
                     }
-                    // после завершения ожидания, замеряем начальное время
+                    // После паузы время отсчитывается заново: простой не отыгрывается
                     startTime = System.nanoTime();
+                    deadline  = startTime + fCyclesTime;
                 }
 
-                // Рассчитываем конечное время выполнения заданного количества тактов
-                // (подгонка из-за погрешности System.nanoTime())
-                endTime = startTime + fCyclesTime - 100_000L;
                 // Выполняем заданное количество тактов генератора без задержек
                 synchronized (this) {
                     final long end = fCyclesCounter + CYCLES;
@@ -102,17 +103,22 @@ public final class ClockSpeedGenerator implements Runnable {
                     if (Thread.currentThread().isInterrupted()) {
                         break;
                     }
-                    // Усыпляем поток на оставшееся время выполнения заданного количества тактов
+                    // Усыпляем поток на оставшееся до дедлайна время
                     final long currentTime = System.nanoTime();
-                    if ((remainingTime = endTime - currentTime) >= 1_000_000L) {
+                    if ((remainingTime = deadline - currentTime) >= MILLIS_OF_NANOS) {
                         fIntervalTracker.recordInterval(currentTime - startTime);
-                        Thread.sleep(remainingTime / 1_000_000L);
+                        Thread.sleep(remainingTime / MILLIS_OF_NANOS);
                     }
-                    // Делаем точную подгонку под оставшееся время выполнения заданного количества тактов
+                    // Делаем точную подгонку под дедлайн выполнения заданного количества тактов
                     // noinspection StatementWithEmptyBody
-                    while (endTime > (startTime = System.nanoTime())) {
+                    while (deadline > (startTime = System.nanoTime())) {
                         //
                     }
+                    // Дедлайн накопительный: опоздание пульса не сдвигает следующий -
+                    // средний темп равен номиналу, Speaker не накапливает задержку звука
+                    final long  nextDeadline  = deadline   + fCyclesTime;
+                    // Потерю темпа не отыгрываем спринтом: дедлайн переносится
+                    deadline = (nextDeadline <= startTime) ? (startTime + fCyclesTime) : nextDeadline;
                 }
             }
         } catch (InterruptedException _) {

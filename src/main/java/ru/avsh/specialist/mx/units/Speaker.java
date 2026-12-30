@@ -28,6 +28,17 @@ public final class Speaker implements ObserverUnit {
     // Прочие константы
     private static final float SAMPLES_PER_MS   = SAMPLE_RATE  / 1000;
     private static final int   SAMPLES_PER_2MS  = Math.round(2 * SAMPLES_PER_MS);
+    // Синхронизация звука с машиной: расхождение шкал "машина / реальное время" копится в отставании звука
+    private static final float GAIN_NEUTRAL      =  1F;          // Нейтральный коэффициент синхронизации - номинальная разбивка
+    private static final long  WINDOW_UNSET      = -1L;          // Признак того, что окно измерения темпа закрыто
+    private static final long  DRC_PROBE_NANOS   = 100_000_000L; // Интервал проверки темпа (~100 мс)
+    private static final int   DRC_WINDOW_PROBES =  20;          // Окно измерения - проверок (~2 с)
+    private static final int   DRC_MIN_PULSES    =   5;          // Окно короче этого числа пульсов генератора пропускается
+    private static final float DRC_TRACKING      = 0.1F  ;       // Скорость слежения коэффициента за окно
+    private static final float DRC_LEVEL_TRIM    = 0.002F;       // Подтяжка запаса сэмплов к BUF_SAMPLES_TIME
+    private static final float DRC_TRIM_LIMIT    =  1F;          // Предел ошибки запаса - дальше подтяжка не растет
+    private static final float DRC_GAIN_MIN      = 0.98F;        // Нижняя граница коэффициента (сдвиг высоты тона не более ±2%)
+    private static final float DRC_GAIN_MAX      = 1.02F;        // Верхняя граница коэффициента
 
     private final Object fMutex;
     private final SourceDataLine fSDL;
@@ -98,6 +109,18 @@ public final class Speaker implements ObserverUnit {
         private volatile boolean fRunning = false;
         private volatile boolean fBusy    = false;
 
+        // Множитель номинальной разбивки; живет только в потоке процессора - volatile не требуется
+        private float fGain = GAIN_NEUTRAL;
+        // Якоря окна измерения темпа; WINDOW_UNSET - окно еще не открыто
+        private long fRateCycles;
+        private long fRateNanos ;
+        private long fRateFrames = WINDOW_UNSET;
+        private int  fRateChunks ;
+        // Момент следующей периодической проверки темпа
+        private long fNextProbeNanos;
+        // Последний снимок параметров: смена означает смену тактовой частоты
+        private SpeakerParameters fLastParameters;
+
         /**
          * Воспроизводит звук.
          *
@@ -144,6 +167,55 @@ public final class Speaker implements ObserverUnit {
             return fBusy;
         }
 
+        /**
+         * Корректирует коэффициент синхронизации по фактическому темпу машины
+         * за прошедшее окно измерения.
+         *
+         * @param parameters     текущие номинальные параметры разбивки на сэмплы
+         * @param producedFrames количество сэмплов, отправленных в SDL с начала воспроизведения
+         */
+        void adjustGain(final SpeakerParameters parameters, final long producedFrames) {
+            final long nowCycles = fGen.getCyclesCounter    ();
+            final long nowFrames = fSDL.getLongFramePosition();
+            // Первое обращение только открывает окно: внутри окна и машина,
+            // и воспроизведение должны работать установленно
+            if (fRateFrames == WINDOW_UNSET) {
+                fRateCycles =         nowCycles;
+                fRateNanos  = System.nanoTime();
+                fRateFrames =         nowFrames;
+                fRateChunks = 0;
+                return;
+            }
+            if (++fRateChunks < DRC_WINDOW_PROBES) {
+                return;
+            }
+            fRateChunks = 0;
+            final long nowNanos =       System.nanoTime();
+            final long dCycles  = nowCycles - fRateCycles;
+            // Воспроизведение не идет или машина почти не тикала - окно пропускается
+            if (!fSDL.isActive() || (dCycles < (parameters.fBufCyclesTime * DRC_MIN_PULSES))) {
+                fRateCycles = nowCycles;
+                fRateNanos  = nowNanos ;
+                fRateFrames = nowFrames;
+                return;
+            }
+            // Фактический темп машины против номинального - он и есть искомый коэффициент
+            // (шкала SDL не участвует: ее позиция фреймов груба). Счетчик тактов квантуется
+            // пульсами, поэтому окно длинное, а слежение медленное
+            final long  dNanos   = nowNanos - fRateNanos;
+                  float measured = (float) (dNanos / ((double) dCycles * parameters.fNanosPerCycle));
+            // Подтяжка запаса сэмплов гасит остаточный сдвиг шкал,
+            // который слежение за темпом оставляет постоянным смещением
+            final float err = (BUF_SAMPLES_TIME - (producedFrames - nowFrames)) / (float) BUF_SAMPLES_TIME;
+            measured *=  1F + (DRC_LEVEL_TRIM   * Math.clamp(err, -DRC_TRIM_LIMIT, DRC_TRIM_LIMIT));
+            // Плавное слежение - скачкообразная правка слышима как чирп
+            fGain = Math.clamp(fGain + (DRC_TRACKING * (measured - fGain)), DRC_GAIN_MIN, DRC_GAIN_MAX);
+            // Окно перезапускается от текущих показаний
+            fRateCycles = nowCycles;
+            fRateNanos  = nowNanos ;
+            fRateFrames = nowFrames;
+        }
+
         @Override
         public void run() {
             int     samples  ;
@@ -158,6 +230,27 @@ public final class Speaker implements ObserverUnit {
                 for (; ; ) {
                     // Обращение к параметрам только в начале цикла
                     final SpeakerParameters parameters = fParameters.get();
+                    // Смена снимка = смена частоты: якорям нельзя охватывать оба режима,
+                    // окно открывается заново
+                    if (parameters != fLastParameters) {
+                        fLastParameters = parameters;
+                        fRateFrames     = WINDOW_UNSET;
+                    }
+
+                    // Номинальные параметры, умноженные на коэффициент; амплитудный фактор
+                    // делится на него, чтобы размах не зависел от подстройки. Подстройка
+                    // подхватывается со следующей итерации внешнего цикла
+                    final float cyclesPerSample     = parameters.fCyclesPerSample     * fGain;
+                    final float halfCyclesPerSample = parameters.fHalfCyclesPerSample * fGain;
+                    final float audioLevelFactor    = parameters.fAudioLevelFactor    / fGain;
+
+                    // Проверка по времени, а не по границам порций: в установившемся
+                    // режиме порции уходят мелкими довесками мимо границы буфера
+                    final long probeNanos = System.nanoTime();
+                    if (probeNanos >= fNextProbeNanos) {
+                        fNextProbeNanos = probeNanos + DRC_PROBE_NANOS;
+                        adjustGain(parameters, samplesCounter);
+                    }
 
                     // Если очередь пуста -
                     if (fSoundQueue.isEmpty()) {
@@ -205,6 +298,9 @@ public final class Speaker implements ObserverUnit {
                             positive = negative = 0F;
                             // Читаем текущее значение счетчика сэмплов SDL
                             samplesCounter = fSDL.getLongFramePosition();
+                            // Синхронизация заново: номинальный коэффициент, окно закрыто
+                            fGain       = GAIN_NEUTRAL;
+                            fRateFrames = WINDOW_UNSET;
                             // Перед обработкой звуковых данных, заполняем очередь до значения fBufCyclesTime
                             for (long endTime = fGen.getCyclesCounter() + parameters.fBufCyclesTime - fSoundQueue.getTime(), timeLeft;
                                  (timeLeft = Math.min(endTime - fGen.getCyclesCounter(), parameters.fBufCyclesTime - fSoundQueue.getTime())) > 0;) {
@@ -225,27 +321,30 @@ public final class Speaker implements ObserverUnit {
                         halfCycle = fSoundQueue.pollInt();
                         // Разбиваем полупериод из очереди на семплы
                         if (bit) {
-                            positive += (float) halfCycle;
+                            positive += halfCycle;
                         } else {
-                            negative += (float) halfCycle;
+                            negative += halfCycle;
                         }
-                        for (; positive + negative >= parameters.fCyclesPerSample; index++) {
+                        for (; positive + negative >= cyclesPerSample; index++) {
                             // Выполняем воспроизведение, если буфер заполнен сэмплами до значения BUF_SAMPLES_TIME (или до fBufSize, если BUF_SAMPLES_TIME > fBufSize)
                             if (index == Math.min(BUF_SAMPLES_TIME, fBufSize)) {
-                                playSound(fBuf, index);
+                                // Подстройка коэффициента синхронизации - до отправки порции:
+                                // запас сэмплов меряется по уже отправленному
+                                adjustGain(parameters, samplesCounter);
+                                playSound (fBuf, index);
                                 // увеличиваем счетчик сэмплов
                                 samplesCounter += index;
                                 index = 0;
                             }
                             // Амплитуду каждого сэмпла считаем как среднее арифметическое значений на участке CYCLES_PER_SAMPLE
                             if (bit) {
-                                fBuf[index] = (byte) Math.round((parameters.fHalfCyclesPerSample - negative) * parameters.fAudioLevelFactor);
-                                positive -= parameters.fCyclesPerSample - negative;
-                                negative = 0F;
+                                fBuf[index] = (byte) Math.round((halfCyclesPerSample - negative) * audioLevelFactor);
+                                positive   -= cyclesPerSample - negative;
+                                negative    = 0F;
                             } else {
-                                fBuf[index] = (byte) Math.round((positive - parameters.fHalfCyclesPerSample) * parameters.fAudioLevelFactor);
-                                negative -= parameters.fCyclesPerSample - positive;
-                                positive = 0F;
+                                fBuf[index] = (byte) Math.round((positive - halfCyclesPerSample) * audioLevelFactor);
+                                negative   -= cyclesPerSample - positive;
+                                positive    = 0F;
                             }
                         }
                     }
@@ -400,6 +499,8 @@ public final class Speaker implements ObserverUnit {
     }
 
     private static class SpeakerParameters {
+        private static final float NANOS_PER_SECOND = 1_000_000_000F; // Наносекунд в секунде
+
         // Параметры для разбивки на сэмплы
         private final float fCyclesPerSample    ;
         private final float fHalfCyclesPerSample;
@@ -410,6 +511,8 @@ public final class Speaker implements ObserverUnit {
         private final long  fBufCyclesTime      ;
         // Прочие Параметры
         private final float fAudioLevelFactor   ;
+        // Наносекунд на такт - масштаб для измерения фактического темпа машины
+        private final float fNanosPerCycle      ;
 
         public SpeakerParameters(@NotNull ClockSpeedGenerator gen) {
             this.fCyclesPerSample     =  gen.getClockSpeed()  / SAMPLE_RATE;
@@ -422,6 +525,8 @@ public final class Speaker implements ObserverUnit {
             this.fBufCyclesTime       = (gen.getClockSpeed()  * (long) BUF_TIME) / 1000;
             // Уровень громкости 25%
             this.fAudioLevelFactor    = (128 / this.fHalfCyclesPerSample) * 0.25F;
+            // Наносекунды на такт
+            this.fNanosPerCycle       = NANOS_PER_SECOND / gen.getClockSpeed();
         }
     }
 }
