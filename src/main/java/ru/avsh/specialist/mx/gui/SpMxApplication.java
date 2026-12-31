@@ -117,6 +117,11 @@ public class SpMxApplication extends Application {
         this.fSpMX = new SpecialistMX();
     }
 
+    /**
+     * Записывает в файл "error.log" ошибку, если таковая имелась при закрытии эмулятора.
+     *
+     * @param e исключение
+     */
     private static void writeErrorLog(final Exception e) {
         try (final var pw = new PrintWriter(Files.newBufferedWriter(APP_PATH.resolve("error.log"),
                 StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND))) {
@@ -691,13 +696,13 @@ public class SpMxApplication extends Application {
             }
             // Останавливаем компьютер
             fSpMX.pause(true, true);
+            // Прерываем поток тактового генератора
+            fSpMX.getGenThread().interrupt();
             // Закрываем открытые ресурсы запоминающих устройств
             fSpMX.getMemoryManager().close();
         } catch (Exception e) {
             writeErrorLog (e);
         }
-        // Прерываем поток тактового генератора
-        fSpMX.getGenThread().interrupt();
         // Завершаем приложение
         System.exit(0);
     }
