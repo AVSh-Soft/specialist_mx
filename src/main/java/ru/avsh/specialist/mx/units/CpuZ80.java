@@ -6,8 +6,6 @@ import ru.avsh.specialist.mx.units.memory.MemoryManager;
 import ru.avsh.specialist.mx.units.types.CpuDebugCore;
 
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Класс "Процессор Zilog Z80".
@@ -128,10 +126,11 @@ public final class CpuZ80 extends CpuDebugCore {
     private final int[]         fRegsAlt   ;
     private final MemoryManager fMemManager;
     private final MemoryManager fIoManager ;
-    private final AtomicInteger fCycles    ;
-    private final AtomicInteger fHoldPhase ;
-    private final AtomicBoolean fActive    ;
 
+    private volatile int     fHoldPhase;
+    private volatile boolean fActive   ;
+
+    private int     fCycles          ;
     private int     fOpCode          ;
     private int     fIX              ; // Регистр IX
     private int     fIY              ; // Регистр IY
@@ -164,10 +163,6 @@ public final class CpuZ80 extends CpuDebugCore {
                 fQ = 0;
                 fI = 0;
                 fR = 0;
-
-           fCycles = new AtomicInteger();
-        fHoldPhase = new AtomicInteger();
-           fActive = new AtomicBoolean();
     }
 
     /**
@@ -183,7 +178,7 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public boolean isActive() {
-        return fActive.get();
+        return fActive;
     }
 
     /**
@@ -191,7 +186,7 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public void setActive(final boolean active) {
-        fActive.set(active);
+        fActive = active;
     }
 
     /**
@@ -207,16 +202,17 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public synchronized void reset(final boolean clear) {
+        fCycles = 0;
         if (clear) {
             Arrays.fill(fRegs   , 0);
             Arrays.fill(fRegsAlt, 0);
-            fIX = 0;
-            fIY = 0;
+            fIX     = 0;
+            fIY     = 0;
             fIndexMode = INDEX_NONE;
             fMemPtr = 0;
-            fQ = 0;
-            fI = 0;
-            fR = 0;
+            fQ      = 0;
+            fI      = 0;
+            fR      = 0;
             fInterruptEnabled = false;
         } else {
             setPC(0);
@@ -262,19 +258,18 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public void hold(final boolean mode) {
-        if ((fSpMX != null) && ((fHoldPhase.get() == HOLD_IS_NOT_SET) == mode)) {
+        if ((fSpMX != null) && ((fHoldPhase == HOLD_IS_NOT_SET) == mode)) {
             if (mode) {
                 if (ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
-                    fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
+                    fHoldPhase = HOLD_ACKNOWLEDGE;
                 } else {
-                    fHoldPhase.getAndSet(HOLD_IN_PROCESS);
-                    // noinspection StatementWithEmptyBody
-                    while (!fSpMX.isPaused() && (fHoldPhase.get() == HOLD_IN_PROCESS)) {
-                        //
+                    fHoldPhase = HOLD_IN_PROCESS ;
+                    while (!fSpMX.isPaused() && (fHoldPhase == HOLD_IN_PROCESS)) {
+                        Thread.onSpinWait();
                     }
                 }
             } else {
-                fHoldPhase.getAndSet(HOLD_IS_NOT_SET);
+                fHoldPhase = HOLD_IS_NOT_SET;
             }
         }
     }
@@ -284,7 +279,7 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public boolean isHoldAcknowledge() {
-        return fHoldPhase.get() == HOLD_ACKNOWLEDGE;
+        return fHoldPhase == HOLD_ACKNOWLEDGE;
     }
 
     /**
@@ -328,33 +323,32 @@ public final class CpuZ80 extends CpuDebugCore {
      */
     @Override
     public boolean cycle() {
-        if (!fActive.get()) {
+        if (!fActive) {
             return true;
         }
-        if (fCycles.get() <= 1) {
-            return switch (fHoldPhase.get()) {
+        if (fCycles <= 1) {
+            return switch (fHoldPhase) {
                 case HOLD_IS_NOT_SET -> {
-                    fCycles.set(cmdStart());
+                    fCycles = cmdStart();
                     yield false;
                 }
                 case HOLD_IN_PROCESS -> {
-                    fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
+                    fHoldPhase = HOLD_ACKNOWLEDGE;
                     yield true;
                 }
                 case HOLD_ACKNOWLEDGE -> true;
                 default -> {
-                    fHoldPhase.getAndSet(HOLD_IS_NOT_SET);
-                    fCycles.set(cmdStart());
+                    fHoldPhase = HOLD_IS_NOT_SET;
+                    fCycles = cmdStart();
                     yield false;
                 }
             };
-        } else {
-            if (fCycles.decrementAndGet() == 1) {
-                // Команда исполнена целиком: проверяем ловушку для следующей
-                // (как у I8080 в cmdFinish()), PC уже указывает на неё
-                checkTraps(getPC());
-                return true;
-            }
+        }
+        if (--fCycles == 1) {
+            // Команда исполнена целиком: проверяем ловушку для следующей
+            // (как у I8080 в cmdFinish()), PC уже указывает на неё
+            checkTraps(getPC());
+            return true;
         }
         return false;
     }

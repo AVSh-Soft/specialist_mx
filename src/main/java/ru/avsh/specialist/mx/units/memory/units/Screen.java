@@ -9,7 +9,6 @@ import ru.avsh.specialist.mx.units.types.MemoryUnit;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Адресуемое устройство "Экран 'Специалиста MX'".
@@ -32,12 +31,11 @@ public class Screen extends WritableImage implements MemoryUnit {
     private static final int BUFFER_SIZE  = SCREEN_HEIGHT * SCREEN_WIDTH;
     private static final int STORAGE_SIZE = BUFFER_SIZE >> 3;
 
-    private final AtomicBoolean fEnable ;
-    private final AtomicBoolean fChanges;
-    private final AtomicBoolean fColorChangeEnable;
+    private final AtomicBoolean fChanges = new AtomicBoolean(false);
 
-    private final AtomicInteger fFgColor;
-    private final AtomicInteger fBgColor;
+    private volatile boolean fEnable            = true;
+    private volatile boolean fColorChangeEnable = true;
+    private volatile int     fColor             = DEFAULT_COLOR;
 
     private final byte[]         fImageBuffer;
     private final byte[]         fColorBuffer;
@@ -46,19 +44,13 @@ public class Screen extends WritableImage implements MemoryUnit {
     public Screen() {
         super(SCREEN_WIDTH, SCREEN_HEIGHT);
 
-        fEnable            = new AtomicBoolean(true );
-        fChanges           = new AtomicBoolean(false);
-        fColorChangeEnable = new AtomicBoolean(true );
-
-        fFgColor = new AtomicInteger();
-        fBgColor = new AtomicInteger();
-        setColor(DEFAULT_COLOR);
-
         final PixelWriter             pixelWriter = this.getPixelWriter();
         final PixelFormat<ByteBuffer> pixelFormat = PixelFormat.createByteIndexedInstance(COLORS);
 
         fImageBuffer    = new byte[ BUFFER_SIZE];
         fColorBuffer    = new byte[STORAGE_SIZE];
+        Arrays.fill(fColorBuffer, (byte) DEFAULT_COLOR);
+
         fAnimationTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
@@ -77,44 +69,47 @@ public class Screen extends WritableImage implements MemoryUnit {
 
     @Override
     public void writeByte(int address, int value) {
-        if (fEnable.get() && (address >= 0) && (address < STORAGE_SIZE)) {
-            fChanges.getAndSet(true);
+        if (fEnable && (address >= 0) && (address < STORAGE_SIZE)) {
+            final int color;
+            if (fColorChangeEnable) {
+                color = fColor;
+                fColorBuffer[address] = (byte) color;
+            } else {
+                color = fColorBuffer[address] & 0xFF;
+            }
 
-            for (int idx  = (SCREEN_WIDTH * (address & 0xFF)) + ((address >> 5) & 0xFFFFFFF8),
-                     end  = idx + 8,
-                     mask = 0x80; idx < end; idx++, mask >>= 1) {
+            final byte   fg  = (byte) (color >>>  4);
+            final byte   bg  = (byte) (color & 0x0F);
+            final byte[] buf = fImageBuffer;
+            final int    idx = (SCREEN_WIDTH * (address & 0xFF)) + ((address >> 5) & 0xFFFFFFF8);
 
-                final int fgColor;
-                final int bgColor;
-                if (fColorChangeEnable.get()) {
-                    fgColor = fFgColor.get();
-                    bgColor = fBgColor.get();
-                    fColorBuffer[address] = (byte) ((fgColor << 4) | bgColor);
-                } else {
-                    final byte color = fColorBuffer[address];
-                    fgColor = (color & 0xF0) >> 4;
-                    bgColor =  color & 0x0F;
-                }
+            buf[idx    ] = ((value & 0x80) == 0) ? bg : fg;
+            buf[idx + 1] = ((value & 0x40) == 0) ? bg : fg;
+            buf[idx + 2] = ((value & 0x20) == 0) ? bg : fg;
+            buf[idx + 3] = ((value & 0x10) == 0) ? bg : fg;
+            buf[idx + 4] = ((value & 0x08) == 0) ? bg : fg;
+            buf[idx + 5] = ((value & 0x04) == 0) ? bg : fg;
+            buf[idx + 6] = ((value & 0x02) == 0) ? bg : fg;
+            buf[idx + 7] = ((value & 0x01) == 0) ? bg : fg;
 
-                fImageBuffer[idx] = (byte) (((value & mask) == 0) ? bgColor : fgColor);
+            if (!fChanges.get()) {
+                fChanges.set(true);
             }
         }
     }
 
     @Override
     public void reset(boolean clear) {
-        setColor(DEFAULT_COLOR);
-
-                   fEnable.getAndSet(true );
-                  fChanges.getAndSet(false);
-        fColorChangeEnable.getAndSet(true );
+        fColor             = DEFAULT_COLOR;
+        fEnable            = true;
+        fColorChangeEnable = true;
 
         if (clear) {
             Arrays.fill(fImageBuffer, (byte) 0);
             Arrays.fill(fColorBuffer, (byte) DEFAULT_COLOR);
-            // Сброс снял отложенную перерисовку — без этой пометки очищенный буфер
-            // попал бы на экран только после следующей записи процессора в видеопамять.
             fChanges.set(true);
+        } else {
+            fChanges.set(false);
         }
     }
 
@@ -129,8 +124,7 @@ public class Screen extends WritableImage implements MemoryUnit {
      * @param color старший полубайт - цвет изображения, младший полубайт - цвет фона
      */
     public void setColor(int color) {
-        fFgColor.getAndSet((color & 0xF0) >> 4);
-        fBgColor.getAndSet( color & 0x0F);
+        fColor = color & 0xFF;
     }
 
     /**
@@ -139,15 +133,15 @@ public class Screen extends WritableImage implements MemoryUnit {
      * @param value true - включает, false - отключает
      */
     void setEnable(boolean value) {
-        fEnable.getAndSet( value);
+        fEnable = value;
     }
 
     /**
      * Включает/отключает изменение цвета на экране.
      *
-     * @param value  true - включает, false - отключает
+     * @param value true - включает, false - отключает
      */
     public void setColorChangeEnable(boolean value) {
-        fColorChangeEnable.getAndSet(        value);
+        fColorChangeEnable = value;
     }
 }

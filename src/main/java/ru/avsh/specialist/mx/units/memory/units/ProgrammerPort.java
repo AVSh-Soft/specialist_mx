@@ -57,7 +57,7 @@ public final class ProgrammerPort implements MemoryUnit {
                         result |= fPC & 0x0F;
                     }
                     if ((fPR & 0b1000_1100) == 0b1000_0000) { // режим - 0, порт C7-C4 - вывод
-                        result |= fPC | 0xF0;
+                        result |= fPC & 0xF0;
                     }
                 }
                 default -> {

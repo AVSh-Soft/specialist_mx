@@ -27,7 +27,7 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
     private final Counter fCounter1;
     private final Counter fCounter2;
 
-    private boolean fPause;
+    private volatile boolean fPause;
 
     //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
     /**
@@ -327,6 +327,9 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
         void step() {
             // Сбрасываем индикатор изменения состояния выхода OUT
             fOutChanged = false;
+            if (fPhase == 0) {
+                return;
+            }
             // Выполняем один цикл счетчика
             switch (fMode) {
                 case 0 -> {
@@ -346,32 +349,30 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                         3|high  |infinity|0..1 |3   |counting down
 
                     Gate level sensitive only. Low disables counting, high enables it. */
-                    if (fPhase > 0) {
-                        switch (fPhase) {
-                            case 1 -> {
-                                fPhase = 2;
-                                fValue = fInitValue;
-                                setOut(false);
+                    switch (fPhase) {
+                        case 1 -> {
+                            fPhase = 2;
+                            fValue = fInitValue;
+                            setOut(false);
+                        }
+                        case 2 -> {
+                            if (fValue > 1) {
+                                fValue--;
+                            } else {
+                                fPhase = 3;
+                                fValue = fMaxInitValue;
+                                setOut(true);
                             }
-                            case 2 -> {
-                                if (fValue > 1) {
-                                    fValue--;
-                                } else {
-                                    fPhase = 3;
-                                    fValue = fMaxInitValue;
-                                    setOut(true);
-                                }
+                        }
+                        case 3 -> {
+                            if (fValue > 1) {
+                                fValue--;
+                            } else {
+                                fValue = fMaxInitValue;
                             }
-                            case 3 -> {
-                                if (fValue > 1) {
-                                    fValue--;
-                                } else {
-                                    fValue = fMaxInitValue;
-                                }
-                            }
-                            default -> {
-                                //
-                            }
+                        }
+                        default -> {
+                            //
                         }
                     }
                 }
@@ -440,34 +441,32 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                     Gate low disables counting and sets output immediately high.
                     Rising-edge reloads count and initiates counting
                     Gate high enables counting. */
-                    if (fPhase > 0) {
-                        switch (fPhase) {
-                            case 1 -> {
-                                fPhase      = 2;
-                                fValue      = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
-                                fOutChanged = true;                       // Для коррекции граничного значения при чтении начального значения счетчика
+                    switch (fPhase) {
+                        case 1 -> {
+                            fPhase = 2;
+                            fValue = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
+                            fOutChanged = true;                  // Для коррекции граничного значения при чтении начального значения счетчика
+                        }
+                        case 2 -> {
+                            if (fValue > fMinInitValue) {
+                                fValue -= 2;
+                            } else {
+                                fPhase = 3;
+                                fValue = fInitValue & 0x1FFFE; // Нечетные граничные значения заменяем на четные
+                                setOut(false);
                             }
-                            case 2 -> {
-                                if (fValue > fMinInitValue) {
-                                    fValue -= 2;
-                                } else {
-                                    fPhase = 3;
-                                    fValue = fInitValue & 0x1FFFE; // Нечетные граничные значения заменяем на четные
-                                    setOut(false);
-                                }
+                        }
+                        case 3 -> {
+                            if (fValue > fMinInitValue) {
+                                fValue -= 2;
+                            } else {
+                                fPhase = 2;
+                                fValue = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
+                                setOut(true);
                             }
-                            case 3 -> {
-                                if (fValue > fMinInitValue) {
-                                    fValue -= 2;
-                                } else {
-                                    fPhase = 2;
-                                    fValue = (fInitValue + 1) & 0x1FFFE; // Нечетные граничные значения заменяем на +1 четные
-                                    setOut(true);
-                                }
-                            }
-                            default -> {
-                                //
-                            }
+                        }
+                        default -> {
+                            //
                         }
                     }
                 }
@@ -537,7 +536,7 @@ public final class ProgrammableTimer implements MemoryUnit, ClockedUnit {
                 fCounter2.step();
             }
             // Выводим звук
-            if ((fSpeaker != null) && (((fCounter0.isChanged() ^ fCounter0.isOut()) || (fCounter2.isChanged() ^ fCounter2.isOut())) ^ (fCounter0.isOut() || fCounter2.isOut()))) {
+            if ((fSpeaker != null) && (fCounter0.isChanged() || fCounter2.isChanged())) {
                  fSpeaker.play8253(!(fCounter0.isOut() || fCounter2.isOut()));
             }
         }

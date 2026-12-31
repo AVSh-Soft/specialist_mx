@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Адресуемое устройство "Порт клавиатуры Specialist_MX на базе КР580ВВ55А (i8255A)".
@@ -291,8 +290,8 @@ public final class KeyboardPort implements MemoryUnit {
     private final Speaker fSpeaker;
     private final Map<KeyCode, Integer> fKeyBuffer;
 
-    private final AtomicBoolean fShiftKey;
-    private final AtomicBoolean fKeyboardMode;
+    private volatile boolean fShiftKey    ;
+    private volatile boolean fKeyboardMode;
 
     /**
      * Конструктор.
@@ -303,9 +302,6 @@ public final class KeyboardPort implements MemoryUnit {
         fPR        = 0b1001_1011; // начальная инициализация - режим 0, все порты на ввод
         fSpeaker   =     speaker;
         fKeyBuffer = new ConcurrentHashMap<>();
-
-        fShiftKey     = new AtomicBoolean(false);
-        fKeyboardMode = new AtomicBoolean(false);
     }
 
     @Override
@@ -321,7 +317,7 @@ public final class KeyboardPort implements MemoryUnit {
                 case 0 -> {
                     if ((fPR & 0b1101_0000) == 0b1000_0000) { // режим - 0 или 1, порт А - вывод
                         result = fPA;
-                    } else if ((fPR & 0b1101_0010) == 0b1001_0000) { // режим - 0 или 1, порт А - ввод, порт B - вывод
+                    } else if (((fPR & 0b1101_0010) == 0b1001_0000) && !fKeyBuffer.isEmpty()) { // режим - 0 или 1, порт А - ввод, порт B - вывод
                         for (final int rawMask : fKeyBuffer.values()) {
                             final int curBitMask = rawMask & KEY_MASK;
                             if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
@@ -336,10 +332,12 @@ public final class KeyboardPort implements MemoryUnit {
                     } else {
                         switch (fPR & 0b1101_0111) {
                             case 0b1000_0010 -> {
-                                for (final int rawMask : fKeyBuffer.values()) {
-                                    final int curBitMask = rawMask & KEY_MASK;
-                                    if ((curBitMask != 0) && ((((fPC << 8) | fPA) & curBitMask & 0xFFF) == 0)) {
-                                        result &= ~(curBitMask >> 12);
+                                if (!fKeyBuffer.isEmpty()) {
+                                    for (final int rawMask : fKeyBuffer.values()) {
+                                        final int curBitMask = rawMask & KEY_MASK;
+                                        if ((curBitMask != 0) && ((((fPC << 8) | fPA) & curBitMask & 0xFFF) == 0)) {
+                                            result &= ~(curBitMask >> 12);
+                                        }
                                     }
                                 }
                                 if (isEffectiveShiftPressed()) {
@@ -350,10 +348,12 @@ public final class KeyboardPort implements MemoryUnit {
                             // 0b1000_0110: -//-, но порт С3-С0 - в режиме 1 (хз что будет)
                             // 0b1000_0111: -//-, но порт С3-С0 - в режиме 1 (хз что будет)
                             case 0b1000_0011, 0b1000_0110, 0b1000_0111 -> {
-                                for (final int rawMask : fKeyBuffer.values()) {
-                                    final int curBitMask = rawMask & KEY_MASK;
-                                    if ((curBitMask != 0) && ((fPA & curBitMask & 0xFF) == 0)) {
-                                        result &= ~(curBitMask >> 12);
+                                if (!fKeyBuffer.isEmpty()) {
+                                    for (final int rawMask : fKeyBuffer.values()) {
+                                        final int curBitMask = rawMask & KEY_MASK;
+                                        if ((curBitMask != 0) && ((fPA & curBitMask & 0xFF) == 0)) {
+                                            result &= ~(curBitMask >> 12);
+                                        }
                                     }
                                 }
                                 if (isEffectiveShiftPressed()) {
@@ -361,10 +361,12 @@ public final class KeyboardPort implements MemoryUnit {
                                 }
                             }
                             case 0b1001_0010 -> {
-                                for (final int rawMask : fKeyBuffer.values()) {
-                                    final int curBitMask = rawMask & KEY_MASK;
-                                    if ((curBitMask != 0) && (((fPC << 8) & curBitMask & 0xF00) == 0)) {
-                                        result &= ~(curBitMask >> 12);
+                                if (!fKeyBuffer.isEmpty()) {
+                                    for (final int rawMask : fKeyBuffer.values()) {
+                                        final int curBitMask = rawMask & KEY_MASK;
+                                        if ((curBitMask != 0) && (((fPC << 8) & curBitMask & 0xF00) == 0)) {
+                                            result &= ~(curBitMask >> 12);
+                                        }
                                     }
                                 }
                                 if (isEffectiveShiftPressed()) {
@@ -379,10 +381,12 @@ public final class KeyboardPort implements MemoryUnit {
                 }
                 case 2 -> {
                     if ((fPR & 0b1100_0111) == 0b1000_0001) { // режим группы A - 0 или 1, режим группы B - 0, порт B - вывод, порт C3-C0 - ввод
-                        for (final int rawMask : fKeyBuffer.values()) {
-                            final int curBitMask = rawMask & KEY_MASK;
-                            if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
-                                result &= ~((curBitMask >> 8) & 0xF);
+                        if (!fKeyBuffer.isEmpty()) {
+                            for (final int rawMask : fKeyBuffer.values()) {
+                                final int curBitMask = rawMask & KEY_MASK;
+                                if ((curBitMask != 0) && ((fPB & (curBitMask >> 12)) == 0)) {
+                                    result &= ~((curBitMask >> 8) & 0xF);
+                                }
                             }
                         }
                         if ((fPR & 0b10_1000) == 0) { // режим группы A - 0, порт C7-C4 - вывод
@@ -462,7 +466,7 @@ public final class KeyboardPort implements MemoryUnit {
     public void reset(boolean clear) {
         fPA = fPB = fPC = 0;
         fPR =   0b1001_1011; // режим 0, все порты на ввод
-        fShiftKey.getAndSet(false);
+        fShiftKey =   false;
         if (clear) {
             clearKeyBuffer();
         }
@@ -504,7 +508,7 @@ public final class KeyboardPort implements MemoryUnit {
      * @return false = "Специалист MX" / true = стандартный "Специалист"
      */
     public boolean isKeyboardMode() {
-        return fKeyboardMode.get();
+        return fKeyboardMode;
     }
 
     /**
@@ -513,16 +517,16 @@ public final class KeyboardPort implements MemoryUnit {
      * @param keyboardMode false = "Специалист MX" / true = стандартный "Специалист"
      */
     public void setKeyboardMode(boolean keyboardMode) {
-        fKeyboardMode.getAndSet(keyboardMode);
+        fKeyboardMode = keyboardMode;
     }
 
     /**
      * Очищает клавиатурный буфер.
      */
     public void clearKeyBuffer() {
-        fShiftKey.set(false);
+        fShiftKey = false;
         if (!fKeyBuffer.isEmpty()) {
-             fKeyBuffer.clear();
+            fKeyBuffer.clear();
         }
     }
 
@@ -535,8 +539,12 @@ public final class KeyboardPort implements MemoryUnit {
      * @return true = событие клавиатуры обработано
      */
     public boolean keyCodeReceiver(final boolean flagKeyPressed, final KeyCode keyCode, final String text) {
-        if (KeyCode.SHIFT.equals(keyCode)) {
-            fShiftKey.set(flagKeyPressed);
+        if (keyCode == null) {
+            return false;
+        }
+
+        if (KeyCode.SHIFT == keyCode) {
+            fShiftKey = flagKeyPressed;
             return true;
         }
 
@@ -575,7 +583,7 @@ public final class KeyboardPort implements MemoryUnit {
         }
 
         // 2. Разрешение коллизий символов PC <-> Специалист
-        if (fShiftKey.get()) {
+        if (fShiftKey) {
             switch (keyCode) {
                 case DIGIT2    : return 0x08_008 | SHIFT_FORCE_OFF; // '@'
                 case DIVIDE    : return 0x08_002 | SHIFT_FORCE_OFF; // 'Numpad /'
@@ -611,18 +619,20 @@ public final class KeyboardPort implements MemoryUnit {
         }
 
         // 3. Все остальные клавиши по стандартным таблицам
-        return fKeyboardMode.get() ? BIT_MASKS_ST.get(keyCode) : BIT_MASKS_MX.get(keyCode);
+        return fKeyboardMode ? BIT_MASKS_ST.get(keyCode) : BIT_MASKS_MX.get(keyCode);
     }
 
     private boolean isEffectiveShiftPressed() {
-        boolean shift = fShiftKey.get();
-        for (final int mask : fKeyBuffer.values()) {
-             if ((mask & SHIFT_FORCE_OFF) != 0) {
-                 return false;
-             }
-             if ((mask & SHIFT_FORCE_ON ) != 0) {
-                 shift = true;
-             }
+        boolean shift = fShiftKey;
+        if (!fKeyBuffer.isEmpty()) {
+            for (final int mask : fKeyBuffer.values()) {
+                if ((mask & SHIFT_FORCE_OFF) != 0) {
+                    return false;
+                }
+                if ((mask & SHIFT_FORCE_ON) != 0) {
+                    shift = true;
+                }
+            }
         }
         return shift;
     }
