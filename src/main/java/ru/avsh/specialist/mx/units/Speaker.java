@@ -233,7 +233,7 @@ public final class Speaker implements ObserverUnit {
                     // Смена снимка = смена частоты: якорям нельзя охватывать оба режима,
                     // окно открывается заново
                     if (parameters != fLastParameters) {
-                        fLastParameters = parameters;
+                        fLastParameters = parameters  ;
                         fRateFrames     = WINDOW_UNSET;
                     }
 
@@ -321,9 +321,9 @@ public final class Speaker implements ObserverUnit {
                         halfCycle = fSoundQueue.pollInt();
                         // Разбиваем полупериод из очереди на семплы
                         if (bit) {
-                            positive += halfCycle;
+                            positive += (float) halfCycle;
                         } else {
-                            negative += halfCycle;
+                            negative += (float) halfCycle;
                         }
                         for (; positive + negative >= cyclesPerSample; index++) {
                             // Выполняем воспроизведение, если буфер заполнен сэмплами до значения BUF_SAMPLES_TIME (или до fBufSize, если BUF_SAMPLES_TIME > fBufSize)
@@ -484,7 +484,7 @@ public final class Speaker implements ObserverUnit {
             for (int t = BUF_TIME; (fSoundProcessor.fRunning || fSoundProcessor.fBusy) && (t > 0); t--) {
                 try {
                     Thread.sleep(1L);
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
             }
