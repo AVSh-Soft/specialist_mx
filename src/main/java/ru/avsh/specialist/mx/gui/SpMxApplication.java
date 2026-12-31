@@ -30,12 +30,12 @@ import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.FileUtils;
 import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -115,6 +115,18 @@ public class SpMxApplication extends Application {
      */
     public SpMxApplication() {
         this.fSpMX = new SpecialistMX();
+    }
+
+    private static void writeErrorLog(final Exception e) {
+        try (final var pw = new PrintWriter(Files.newBufferedWriter(APP_PATH.resolve("error.log"),
+                StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND))) {
+
+            pw.println("=== " + LocalDateTime.now(ZoneId.systemDefault()) + " ===");
+            e.printStackTrace(pw);
+
+        } catch (Exception _) {
+            // Ошибка записи лога не должна мешать завершению программы
+        }
     }
 
     @Override
@@ -655,25 +667,37 @@ public class SpMxApplication extends Application {
 
         // -= Обработка событий закрытия окна =-
         primaryStage.setOnCloseRequest(_ -> {
-            // Запоминаем размеры формы в ini-файле
-            fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , primaryStage.getWidth ());
-            fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_HEIGHT, primaryStage.getHeight());
-            // Сохраняем ini-файл
-            fSpMX.storeIni();
+            try {
+                // Запоминаем размеры формы в ini-файле
+                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , primaryStage.getWidth ());
+                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_HEIGHT, primaryStage.getHeight());
+                // Сохраняем ini-файл
+                fSpMX.storeIni();
+            }  catch (Exception e) {
+                showMessageDialog(ICON, TITLE_ERROR, null, e.toString(), ERROR);
+            }
             // Завершаем приложение JavaFX
             Platform.exit();
         });
     }
 
     @Override
-    public void stop() throws Exception {
-        super.stop();
-        // Останавливаем таймер перерисовки экрана
-        fScreenCanvas.dispose();
-        // Останавливаем компьютер
-        fSpMX.pause(true, true);
-        // Закрываем открытые ресурсы запоминающих устройств
-        fSpMX.getMemoryManager().close();
+    public void stop() {
+        try {
+            super.stop();
+            if (fScreenCanvas != null) {
+                // Останавливаем таймер перерисовки экрана
+                fScreenCanvas.dispose();
+            }
+            // Останавливаем компьютер
+            fSpMX.pause(true, true);
+            // Закрываем открытые ресурсы запоминающих устройств
+            fSpMX.getMemoryManager().close();
+        } catch (Exception e) {
+            writeErrorLog (e);
+        }
+        // Прерываем поток тактового генератора
+        fSpMX.getGenThread().interrupt();
         // Завершаем приложение
         System.exit(0);
     }

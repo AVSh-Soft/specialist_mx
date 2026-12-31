@@ -58,8 +58,10 @@ public final class SpecialistMX {
     private final FloppyDiskController fFDC;
     private final MemoryManager        fMemoryManager;
 
+    private final Thread fGenThread;
+
     private final AtomicBoolean            fIsDebugRun     ;
-    private final AtomicReference<Stage>   fPrimaryStageRef;
+    private final AtomicReference<Stage  > fPrimaryStageRef;
     private final AtomicReference<CpuCore> fCPU            ;
 
     private File   fCurRomFile;
@@ -141,7 +143,9 @@ public final class SpecialistMX {
         fCurMonName = "";
 
         // Запускаем тактовый генератор
-        new Thread(fGen).start();
+        fGenThread = new Thread(fGen);
+        fGenThread.setDaemon(true);
+        fGenThread.start();
         // Запускаем эмулятор
         reset(false, true);
     }
@@ -181,6 +185,15 @@ public final class SpecialistMX {
      */
     public Stage getPrimaryStage() {
         return fPrimaryStageRef.get();
+    }
+
+    /**
+     * Возвращает поток тактового генератора.
+     *
+     * @return ссылка на поток тактового генератора
+     */
+    public Thread getGenThread() {
+        return fGenThread;
     }
 
     /**
@@ -499,10 +512,12 @@ public final class SpecialistMX {
      * Сохраняет ini-файл на диск.
      */
     public void storeIni() {
-        try {
-            fIni.store();
-        } catch (IOException e) {
-            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
+        if (fIni != null) {
+            try {
+                fIni.store();
+            } catch (IOException e) {
+                showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
+            }
         }
     }
 
