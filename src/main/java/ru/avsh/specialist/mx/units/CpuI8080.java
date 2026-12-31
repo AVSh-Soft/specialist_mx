@@ -7,8 +7,6 @@ import ru.avsh.specialist.mx.units.memory.MemoryManager;
 import ru.avsh.specialist.mx.units.types.CpuDebugCore;
 
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Класс "Процессор Intel 8080A (КР580ВМ80А)".
@@ -61,14 +59,14 @@ public final class CpuI8080 extends CpuDebugCore {
     private static final int HOLD_IN_PROCESS  = 1;
     private static final int HOLD_ACKNOWLEDGE = 2;
 
-    private final int[] fRegs;
-    private final AtomicInteger fCycles    ;
-    private final AtomicInteger fHoldPhase ;
-    private final AtomicBoolean fActive    ;
-
+    private final int[]         fRegs      ;
     private final MemoryManager fMemManager;
     private final MemoryManager  fIoManager;
 
+    private volatile int     fHoldPhase;
+    private volatile boolean fActive   ;
+
+    private int     fCycles    ;
     private int     fOpCode    ;
     private boolean fTestResult;
 
@@ -87,10 +85,6 @@ public final class CpuI8080 extends CpuDebugCore {
                                 // 0, 1, 2, 3, 4, 5, 6, 7,  8,  9
         fRegs    = new int[10]; // B, C, D, E, H, L, F, A, SP, PC
         fRegs[F] = 0b0000_0010; // Флаги по умолчанию SZ0A_0P1C
-
-           fCycles = new AtomicInteger();
-        fHoldPhase = new AtomicInteger();
-           fActive = new AtomicBoolean();
     }
 
     /**
@@ -106,7 +100,7 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public boolean isActive() {
-        return fActive.get();
+        return fActive;
     }
 
     /**
@@ -114,7 +108,7 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public void setActive(final boolean active) {
-        fActive.set(active);
+        fActive = active;
     }
 
     /**
@@ -129,6 +123,7 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public synchronized void reset(boolean clear) {
+        fCycles = 0;
         if (clear) {
             Arrays.fill(fRegs, 0);
             fRegs[F] = 0b0000_0010; // по умолчанию SZ0A_0P1C
@@ -172,24 +167,23 @@ public final class CpuI8080 extends CpuDebugCore {
     /**
      * {@inheritDoc}
      */
-    public void hold(boolean mode) {
-        if ((fSpMX != null) && ((fHoldPhase.get() == HOLD_IS_NOT_SET) == mode)) {
+    @Override
+    public void hold(final boolean mode) {
+        if ((fSpMX != null) && ((fHoldPhase == HOLD_IS_NOT_SET) == mode)) {
             if (mode) {
                 if (ClockSpeedGenerator.THREAD_NAME.equals(Thread.currentThread().getName())) {
                     // Для потока тактового генератора останавливаем CPU сразу конечным значением HOLD_ACKNOWLEDGE,
                     // т.к. здесь вызов всегда происходит в последней фазе работы цикла CPU (из метода cmdFinish())
-                    fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
+                    fHoldPhase = HOLD_ACKNOWLEDGE;
                 } else {
                     // Для других потоков устанавливаем промежуточную фазу остановки CPU и ожидаем её завершения
-                    fHoldPhase.getAndSet(HOLD_IN_PROCESS);
-                    // noinspection StatementWithEmptyBody
-                    while (!fSpMX.isPaused() && (fHoldPhase.get() == HOLD_IN_PROCESS)) {
-                        //
+                    fHoldPhase = HOLD_IN_PROCESS ;
+                    while (!fSpMX.isPaused() && (fHoldPhase == HOLD_IN_PROCESS)) {
+                        Thread.onSpinWait();
                     }
                 }
             } else {
-                // Запускаем CPU
-                fHoldPhase.getAndSet(HOLD_IS_NOT_SET);
+                fHoldPhase = HOLD_IS_NOT_SET;
             }
         }
     }
@@ -199,7 +193,7 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public boolean isHoldAcknowledge() {
-        return fHoldPhase.get() == HOLD_ACKNOWLEDGE;
+        return fHoldPhase == HOLD_ACKNOWLEDGE;
     }
 
     /**
@@ -243,32 +237,31 @@ public final class CpuI8080 extends CpuDebugCore {
      */
     @Override
     public boolean cycle() {
-        if (!fActive.get()) {
+        if (!fActive) {
             return true;
         }
-        if (fCycles.get() <= 1)  {
-            return switch (fHoldPhase.get()) {
+        if (fCycles <= 1) {
+            return switch (fHoldPhase) {
                 case HOLD_IS_NOT_SET -> {
-                    fCycles.set(cmdStart());
+                    fCycles = cmdStart();
                     yield false;
                 }
                 case HOLD_IN_PROCESS -> {
-                    fHoldPhase.getAndSet(HOLD_ACKNOWLEDGE);
+                    fHoldPhase = HOLD_ACKNOWLEDGE;
                     yield true;
                 }
                 case HOLD_ACKNOWLEDGE -> true;
                 default -> {
                     // Если была установлена некорректная фаза
-                    fHoldPhase.getAndSet(HOLD_IS_NOT_SET);
-                    fCycles.set(cmdStart());
+                    fHoldPhase = HOLD_IS_NOT_SET;
+                    fCycles = cmdStart();
                     yield false;
                 }
             };
-        } else {
-            if (fCycles.decrementAndGet() == 1) {
-                cmdFinish();
-                return true;
-            }
+        }
+        if (--fCycles == 1) {
+            cmdFinish();
+            return true;
         }
         return false;
     }
