@@ -100,7 +100,6 @@
             </goals>
             <configuration>
               <includeScope>compile</includeScope>
-              <outputDirectory>${project.build.directory}/${lib.dir}</outputDirectory>
               <overWriteReleases>false</overWriteReleases>
               <overWriteSnapshots>false</overWriteSnapshots>
               <overWriteIfNewer>true</overWriteIfNewer>
@@ -231,6 +230,5 @@
     <resources.dir>resources</resources.dir>
     <company.name>"AVSh Software" (Alexander Shevtsov)</company.name>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-    <lib.dir>lib</lib.dir>
   </properties>
 </project>
