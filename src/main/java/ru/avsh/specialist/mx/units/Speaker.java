@@ -303,9 +303,11 @@ public final class Speaker implements ObserverUnit {
                             fRateFrames = WINDOW_UNSET;
                             // Перед обработкой звуковых данных, заполняем очередь до значения fBufCyclesTime
                             for (long endTime = fGen.getCyclesCounter() + parameters.fBufCyclesTime - fSoundQueue.getTime(), timeLeft;
-                                 (timeLeft = Math.min(endTime - fGen.getCyclesCounter(), parameters.fBufCyclesTime - fSoundQueue.getTime())) > 0;) {
+                                 !fGen.isPaused() && ((timeLeft = Math.min(endTime - fGen.getCyclesCounter(), parameters.fBufCyclesTime - fSoundQueue.getTime())) > 0); ) {
                                 if (timeLeft >= ClockSpeedGenerator.CYCLES) {
                                     Thread.sleep(1L);
+                                } else {
+                                    Thread.onSpinWait();
                                 }
                             }
                         } else {
@@ -326,7 +328,8 @@ public final class Speaker implements ObserverUnit {
                             negative += (float) halfCycle;
                         }
                         for (; positive + negative >= cyclesPerSample; index++) {
-                            // Выполняем воспроизведение, если буфер заполнен сэмплами до значения BUF_SAMPLES_TIME (или до fBufSize, если BUF_SAMPLES_TIME > fBufSize)
+                            // Выполняем воспроизведение, если буфер заполнен сэмплами до значения BUF_SAMPLES_TIME
+                            // (или до fBufSize, если BUF_SAMPLES_TIME > fBufSize)
                             if (index == Math.min(BUF_SAMPLES_TIME, fBufSize)) {
                                 // Подстройка коэффициента синхронизации - до отправки порции:
                                 // запас сэмплов меряется по уже отправленному
