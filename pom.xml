@@ -27,7 +27,7 @@
         <company.name>"AVSh Software" (Alexander Shevtsov)</company.name>
         <copyright>Copyright © 2026 ${company.name}</copyright>
         <!-- Прочее -->
-        <lib.dir>lib</lib.dir>
+        <!--<lib.dir>lib</lib.dir>-->
         <resources.dir>resources</resources.dir>
         <GitHub.username>AVSh-Soft</GitHub.username>
     </properties>
@@ -134,7 +134,7 @@
                         </goals>
                         <configuration>
                             <includeScope>compile</includeScope>
-                            <outputDirectory>${project.build.directory}/${lib.dir}</outputDirectory>
+                            <!--<outputDirectory>${project.build.directory}/${lib.dir}</outputDirectory>-->
                             <overWriteReleases>false</overWriteReleases>
                             <overWriteSnapshots>false</overWriteSnapshots>
                             <overWriteIfNewer>true</overWriteIfNewer>

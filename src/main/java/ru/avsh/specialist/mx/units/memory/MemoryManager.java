@@ -171,8 +171,20 @@ public final class MemoryManager implements MemoryUnit {
 
     @Override
     public synchronized void close() {
+        RuntimeException firstError = null;
         for (int i = 0; i < fSize; i++) {
-            fMemoryUnits[i].close();
+            try {
+                fMemoryUnits[i].close();
+            } catch (RuntimeException e) {
+                if (firstError == null) {
+                    firstError = e;
+                } else {
+                    firstError.addSuppressed(e);
+                }
+            }
+        }
+        if (firstError != null) {
+            throw firstError;
         }
     }
 

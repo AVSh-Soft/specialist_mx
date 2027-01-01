@@ -41,6 +41,7 @@ public final class Speaker implements ObserverUnit {
     private static final float DRC_GAIN_MAX      = 1.02F;        // Верхняя граница коэффициента
 
     private final Object fMutex;
+    private final Thread fSoundThread;
     private final SourceDataLine fSDL;
     private final SoundQueue fSoundQueue;
     private final ClockSpeedGenerator fGen;
@@ -390,7 +391,9 @@ public final class Speaker implements ObserverUnit {
         fParameters = new AtomicReference<>(new SpeakerParameters(gen));
 
         // Запускаем звуковой процессор
-        new Thread(fSoundProcessor).start();
+        fSoundThread = new Thread(fSoundProcessor, "Speaker");
+        fSoundThread.setDaemon(true);
+        fSoundThread.start();
     }
 
     /**
@@ -481,18 +484,12 @@ public final class Speaker implements ObserverUnit {
     @Override
     public void close() {
         // Очищаем очередь
-        fSoundQueue.clear();
-        // Ожидаем завершения работы звукового процессора
-        if (fSoundProcessor.fRunning || fSoundProcessor.fBusy) {
-            for (int t = BUF_TIME; (fSoundProcessor.fRunning || fSoundProcessor.fBusy) && (t > 0); t--) {
-                try {
-                    Thread.sleep(1L);
-                } catch (InterruptedException _) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        }
+        fSoundQueue .clear();
+        // Прерываем поток звукового процессора
+        fSoundThread.interrupt();
         // Закрываем SDL
+        fSDL.stop ();
+        fSDL.flush();
         fSDL.close();
     }
 

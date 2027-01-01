@@ -30,12 +30,12 @@ import ru.avsh.specialist.mx.utils.Constants;
 import ru.avsh.specialist.mx.utils.FileUtils;
 import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -117,6 +117,23 @@ public class SpMxApplication extends Application {
         this.fSpMX = new SpecialistMX();
     }
 
+    /**
+     * Записывает в файл "error.log" ошибку, если таковая имелась при закрытии эмулятора.
+     *
+     * @param e исключение
+     */
+    private static void writeErrorLog(final Exception e) {
+        try (final var pw = new PrintWriter(Files.newBufferedWriter(APP_PATH.resolve("error.log"),
+                StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND))) {
+
+            pw.println("=== " + LocalDateTime.now(ZoneId.systemDefault()) + " ===");
+            e.printStackTrace(pw);
+
+        } catch (Exception _) {
+            // Ошибка записи лога не должна мешать завершению программы
+        }
+    }
+
     @Override
     public void start(  Stage primaryStage) {
         fSpMX.setPrimaryStage(primaryStage);
@@ -164,7 +181,7 @@ public class SpMxApplication extends Application {
         final RadioMenuItem        cpuZ80Item = new RadioMenuItem("Zilog Z80" );
         final          Menu           cpuMenu = new          Menu("Процессор (CPU)", null, cpuI8080Item, cpuZ80Item);
 
-        final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частота CPU");
+        final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частоты CPU");
 
         final CheckMenuItem  fdcMechanicsItem = new CheckMenuItem("Реальная механика головок НГМД");
         final          Menu           expMenu = new          Menu("Экспериментальное", null, fdcMechanicsItem);
@@ -655,25 +672,37 @@ public class SpMxApplication extends Application {
 
         // -= Обработка событий закрытия окна =-
         primaryStage.setOnCloseRequest(_ -> {
-            // Запоминаем размеры формы в ini-файле
-            fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , primaryStage.getWidth ());
-            fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_HEIGHT, primaryStage.getHeight());
-            // Сохраняем ini-файл
-            fSpMX.storeIni();
+            try {
+                // Запоминаем размеры формы в ini-файле
+                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_WIDTH , primaryStage.getWidth ());
+                fSpMX.putIni(INI_SECTION_CONFIG, INI_OPTION_FORM_HEIGHT, primaryStage.getHeight());
+                // Сохраняем ini-файл
+                fSpMX.storeIni();
+            }  catch (Exception e) {
+                showMessageDialog(ICON, TITLE_ERROR, null, e.toString(), ERROR);
+            }
             // Завершаем приложение JavaFX
             Platform.exit();
         });
     }
 
     @Override
-    public void stop() throws Exception {
-        super.stop();
-        // Останавливаем таймер перерисовки экрана
-        fScreenCanvas.dispose();
-        // Останавливаем компьютер
-        fSpMX.pause(true, true);
-        // Закрываем открытые ресурсы запоминающих устройств
-        fSpMX.getMemoryManager().close();
+    public void stop() {
+        try {
+            super.stop();
+            if (fScreenCanvas != null) {
+                // Останавливаем таймер перерисовки экрана
+                fScreenCanvas.dispose();
+            }
+            // Останавливаем компьютер
+            fSpMX.pause(true, true);
+            // Прерываем поток тактового генератора
+            fSpMX.getGenThread().interrupt();
+            // Закрываем открытые ресурсы запоминающих устройств
+            fSpMX.getMemoryManager().close();
+        } catch (Exception e) {
+            writeErrorLog (e);
+        }
         // Завершаем приложение
         System.exit(0);
     }

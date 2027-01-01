@@ -58,8 +58,10 @@ public final class SpecialistMX {
     private final FloppyDiskController fFDC;
     private final MemoryManager        fMemoryManager;
 
+    private final Thread fGenThread;
+
     private final AtomicBoolean            fIsDebugRun     ;
-    private final AtomicReference<Stage>   fPrimaryStageRef;
+    private final AtomicReference<Stage  > fPrimaryStageRef;
     private final AtomicReference<CpuCore> fCPU            ;
 
     private File   fCurRomFile;
@@ -141,7 +143,9 @@ public final class SpecialistMX {
         fCurMonName = "";
 
         // Запускаем тактовый генератор
-        new Thread(fGen).start();
+        fGenThread = new Thread(fGen);
+        fGenThread.setDaemon(true);
+        fGenThread.start();
         // Запускаем эмулятор
         reset(false, true);
     }
@@ -181,6 +185,15 @@ public final class SpecialistMX {
      */
     public Stage getPrimaryStage() {
         return fPrimaryStageRef.get();
+    }
+
+    /**
+     * Возвращает поток тактового генератора.
+     *
+     * @return ссылка на поток тактового генератора
+     */
+    public Thread getGenThread() {
+        return fGenThread;
     }
 
     /**
@@ -499,10 +512,12 @@ public final class SpecialistMX {
      * Сохраняет ini-файл на диск.
      */
     public void storeIni() {
-        try {
-            fIni.store();
-        } catch (IOException e) {
-            showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
+        if (fIni != null) {
+            try {
+                fIni.store();
+            } catch (IOException e) {
+                showMessageDialog(SpMxApplication.ICON, TITLE_ERROR, null, e.toString(), AlertType.ERROR);
+            }
         }
     }
 
@@ -936,23 +951,24 @@ public final class SpecialistMX {
                 for (; (index <= 2) && ((line = cpuFile.readLine()) != null); index++) {
                     line = line.trim().toLowerCase();
                     switch (index) {
-                        case 0: // Читаем начальный адрес
-                             loadAdr = Integer.parseInt(line, 16);
-                            break;
-                        case 1: // Читаем стартовый адрес
+                        // Читаем начальный адрес
+                        case 0 -> loadAdr = Integer.parseInt(line, 16);
+                        // Читаем стартовый адрес
+                        case 1 -> {
                             startAdr = Integer.parseInt(line, 16);
                             // Выводим диалог загрузки
                             selected = showOptionDialog(SpMxApplication.ICON, "Что делать?", SpMxApplication.FONT_MONOSPACED,
                                     String.format("Файл: \"%s\"%n" +
-                                                  "Адрес  начала: [%04X]%n" +
-                                                  "Адрес запуска: [%04X]%n" , file.getName(), loadAdr, startAdr),
-                                    CONFIRMATION, btnRun, btnRun, btnLoad)  ;
+                                            "Адрес  начала: [%04X]%n" +
+                                            "Адрес запуска: [%04X]%n", file.getName(), loadAdr, startAdr),
+                                    CONFIRMATION, btnRun, btnRun, btnLoad);
                             // Если диалог закрыт крестом - отменяем загрузку
                             if (selected.getButtonData().isCancelButton()) {
                                 return false;
                             }
-                            break;
-                        case 2: // Проверяем соответствие монитора
+                        }
+                        // Проверяем соответствие монитора
+                        case 2 -> {
                             if (btnRun.equals(selected) && !line.isEmpty() && !fCurMonName.equals(line)) {
                                 final boolean result;
                                 if (SPMX_ROM_FILE.toLowerCase().endsWith(line)) {
@@ -969,25 +985,29 @@ public final class SpecialistMX {
                                         if (!listFiles.isEmpty()) {
                                             result = loadFileMON(listFiles.getFirst());
                                         } else {
-                                            throw new IOException(String.format("Необходимый для запуска файла: \"%s\" MON-файл: \"%s\" не найден!", file.getName(), line));
+                                            throw new IOException(String.format(
+                                                    "Необходимый для запуска файла: \"%s\" MON-файл: \"%s\" не найден!",
+                                                    file.getName(), line));
                                         }
                                     }
                                 }
                                 if (result) {
-                                    // Увеличиваем тактовую частоту в 4 раза
-                                    fGen.setClockSpeed(fGen.getClockSpeed() << 2);
+                                    final var curClockSpeed = fGen.getClockSpeed();
+                                    // Устанавливаем максимальную тактовую частоту
+                                    fGen.setClockSpeed(fGen.getPeakClockSpeed());
                                     // Приостановим GUI на 0.5 секунды для инициализации BIOSа/монитора
                                     sleep(500L);
-                                    // Устанавливаем тактовую частоту по умолчанию
-                                    fGen.setClockSpeed(ClockSpeedGenerator.CLOCK_SPEED);
+                                    // Устанавливаем текущую тактовую частоту
+                                    fGen.setClockSpeed(curClockSpeed);
                                 } else {
                                     // Были ошибки при загрузке BIOSа/монитора
                                     return false;
                                 }
                             }
-                            break;
-                        default:
-                            break;
+                        }
+                        default -> {
+                            //
+                        }
                     }
                 }
                 // Проверяем корректность CPU-файла

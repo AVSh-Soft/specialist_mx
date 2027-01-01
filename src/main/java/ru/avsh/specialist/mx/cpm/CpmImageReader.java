@@ -178,7 +178,7 @@ public final class CpmImageReader {
             }
 
             final Extent ext = parseExtent(dirArea, offset, status);
-            if (ext.fRecordCount == 0) {
+            if ((ext.fRecordCount == 0) && (ext.fExtentNum > 0)) {
                 continue;
             }
 

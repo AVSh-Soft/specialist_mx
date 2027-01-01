@@ -130,6 +130,23 @@ public final class CpmAppendSelfTest {
                 .equals(DiskProfileFactory.detect(image).getName())) {
             throw new AssertionError("[new] образ после дозаписи не опознан");
         }
+
+        // Пустой файл (0 байт) должен записываться с rc=0 и читаться обратно как пустой массив
+        final File emptyHost = writeHostFile(tempDir, "empty.txt", "");
+        final CpmImageWriter emptyWriter = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
+        emptyWriter.writeHostFiles(List.of(emptyHost), 0, false);
+        if (!CpmImageWriter.containsHostFiles(
+                List.of(emptyHost),
+                CpmImageReader.readAllFiles(emptyWriter.getImageData(), DiskProfile.SPECIALIST_MX),
+                false)) {
+            throw new AssertionError("[new] пустой файл EMPTY.TXT не прошёл сверку каталога");
+        }
+        emptyWriter.saveTo(image);
+
+        final CpmImageReader.CpmFile emptyRead = findFile(readFiles(image), "EMPTY.TXT");
+        if (emptyRead.getData().length != 0) {
+            throw new AssertionError("[new] длина пустого файла EMPTY.TXT должна быть 0 байт");
+        }
     }
 
     /**
@@ -657,6 +674,20 @@ public final class CpmAppendSelfTest {
                 CpmImageReader.readAllFiles(copyWriter.getImageData(), DiskProfile.SPECIALIST_MX);
         if (!CpmImageWriter.containsHostFiles(List.of(copy), afterCopy, false)) {
             throw new AssertionError("[conflicts] копия с суффиксом ~1 не засчитана сверкой");
+        }
+
+        // Повторная копия, когда TURBO.COM и TURBO~1.COM уже есть — должна получить TURBO~2.COM и пройти сверку
+        copyWriter.saveTo(image);
+        final File secondCopy = writeHostFile(tempDir, "TURBO.COM", "second copy body");
+        final CpmImageWriter secondCopyWriter = new CpmImageWriter(image, DiskProfile.SPECIALIST_MX);
+        secondCopyWriter.writeHostFiles(List.of(secondCopy), 0, false);
+        final List<CpmImageReader.CpmFile> afterSecondCopy =
+                CpmImageReader.readAllFiles(secondCopyWriter.getImageData(), DiskProfile.SPECIALIST_MX);
+        if (!CpmImageWriter.containsHostFiles(List.of(secondCopy), afterSecondCopy, false)) {
+            throw new AssertionError("[conflicts] вторая копия с суффиксом ~2 не засчитана сверкой");
+        }
+        if (findFile(afterSecondCopy, "TURBO~2.COM") == null) {
+            throw new AssertionError("[conflicts] TURBO~2.COM не появился в каталоге");
         }
     }
 

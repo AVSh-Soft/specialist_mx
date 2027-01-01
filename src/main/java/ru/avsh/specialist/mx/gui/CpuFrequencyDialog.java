@@ -33,7 +33,7 @@ public class CpuFrequencyDialog extends Dialog<Integer> {
         this.maxHz     = maxHz;
         this.currentHz = snapToStep(initialHz);
 
-             setTitle("Установка тактовой частота CPU");
+             setTitle("Установка тактовой частоты CPU");
         setHeaderText("Настройка тактовой частоты процессора (шаг 100 кГц)");
         getDialogPane().getButtonTypes().addAll(AlertUtil.Option.OK_CANCEL_OPTION.getButtonTypes());
 

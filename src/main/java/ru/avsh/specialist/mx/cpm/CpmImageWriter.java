@@ -163,13 +163,35 @@ public final class CpmImageWriter {
             if ((hostFile == null) || !hostFile.isFile()) {
                 continue;
             }
-            final String key   = cpmNameKey(hostFile.getName());
-            final String alias = withCopySuffix(key);
-            if (!written.contains(key) && !(!overwrite && written.contains(alias))) {
+            final String key = cpmNameKey(hostFile.getName());
+            if (!written.contains(key) && (overwrite || !containsNumberedCopy(written, key))) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Проверяет, есть ли среди записанных имён любая копия вида {@code PREFIX~N.EXT} (от ~1 до ~999).
+     *
+     * @param written множество ключей {@code NAME.EXT}, прочитанных из образа
+     * @param key     исходный ключ {@code NAME.EXT}
+     * @return true — найдена копия с суффиксом {@code ~N}
+     */
+    private static boolean containsNumberedCopy(final Set<String> written, final String key) {
+        final int    dot  = key.lastIndexOf('.');
+        final String base = (dot >= 0) ? key.substring(0, dot) : key;
+        final String ext  = (dot >= 0) ? key.substring(dot + 1) : "";
+
+        for (int index = 1; index <= MAX_UNIQUE_NAME_ATTEMPTS; index++) {
+            final String suffix = "~" + index;
+            final int    maxLen =  8  - suffix.length();
+            final String prefix = (base.length() > maxLen) ? base.substring(0, maxLen) : base;
+            if (written.contains(prefix + suffix + "." + ext)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -285,23 +307,6 @@ public final class CpmImageWriter {
                 + parts[1].trim()
                           .replaceAll (CpmImageReader.INVALID_HOST_CHARS, "_")
                           .toUpperCase(Locale.ROOT);
-    }
-
-    /**
-     * Имя, под которым окажется файл при выборе «дописать копию».
-     *
-     * @param key ключ {@code NAME.EXT}
-     * @return ключ копии {@code NAME~1.EXT}
-     */
-    private static String withCopySuffix(final String key) {
-        final int    dot   = key.lastIndexOf('.');
-        final String base  = (dot >= 0) ? key.substring(0, dot) : key;
-        final String ext   = (dot >= 0) ? key.substring(dot + 1) : "";
-        final String suffix = "~1";
-        final String prefix = (base.length() > 8 - suffix.length())
-                ? base.substring(0, 8 - suffix.length())
-                : base;
-        return prefix + suffix + "." + ext;
     }
 
     /**

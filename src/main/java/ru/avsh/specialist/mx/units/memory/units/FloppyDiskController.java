@@ -10,6 +10,7 @@ import ru.avsh.specialist.mx.utils.FloppyDiskImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -72,7 +73,8 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
     private volatile boolean fHeadMechanics = true;
 
     // Переменные
-    private final Object fMutex;
+    private final Object fMutex    ;
+    private final Thread fFdcThread;
     private final FloppyDiskDrive fDriveA;
     private final FloppyDiskDrive fDriveB;
 
@@ -986,7 +988,9 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
         fCpuWaitMillis = cpuWaitMillis();
 
         // Запускаем ядро контроллера
-        new Thread(new CoreFDC()).start();
+        fFdcThread = new Thread(new CoreFDC());
+        fFdcThread.setDaemon(true);
+        fFdcThread.start();
     }
 
     /**
@@ -1172,16 +1176,24 @@ public final class FloppyDiskController implements MemoryUnit, ObserverUnit {
 
     @Override
     public void close() {
-        // При закрытии эмулятора диалог показать некому - ошибка сохранения уходит в журнал
-        try {
-            ejectDisk(false);
-        } catch (IOException e) {
-            System.err.println(e.getMessage());
+        IOException firstError = null;
+        for (final boolean fdd : new boolean[]{false, true}) {
+            try {
+                ejectDisk(fdd);
+            } catch (IOException e) {
+                if (firstError == null) {
+                    firstError = e;
+                } else {
+                    firstError.addSuppressed(e);
+                }
+            }
         }
-        try {
-            ejectDisk(true );
-        } catch (IOException e) {
-            System.err.println(e.getMessage());
+
+        // Прерываем поток контроллера
+        fFdcThread.interrupt();
+
+        if (firstError != null) {
+            throw new UncheckedIOException(firstError);
         }
     }
 
