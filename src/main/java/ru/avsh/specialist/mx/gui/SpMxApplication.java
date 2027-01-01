@@ -181,7 +181,7 @@ public class SpMxApplication extends Application {
         final RadioMenuItem        cpuZ80Item = new RadioMenuItem("Zilog Z80" );
         final          Menu           cpuMenu = new          Menu("Процессор (CPU)", null, cpuI8080Item, cpuZ80Item);
 
-        final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частота CPU");
+        final      MenuItem  cpuFrequencyItem = new      MenuItem("Установка тактовой частоты CPU");
 
         final CheckMenuItem  fdcMechanicsItem = new CheckMenuItem("Реальная механика головок НГМД");
         final          Menu           expMenu = new          Menu("Экспериментальное", null, fdcMechanicsItem);

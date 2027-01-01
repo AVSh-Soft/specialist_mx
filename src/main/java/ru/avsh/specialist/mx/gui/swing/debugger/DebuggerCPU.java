@@ -968,8 +968,8 @@ public final class DebuggerCPU extends JDialog {
                         }
                         // Пытаемся выполнить выравнивание кода (в надежде, что повезет :-)
                         //noinspection StatementWithEmptyBody
-                        for (int page = fEmulatorLayer.getCodePage(), endAddress = movedStart + FOR_ALIGNMENT, len;
-                             movedStart + (len = getCmdLength(page, endAddress)) < endAddress;
+                        for (int page = fEmulatorLayer.getCodePage(), endAddress = movedStart + FOR_ALIGNMENT,  len;
+                            (movedStart + (len = getCmdLength(page, movedStart)) < endAddress) && (movedStart + len <= 0xFFFF);
                              movedStart += len) {
                             //
                         }
@@ -1176,7 +1176,10 @@ public final class DebuggerCPU extends JDialog {
 
             } else if ((columnIndex >= DA_COL_BT0) && (columnIndex <= DA_COL_BT3)) {
                 try {
-                    fEmulatorLayer.writeByte(page, rowIndex + columnIndex - DA_COL_BT0, Integer.parseInt((String) aValue, 16));
+                    fEmulatorLayer.writeByte(
+                            page,
+                            (rowIndex + columnIndex - DA_COL_BT0) & 0xFFFF,
+                            Integer.parseInt((String) aValue, 16));
                 } catch (NumberFormatException e) {
                     showMessageDialog(DebuggerCPU.this, e.toString(), TITLE_ERROR, ERROR_MESSAGE);
                 }
